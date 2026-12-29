@@ -258,7 +258,8 @@ def test_removed_export_is_idle_after_every_event_is_acknowledged(tmp_path, caps
     assert len(notifications.list_inbox('owner-user')) == 1
 
 
-@pytest.mark.parametrize('history', ['never-applied', 'pending', 'foreign-owner'])
+@pytest.mark.parametrize('history', [
+    'never-applied', 'pending', 'foreign-owner', 'foreign-recipient', 'no-inbox-item', 'empty-inbox-item'])
 def test_removed_export_blocks_when_events_may_be_lost(tmp_path, capsys, history):
     from deploy.workflow_notifications import main
 
@@ -266,8 +267,13 @@ def test_removed_export_blocks_when_events_may_be_lost(tmp_path, capsys, history
     if history != 'never-applied':
         assert main(['--apply'], paths=paths, now=NOW) == 0
         with sqlite3.connect(state_dir / 'workflow-notifications.sqlite') as db:
-            db.execute("UPDATE events SET status='pending',inbox_id=NULL" if history == 'pending'
-                       else "UPDATE binding SET owner_user_id='someone-else'")
+            db.execute({
+                'pending': "UPDATE events SET status='pending',inbox_id=NULL",
+                'foreign-owner': "UPDATE binding SET owner_user_id='someone-else'",
+                'foreign-recipient': "UPDATE events SET recipient_id='someone-else'",
+                'no-inbox-item': 'UPDATE events SET inbox_id=NULL',
+                'empty-inbox-item': "UPDATE events SET inbox_id=''",
+            }[history])
     event_path.unlink()
     capsys.readouterr()
 

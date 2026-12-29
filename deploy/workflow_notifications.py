@@ -419,7 +419,8 @@ def _nothing_pending(state_path, owner):
     _validate_adapter_state(state_path)
     _check_binding(state_path, owner)
     with closing(_open_readonly(state_path)) as db:
-        return db.execute("SELECT 1 FROM events WHERE status!='acked' LIMIT 1").fetchone() is None
+        return db.execute('''SELECT 1 FROM events WHERE status!='acked' OR recipient_id IS NOT ?
+            OR typeof(inbox_id)!='text' OR inbox_id='' LIMIT 1''', (owner,)).fetchone() is None
 
 
 def _load(paths, now, *, allow_recovery=False):
