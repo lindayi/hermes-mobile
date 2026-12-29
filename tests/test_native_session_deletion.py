@@ -597,3 +597,53 @@ async def test():
         await client.close()
 asyncio.run(test())
 """)
+
+
+def test_writer_contention_after_turn_lease_refuses_without_native_patience(tmp_path):
+    probe(tmp_path, r"""
+import sqlite3
+make()
+other = sqlite3.connect(home/'state.db', timeout=0, isolation_level=None)
+holder, calls = db._native, []
+original = holder._execute_write
+def contended(fn, patience_s=None):
+    calls.append(patience_s)
+    if len(calls) == 2:
+        other.execute('BEGIN IMMEDIATE')
+        try:
+            return original(fn, patience_s=patience_s)
+        finally:
+            other.execute('ROLLBACK')
+    return original(fn, patience_s=patience_s)
+holder._execute_write = contended
+try:
+    guard.delete('root', 'a'*32)
+except DeleteRefused as exc:
+    assert exc.code == 'session_busy', exc.code
+else:
+    raise AssertionError('contended deletion was not refused')
+assert calls[:2] == [0, 0], calls
+holder._execute_write = original
+assert db.get_session('root')
+assert db.try_acquire_session_turn_lease('root', 'next'), 'turn lease leaked'
+other.close()
+""")
+
+
+def test_member_activation_agent_uses_the_native_store(tmp_path):
+    probe(tmp_path, r"""
+import run_agent
+import gateway.run
+from gateway.config import PlatformConfig
+from gateway.platforms import api_server
+from backend.native_api_service import member_adapter
+captured = {}
+run_agent.AIAgent = lambda **kwargs: captured.update(kwargs) or 'agent'
+gateway.run._load_gateway_config = lambda: {'model': {'provider': 'openai', 'default': 'synthetic'}}
+api_server._resolve_request_runtime_agent_kwargs = lambda provider, target_model: {'provider': provider}
+adapter = member_adapter(api_server.APIServerAdapter, home)(PlatformConfig(enabled=True, extra={'key': 'k'*32}))
+assert adapter._create_agent(session_id='mobile_activation_one') == 'agent'
+assert type(captured['session_db']) is Persistence
+assert captured['persistence'] is captured['session_db']
+assert captured['enabled_toolsets'] == []
+""")

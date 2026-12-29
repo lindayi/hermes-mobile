@@ -13,6 +13,7 @@ import time
 import re
 import stat
 from contextlib import closing
+from types import SimpleNamespace
 
 
 class DeleteRefused(Exception):
@@ -283,6 +284,9 @@ class DeletionGuard:
         store = self.db._bound_store()
         coordination = store.coordination
         native = _NativeWriteFacade(store.holder())
+        # Acquire without write patience so contention refuses promptly. Releases keep the
+        # native patience: a skipped release would block the chat until its lease expires.
+        prompt = type(coordination)(SimpleNamespace(holder=lambda: native))
         sessions = modules['persistence.sqlite.conversation._store.sessions']
         try:
             if self.quiescent() is not True:
@@ -296,10 +300,10 @@ class DeletionGuard:
                 raise DeleteRefused('invalid_delegate_identity')
             targets = sorted(targets)
             for sid in targets:
-                if not coordination.try_acquire_turn_lease(session_id=sid, holder=holder, patience_s=0):
+                if not prompt.try_acquire_turn_lease(session_id=sid, holder=holder, patience_s=0):
                     raise DeleteRefused('session_busy')
                 turns.append(sid)
-                if not coordination.try_acquire_compression_lock(session_id=sid, holder=holder):
+                if not prompt.try_acquire_compression_lock(session_id=sid, holder=holder):
                     raise DeleteRefused('session_busy')
                 compressions.append(sid)
             native.validate = lambda conn: self._validate(conn, session_id, targets, holder, modules, native.holder)

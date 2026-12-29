@@ -24,6 +24,9 @@ PROC_ROOT = Path('/proc')
 LEGACY_LAUNCHER = 'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22'
 INSTALLED_API = 'fc59cdf675235aaaadbc9bc68eb7bcad5dbd9fd009908a5c575f0d307429b479'
 NATIVE_DEPENDENCIES = {
+    Path('/usr/local/lib/hermes-agent/agent/turn_facade_lease.py'): '2b6c320561b34bf8ac6be9ca1f6791a6f70e6536aff862fa4ec5d9944800ce95',
+    Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server_runs.py'): '7fdf0105a731dc1f69e60f11173c5ec02104b6724b90967b02b8dcafb9179627',
+    Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server_store.py'): '58d6a14bdd19c8b26665286ddbe3dd11875c061304f8db265ea6e652a80e863f',
     Path('/usr/local/lib/hermes-agent/run_agent.py'): '86370ebb23b110eaa34742baa523bd9c2fbca7f5b24627e75123486b531450d5',
     Path('/usr/local/lib/hermes-agent/agent/conversation_loop.py'): '3ef56283c6f9d5e018c492308f5ec87c82f5216b961849904494da2756b0fb3f',
     Path('/usr/local/lib/hermes-agent/agent/turn_context.py'): '8fdffe8baa607475762ba7cc234f1984913b8978cc77f991fdc91270d29d2c54',
@@ -80,9 +83,9 @@ APPROVED_CONTROL_HASHES = {
     'backend/native_controls_service.py': 'f0b27766bb923976cc97dccacd54005989f74e026a6ecc2f167817a248ee24ab',
     'backend/native_run_controls.py': 'd69e31c420e58d01a3672dd61142b4f3d9fa1c777e84ff54e66d486c9c98da60',
     'backend/native_api_service.py':
-        'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22',
+        '91e94e5b70f617b6711f4f733213034097fa6f267b261b152a181097d5b32f35',
     'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
-    'backend/native_session_deletion.py': 'e2506441cb5792130d55c78370ec5c257ccc4420fc45ef6a6949d89e60c6857a',
+    'backend/native_session_deletion.py': 'bb8b7a707ebe26ed7d34b5fc67179116608ae4d09f87d068ce8b27c1858330d1',
     'backend/native_notifications.py': 'c90627eecd7fb691e7cc4994cffc3bd34359c6c9a704c4f0abab2b99504ed758',
 }
 

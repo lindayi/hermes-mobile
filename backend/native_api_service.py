@@ -69,6 +69,7 @@ def member_adapter(base, home):
             # other concurrent conversations retain their configured tools.
             from gateway.run import _load_gateway_config
             from gateway.platforms.api_server import _resolve_request_runtime_agent_kwargs
+            from gateway.platforms.api_server_store import adapter_persistence
             from run_agent import AIAgent
             model = _load_gateway_config().get('model') or {}
             provider, name = model.get('provider'), model.get('default')
@@ -78,7 +79,8 @@ def member_adapter(base, home):
             options.update(model=name, enabled_toolsets=[], skip_memory=True,
                            skip_background_review=True, skip_context_files=True,
                            max_iterations=1, fallback_model=None, quiet_mode=True,
-                           session_id=session_id, session_db=self._ensure_session_db(),
+                           session_id=session_id, session_db=self._ensure_store(),
+                           persistence=adapter_persistence(self),
                            platform='api_server', ephemeral_system_prompt='Reply literally to the verification request. Do not use tools.')
             return AIAgent(**options)
 

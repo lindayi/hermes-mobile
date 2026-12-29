@@ -116,7 +116,7 @@ def test_only_reserved_smoke_sessions_disable_tools(tmp_path, monkeypatch):
         def _create_agent(self, **kwargs):
             calls.append(kwargs)
             return 'normal-native-agent-with-configured-tools'
-        def _ensure_session_db(self): return 'member-db'
+        def _ensure_store(self): return 'member-db'
     captured = {}
     def agent(**kwargs):
         captured.update(kwargs)
@@ -124,6 +124,7 @@ def test_only_reserved_smoke_sessions_disable_tools(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules,'run_agent',types.SimpleNamespace(AIAgent=agent))
     monkeypatch.setitem(sys.modules,'gateway.run',types.SimpleNamespace(_load_gateway_config=lambda: {'model':{'provider':'openai','default':'member-model'}}))
     monkeypatch.setitem(sys.modules,'gateway.platforms.api_server',types.SimpleNamespace(_resolve_request_runtime_agent_kwargs=lambda provider,target_model: {'api_key':'member-key','provider':provider}))
+    monkeypatch.setitem(sys.modules,'gateway.platforms.api_server_store',types.SimpleNamespace(adapter_persistence=lambda adapter: 'member-persistence'))
     adapter = service.member_adapter(Base, home)()
     assert adapter._create_agent(session_id='normal_session', requested_model='chosen-model') == 'normal-native-agent-with-configured-tools'
     assert calls[0]['requested_model'] == 'chosen-model'
@@ -137,3 +138,4 @@ def test_only_reserved_smoke_sessions_disable_tools(tmp_path, monkeypatch):
     assert captured['api_key'] == 'member-key'
     assert captured['fallback_model'] is None
     assert captured['session_db'] == 'member-db'
+    assert captured['persistence'] == 'member-persistence'
