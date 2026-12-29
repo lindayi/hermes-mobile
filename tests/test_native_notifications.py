@@ -381,6 +381,20 @@ def capture_fixture(tmp_path):
     return sdk, registry, box, capture
 
 
+def test_interim_failure_notice_never_claims_the_final_completion(tmp_path):
+    sdk, registry, box, capture = capture_fixture(tmp_path)
+    try:
+        notice = event(task_failure_notice=True, status='running')
+        registry.completion_queue.put(notice)
+        assert registry.completion_queue.get_nowait() is notice
+        assert box.record('async:deleg_one') is None
+        sdk._persist_completion(event(), {'full': 1})
+        registry.completion_queue.put(event())
+        assert [item['event_id'] for item in capture.claim()] == ['async:deleg_one']
+    finally:
+        capture.close()
+
+
 def test_inflight_queue_put_is_not_lost_during_close(tmp_path):
     import threading
     sdk, registry, box, capture = capture_fixture(tmp_path)

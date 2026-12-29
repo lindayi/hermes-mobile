@@ -13,8 +13,8 @@ _CONTROL_HASHES = {
     'backend/native_run_controls.py': 'd69e31c420e58d01a3672dd61142b4f3d9fa1c777e84ff54e66d486c9c98da60',
     'backend/native_api_service.py': 'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22',
     'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
-    'backend/native_session_deletion.py': '3777fa8862971a98c170cc1a03e5db903c6eaaffee9deba44cb9f955a65e22a4',
-    'backend/native_notifications.py': '1e3363f6bec3243db5ca80176da71687adaf2091b2dba0863d117edae47c2467',
+    'backend/native_session_deletion.py': 'e2506441cb5792130d55c78370ec5c257ccc4420fc45ef6a6949d89e60c6857a',
+    'backend/native_notifications.py': 'c90627eecd7fb691e7cc4994cffc3bd34359c6c9a704c4f0abab2b99504ed758',
 }
 
 # Exact live family on Hermes v0.20, retained for drain/rollback of the v1.0.8 upgrade.
@@ -131,7 +131,10 @@ def standalone_owner_verified():
     from pathlib import Path
     try:
         native=Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server.py')
-        if hashlib.sha256(native.read_bytes()).hexdigest()!='fc59cdf675235aaaadbc9bc68eb7bcad5dbd9fd009908a5c575f0d307429b479':
+        runtime={'fc59cdf675235aaaadbc9bc68eb7bcad5dbd9fd009908a5c575f0d307429b479':'v1.0.8',
+                 '187c92509b3769c04756f0dc800d3597ea891ea21262e8a32ceaf3972ac95300':'v0.20'}.get(
+                     hashlib.sha256(native.read_bytes()).hexdigest())
+        if runtime is None:
             return False
         pid=subprocess.check_output(
             ['/usr/bin/systemctl','--user','show','hermes-mobile-api.service',
@@ -148,7 +151,8 @@ def standalone_owner_verified():
                 return False
         else:
             launcher=root/'backend/native_controls_service.py'
-            if not _control_sources_match(root):
+            sources=_control_source_hashes(root)
+            if sources is None or (sources==_CONTROL_HASHES)!=(runtime=='v1.0.8'):
                 return False
         if (proc/'cmdline').read_bytes().split(b'\0')[:-1]!=[b'/usr/local/lib/hermes-agent/venv/bin/python',str(launcher).encode()]:
             return False

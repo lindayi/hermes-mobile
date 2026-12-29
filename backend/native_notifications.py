@@ -405,6 +405,9 @@ class NotificationCapture:
         return False
 
     def capture_queue(self, event):
+        # Interim notices share the final completion's delegation_id; never reserve its key.
+        if event.get('type') == 'async_delegation' and event.get('task_failure_notice'):
+            return False
         route = self.classify(event)
         migration_id = None
         stable = (event.get('type') == 'async_delegation' and event.get('delegation_id')

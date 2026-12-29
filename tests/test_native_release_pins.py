@@ -10,6 +10,7 @@ def test_native_dependency_drift_rejected_before_service_queries(tmp_path, monke
     dependency = tmp_path / 'dependency.py'
     dependency.write_text('changed')
     monkeypatch.setattr(release, 'NATIVE_DEPENDENCIES', {dependency: '0' * 64}, raising=False)
+    monkeypatch.setattr(release, 'PRE_V108_NATIVE_DEPENDENCIES', {dependency: '0' * 64})
     probe = object.__new__(release.NativeProbe)
     probe.config = tmp_path / 'config'
     probe.config.write_bytes(b'{}')

@@ -135,6 +135,7 @@ def test_successful_photo_result_is_private_without_mutating_live_result(monkeyp
     # Hook installation is exercised in the pinned-native suite; this test
     # isolates the return-value boundary and requires no native imports.
     monkeypatch.setattr(controls, '_install_photo_hook_privacy', lambda: None)
+    monkeypatch.setattr(controls, '_install_photo_strip_guard', lambda: None)
     agent = controls._private_photo_class(Base)()
     message = [{'type': 'text', 'text': 'Inspect'},
                {'type': 'image_url', 'image_url': {'url': image}}]

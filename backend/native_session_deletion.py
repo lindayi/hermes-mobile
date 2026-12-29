@@ -31,6 +31,7 @@ SUPPORTED_STORAGE = {
     'persistence.sqlite._backend': (_CORE / 'persistence/sqlite/_backend.py', '837bdd4327fa2f6b220a48c776ca800e21607ce9e47f9efc2fefbef7424ff830'),
     'persistence.sqlite._holder': (_CORE / 'persistence/sqlite/_holder.py', 'd21546dc35448735a22fbfd16b291866245ce2e333f6ef02714dedb36deec6ae'),
     'persistence.sqlite.conversation._store.sessions': (_CORE / 'persistence/sqlite/conversation/_store/sessions.py', '6939a5322b5e7f133b37c09cfff20034de3758fae7a0baeff09e6ef87a232d8d'),
+    'persistence.sqlite.conversation._store.retirement': (_CORE / 'persistence/sqlite/conversation/_store/retirement.py', '6d74d3ecbd938cffcbbb19da2af61b06f11a592b635c1636507147a9a919fef5'),
     'persistence.sqlite.conversation._store.local': (_CORE / 'persistence/sqlite/conversation/_store/local.py', 'b4bde4b8eddd3929ee20cd747132d9c5d475248938c053401ea47bbab9552f7f'),
     'persistence.sqlite.authority.coordination': (_CORE / 'persistence/sqlite/authority/coordination.py', '6033d61f5b77eabd0aa7110507a9f5f91d0a8e83987bec3364f6c9f6649c7de9'),
     'session_retention': (_CORE / 'session_retention.py', '0914be2370bbe29ddc9bde164894c1b2ec3c9c9dbc2fc763f01d56869160e0d5'),
@@ -78,6 +79,8 @@ def _supported_storage(db=None):
                 or code(sessions.delete_session) != paths['persistence.sqlite.conversation._store.sessions']
                 or code(sessions._collect_delegate_child_ids) != paths['persistence.sqlite.conversation._store.sessions']
                 or code(sessions.get_session_delete_targets) != paths['persistence.sqlite.conversation._store.sessions']
+                or code(m['persistence.sqlite.conversation._store.retirement'].retire_sessions)
+                    != paths['persistence.sqlite.conversation._store.retirement']
                 or code(local.owned_lineage_ids) != paths['persistence.sqlite.conversation._store.local']
                 or any(code(getattr(coord_cls, verb)) != paths['persistence.sqlite.authority.coordination']
                        for verb in ('try_acquire_turn_lease', 'release_turn_lease',
