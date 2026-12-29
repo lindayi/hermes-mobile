@@ -10,7 +10,7 @@ _OWNER_SOURCE = Path('/home/lindayi/projects/hermes-mobile')
 _OWNER_RELEASES = Path('/home/lindayi/.local/share/hermes-mobile-deploy/releases')
 _CONTROL_HASHES = {
     'backend/native_controls_service.py': 'f0b27766bb923976cc97dccacd54005989f74e026a6ecc2f167817a248ee24ab',
-    'backend/native_run_controls.py': 'd69e31c420e58d01a3672dd61142b4f3d9fa1c777e84ff54e66d486c9c98da60',
+    'backend/native_run_controls.py': '07157d58c5db130bca72dae2d52427495d6bf85c4e353e0df597d4916ede7394',
     'backend/native_api_service.py': '91e94e5b70f617b6711f4f733213034097fa6f267b261b152a181097d5b32f35',
     'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
     'backend/native_session_deletion.py': 'bb8b7a707ebe26ed7d34b5fc67179116608ae4d09f87d068ce8b27c1858330d1',

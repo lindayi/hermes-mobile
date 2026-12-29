@@ -548,6 +548,19 @@ def test_native_transcript_and_json_snapshot_omit_image_bytes(tmp_path):
         assert 'data:image/' not in dump_text
         assert 'Describe this synthetic photo.' in dump_text
         assert message['content'][1]['image_url']['url'] == data_url
+        from persistence.conversation.lineage import CompressionChild
+        from persistence.conversation.sessions import NewSession
+        db.sessions.create(NewSession(session_id='rotated-parent', source='api_server'))
+        db.lineage.publish_compression_child(
+            'rotated-parent', CompressionChild(session_id='rotated-child', source='api_server'),
+            [NewMessage(role='user', content=message['content'], api_content=message['api_content'])],
+            require_compression_lease=False)
+        import sqlite3
+        with sqlite3.connect(Path(os.environ['HERMES_HOME']) / 'state.db') as raw:
+            rotated = raw.execute("SELECT * FROM messages WHERE session_id='rotated-child'").fetchall()
+        assert len(rotated) == 1
+        assert marker not in str(rotated) and 'data:image/' not in str(rotated)
+        assert message['content'][1]['image_url']['url'] == data_url
         for _ in range(3):
             db.messages.compact('photo-fixture', [NewMessage(
                 role='user', content=message['content'], api_content=message['api_content'])])

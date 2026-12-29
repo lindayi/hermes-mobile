@@ -474,7 +474,7 @@ def _private_repository_method(method):
 
 
 _PRIVATE_RECORD_ARGUMENTS = frozenset({
-    'message', 'messages', 'replacement', 'changes', 'carried', 'coverage', 'held_for_cas'})
+    'message', 'messages', 'replacement', 'changes', 'carried', 'coverage', 'held_for_cas', 'handoff'})
 _PRIVATE_REPOSITORY_WRITES = (
     'append', 'append_batch', 'compact', 'replace_transcript', 'rewrite_pruned_rows',
     'set_user_message_content', 'set_latest_user_api_content', 'set_message_api_content')
@@ -498,6 +498,9 @@ def _install_private_storage(agent):
             continue
         for name in _PRIVATE_REPOSITORY_WRITES:
             setattr(repository, name, _private_repository_method(getattr(repository, name)))
+        # Rotated compaction inserts the child transcript through the lineage repository.
+        lineage = handle.lineage
+        lineage.publish_compression_child = _private_repository_method(lineage.publish_compression_child)
         repository._mobile_photo_private = True
 
 
