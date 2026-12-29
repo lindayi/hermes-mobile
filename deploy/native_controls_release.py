@@ -210,6 +210,27 @@ def required_runtime(source_hashes):
         APPROVED_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES) else 'v0.20'
 
 
+# One attempt a second. The gateway refreshes its shared status record once a minute.
+VERIFY_ATTEMPTS = 90
+
+
+def healthy(health, source_hashes):
+    """Accept only the known fault of the first v1.0.8 family, never one of a candidate.
+
+    That family replaces the gateway's status record, so its own gateway check says
+    'starting' most of the time. Every other check must still pass.
+    """
+    if health.get('status') == 'ok':
+        return True
+    try:
+        checks = health['readiness']['checks']
+        return (source_hashes == PRE_STATUS_CONTROL_HASHES and health['status'] == 'degraded'
+                and [name for name, check in checks.items() if check['status'] != 'ok'] == ['gateway']
+                and checks['gateway']['state'] == 'starting')
+    except (AttributeError, KeyError, TypeError):
+        return False
+
+
 def installed_runtimes():
     """Names of the complete installed Hermes families on disk; fail closed on any other."""
     def matches(dependencies):
@@ -698,7 +719,7 @@ class NativeProbe:
                 return None
         headers = {'Authorization': 'Bearer ' + self.token} if authenticated else {}
         with build_opener(ProxyHandler({}), NoRedirect()).open(
-                Request(self.endpoint + path, headers=headers), timeout=5) as response:
+                Request(self.endpoint + path, headers=headers), timeout=30) as response:
             return json.load(response)
 
     def attest(self, root, *, legacy=False):
@@ -919,7 +940,7 @@ class NativeProbe:
                 or pid != baseline['pid'] or type(health.get('pid')) is not int
                 or health.get('pid') != pid):
             raise RuntimeError('Unchanged native PID mismatch')
-        if health.get('status') != 'ok':
+        if not healthy(health, None if baseline['legacy'] else baseline.get('source_hashes')):
             raise RuntimeError('Unchanged native health is not healthy')
         require_native_quiescence(health)  # Validate typed known evidence, permit busy.
         caps = self.request('/v1/capabilities')
@@ -964,7 +985,7 @@ class NativeProbe:
     def verify(self, root, *, baseline=None):
         legacy = baseline is not None and baseline['legacy']
         last = None
-        for attempt in range(30):
+        for attempt in range(VERIFY_ATTEMPTS):
             try:
                 pid = self.attest(root, legacy=legacy)
                 if baseline is None:
@@ -1012,7 +1033,7 @@ class NativeProbe:
                 return
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                 last = error
-                if attempt < 29:
+                if attempt < VERIFY_ATTEMPTS - 1:
                     time.sleep(1)
         raise RuntimeError('Native verification failed') from last
 

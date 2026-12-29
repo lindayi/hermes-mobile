@@ -300,6 +300,73 @@ def test_clarification_capability_is_bound_to_source_on_release_entrypoints(boun
         probe.capture(bridge_root, False)
 
 
+def degrade(health, **checks):
+    states = {'gateway': 'starting', **checks}
+    health['status'] = 'degraded'
+    health['readiness']['checks'].update(
+        {name: {'status': 'degraded', 'state': state} for name, state in states.items()})
+
+
+@pytest.fixture
+def status_fault_baseline(bound_native, monkeypatch):
+    """The running baseline is the family that replaces the gateway status record."""
+    monkeypatch.setattr(release, 'PRE_STATUS_CONTROL_HASHES', release.PREVIOUS_CONTROL_HASHES)
+    # Capabilities and constants of the synthetic older family stay version zero.
+    monkeypatch.setattr(release, '_clarification_version', lambda hashes: int(
+        hashes == release.APPROVED_CONTROL_HASHES))
+    monkeypatch.setattr(release, '_photo_version', release._clarification_version)
+    monkeypatch.setattr(release, '_model_controls_version', release._clarification_version)
+    monkeypatch.setattr(release, 'attested_controls', controls._control_source_hashes)
+    return bound_native
+
+
+def test_own_status_fault_does_not_block_capture_drain_or_rollback(status_fault_baseline):
+    probe, native_root, bridge_root, _, health, _, _ = status_fault_baseline
+    degrade(health)
+    baseline = probe.capture(bridge_root, False)
+    assert probe.idle(None, baseline)
+    probe.verify(native_root, baseline=baseline)
+
+
+@pytest.mark.parametrize('fault', [
+    {'state_db': None}, {'gateway': 'startup_failed'}, {'gateway': 'unknown'}, None],
+    ids=['second-check', 'startup-failed', 'unknown-state', 'no-evidence'])
+def test_status_fault_baseline_still_blocks_on_any_other_fault(status_fault_baseline, fault):
+    probe, _, bridge_root, _, health, _, _ = status_fault_baseline
+    degrade(health, **(fault or {}))
+    if fault is None:
+        del health['readiness']['checks']['gateway']
+    with pytest.raises(RuntimeError, match='not healthy'):
+        probe.capture(bridge_root, False)
+
+
+def test_other_families_never_accept_the_status_fault(bound_native):
+    probe, _, bridge_root, _, health, _, _ = bound_native
+    degrade(health)
+    with pytest.raises(RuntimeError, match='not healthy'):
+        probe.capture(bridge_root, False)
+
+
+def test_candidate_waits_for_the_next_gateway_refresh_and_requires_it(bound_native, monkeypatch):
+    import copy
+    probe, root, health, _ = activate_candidate(bound_native)
+    good = copy.deepcopy(dict(health))
+    degrade(health)
+    waited = []
+
+    def sleep(seconds):
+        waited.append(seconds)
+        if sum(waited) == 65:  # The gateway refreshes its record once a minute.
+            health.update(copy.deepcopy(good))
+    monkeypatch.setattr(release.time, 'sleep', sleep)
+    probe.verify(root)
+    assert sum(waited) == 65
+    degrade(health)
+    waited[:] = [100]
+    with pytest.raises(RuntimeError, match='verification failed'):
+        probe.verify(root)
+
+
 @pytest.mark.parametrize('change', ['outside-release', 'noncanonical-release', 'source-root'])
 def test_capture_rejects_unapproved_runtime_roots(bound_native, tmp_path, change):
     probe, native_root, bridge_root, _, health, caps, proc = bound_native

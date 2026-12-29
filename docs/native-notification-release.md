@@ -196,6 +196,12 @@ runner. It does not rebuild frontend assets or run portable `suite=all` on the
 server. Missing, stale, malformed, expired or mismatched evidence fails before
 native capture, admission, publication or restart. There is no local fallback.
 
+The first v1.0.8 control family replaces the gateway's shared status record, so its
+detailed health is degraded for most of each minute. As a baseline (capture, drain and
+rollback) that exact family may report the gateway check as `starting` while every other
+check passes. A candidate never gets this exception: it must report full health within 90
+attempts, which covers the gateway's one-minute refresh.
+
 `--local-full-checks` explicitly selects the conservative local diagnostic path
 and must be supplied to both `--schedule` and `--worker`; it rebuilds assets and
 runs the full managed suite. This is not the normal hosted deployment path. The
