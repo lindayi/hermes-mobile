@@ -386,7 +386,9 @@ def test_interim_failure_notice_never_claims_the_final_completion(tmp_path):
     try:
         notice = event(task_failure_notice=True, status='running')
         registry.completion_queue.put(notice)
-        assert registry.completion_queue.get_nowait() is notice
+        capture.original_queue.put(notice)  # queued before installation
+        capture.reconcile_queue()
+        assert registry.completion_queue.qsize() == 0, 'unconsumed notice would block readiness'
         assert box.record('async:deleg_one') is None
         sdk._persist_completion(event(), {'full': 1})
         registry.completion_queue.put(event())

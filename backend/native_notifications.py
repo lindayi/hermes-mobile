@@ -405,9 +405,11 @@ class NotificationCapture:
         return False
 
     def capture_queue(self, event):
-        # Interim notices share the final completion's delegation_id; never reserve its key.
+        # Interim notices share the final completion's delegation_id, so never reserve its key.
+        # This listener has no queue consumer: retaining one would be permanent backlog. Retire
+        # it; the final durable completion still carries the failed child's result.
         if event.get('type') == 'async_delegation' and event.get('task_failure_notice'):
-            return False
+            return True
         route = self.classify(event)
         migration_id = None
         stable = (event.get('type') == 'async_delegation' and event.get('delegation_id')

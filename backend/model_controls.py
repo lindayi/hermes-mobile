@@ -14,7 +14,7 @@ _CONTROL_HASHES = {
     'backend/native_api_service.py': '91e94e5b70f617b6711f4f733213034097fa6f267b261b152a181097d5b32f35',
     'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
     'backend/native_session_deletion.py': 'bb8b7a707ebe26ed7d34b5fc67179116608ae4d09f87d068ce8b27c1858330d1',
-    'backend/native_notifications.py': 'c90627eecd7fb691e7cc4994cffc3bd34359c6c9a704c4f0abab2b99504ed758',
+    'backend/native_notifications.py': 'e14e54e598ed0a6a3032fa839e733b4c4ef5b7a3b0e75e3ae4545a9bea13b020',
 }
 
 # Exact live family on Hermes v0.20, retained for drain/rollback of the v1.0.8 upgrade.
