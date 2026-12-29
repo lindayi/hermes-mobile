@@ -22,6 +22,10 @@ with tempfile.TemporaryDirectory(prefix='hermes-native-startup-') as d:
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     service.listener_settings=lambda _:dict(host='127.0.0.1',port=port,key=key)
+    # The gateway owns this file; the listener shares only its home.
+    status=home/'gateway_state.json'
+    status.write_text(json.dumps({'pid':1,'gateway_state':'running','platforms':{'whatsapp':{'state':'connected'}}}))
+    gateway_status=status.read_bytes()
     sys.path.insert(0,'/usr/local/lib/hermes-agent')
     from gateway.platforms.api_server import APIServerAdapter
     original=APIServerAdapter.connect
@@ -51,6 +55,8 @@ with tempfile.TemporaryDirectory(prefix='hermes-native-startup-') as d:
                     data=await response.json()
                     assert data['native_maintenance']['status']=='ok', data.get('native_maintenance')
                     assert not any(data['native_maintenance']['work'].values())
+                    assert (data['gateway_state'],data['platforms']['whatsapp']['state'],
+                            data['platforms']['api_server']['state'])==('running','connected','connected')
                 from types import SimpleNamespace
                 from tools import approval
                 adapter=holder['adapter'];adapter._set_run_status('fixture-approval','waiting_for_approval')
@@ -131,6 +137,7 @@ with tempfile.TemporaryDirectory(prefix='hermes-native-startup-') as d:
                 assert not captured
             os.kill(os.getpid(),signal.SIGTERM)
             await asyncio.wait_for(task,10)
+            assert status.read_bytes()==gateway_status
             print(json.dumps({'native_http_startup':True,'anonymous_denied':True,'versioned_controls':True,'missing_run_rejected':True,'models_invoked':0}))
         finally:
             if not task.done():

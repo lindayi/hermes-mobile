@@ -162,6 +162,11 @@ at the worker, and the managed installed-runtime host partition still runs. Neve
 fall back to the full local suite when hosted evidence is missing;
 `--local-full-checks` is an explicit diagnostic mode only.
 
+The gateway alone writes its home's `gateway_state.json`; the owner listener shares
+that home and must not publish runtime status. The server cleans `/tmp` after 30
+days, which can remove the managed test root's marker. If host tests then report
+`Unmarked managed root`, confirm that only finished runs remain and delete that root.
+
 Never edit immutable deployed releases. Older source copies are migration inputs,
 not deployment sources. Port unfinished legacy work as a diff against its own verified
 baseline into a new task worktree; never overlay an older source tree onto current main.

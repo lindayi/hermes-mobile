@@ -45,6 +45,8 @@ async def serve(config_path):
     from gateway.platforms.api_server import APIServerAdapter
     adapter = listener_adapter(APIServerAdapter, OWNER_HOME, member=False,
                                state_dir=config['state_dir'])(PlatformConfig(enabled=True, extra=settings))
+    # The gateway owns this home's gateway_state.json. A second writer replaces its record.
+    adapter._write_runtime_status_safe = lambda *args, **kwargs: None
     stopped = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stopped.set)

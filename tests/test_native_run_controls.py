@@ -457,7 +457,8 @@ def test_pinned_clarify_tool_dispatches_to_the_run_bound_waiter(registry, monkey
             spec.loader.exec_module(tool)
         finally:
             sys.modules.pop('tools.registry', None)
-        # Warm the tool's lazy imports so the 1s event wait measures dispatch only.
+        # Warm the tool's lazy imports. The fake ``tools`` package makes observer imports
+        # fail and repeat on every dispatch, so a loaded host needs well over a second.
         import agent.redact, approval.human_input_hooks  # noqa: F401
         # v1.0.8 wraps the callback in human-input lifecycle hooks whose first
         # dispatch performs one-time plugin/observer discovery; do it off the clock.
@@ -472,13 +473,13 @@ def test_pinned_clarify_tool_dispatches_to_the_run_bound_waiter(registry, monkey
             [{'question':'Which plan?','choices':['Keep current','Change it'],'multi_select':True}],
             callback=agent.clarify_callback)))
         worker.start()
-        event=await asyncio.wait_for(a._run_streams['r'].get(),timeout=1)
+        event=await asyncio.wait_for(a._run_streams['r'].get(),timeout=20)
         assert event['choices']==['Keep current (Recommended)','Change it']
         response=await a._handle_clarification_answer(SimpleNamespace(
             match_info={'run_id':'r','question_id':event['question_id']},
             body={'answer':['Keep current (Recommended)','A new plan'],'other':True}))
         assert response.status==200
-        await asyncio.to_thread(worker.join,1)
+        await asyncio.to_thread(worker.join,20)
         assert not worker.is_alive()
         assert json.loads(result['value'])=={'outcome':'submitted','responses':[{
             'question':'Which plan?','choices_offered':['Keep current','Change it'],

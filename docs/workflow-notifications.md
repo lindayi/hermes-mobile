@@ -3,7 +3,10 @@
 Issue #31 adds a local, fixed-purpose consumer for the future issue #30 lifecycle
 export. It does not implement that exporter, read GitHub, send push requests,
 install units, or activate notifications. A missing export or any uncertain
-binding blocks; no source success is inferred.
+binding blocks; no source success is inferred. The one exception is `idle`: the
+coordinator removes its export when nothing is unacknowledged, so an absent export
+exits 0 with `{"status": "idle"}` when the bound adapter state holds only
+acknowledged events. Absent, foreign or pending adapter state still blocks.
 
 ## Export contract (version 1)
 
