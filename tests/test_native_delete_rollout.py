@@ -303,7 +303,7 @@ def test_clarification_capability_is_bound_to_source_on_release_entrypoints(boun
 def degrade(health, **checks):
     states = {'gateway': 'starting', **checks}
     health['status'] = 'degraded'
-    for name in release.READINESS_CHECKS:
+    for name in ('state_db', 'session_store', 'config', 'model', 'disk', 'background_queues'):
         health['readiness']['checks'].setdefault(name, {'status': 'ok'})
     health['readiness']['checks'].update(
         {name: {'status': 'degraded', 'state': state} for name, state in states.items()})
@@ -339,6 +339,15 @@ def test_status_fault_baseline_still_blocks_on_any_other_fault(status_fault_base
     degrade(health, **fault)
     if missing:
         del health['readiness']['checks'][missing]
+    with pytest.raises(RuntimeError, match='not healthy'):
+        probe.capture(bridge_root, False)
+
+
+@pytest.mark.parametrize('status', [None, 'unknown', 'failed', 'ok'])
+def test_status_fault_requires_the_exact_degraded_gateway_status(status_fault_baseline, status):
+    probe, _, bridge_root, _, health, _, _ = status_fault_baseline
+    degrade(health)
+    health['readiness']['checks']['gateway']['status'] = status
     with pytest.raises(RuntimeError, match='not healthy'):
         probe.capture(bridge_root, False)
 

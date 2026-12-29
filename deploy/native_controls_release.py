@@ -212,8 +212,8 @@ def required_runtime(source_hashes):
 
 # One attempt a second. The gateway refreshes its shared status record once a minute.
 VERIFY_ATTEMPTS = 90
-READINESS_CHECKS = {
-    'state_db', 'session_store', 'config', 'model', 'disk', 'gateway', 'background_queues'}
+STATUS_FAULT = {'state_db': 'ok', 'session_store': 'ok', 'config': 'ok', 'model': 'ok',
+                'disk': 'ok', 'gateway': 'degraded', 'background_queues': 'ok'}
 
 
 def healthy(health, source_hashes):
@@ -227,8 +227,7 @@ def healthy(health, source_hashes):
     try:
         checks = health['readiness']['checks']
         return (source_hashes == PRE_STATUS_CONTROL_HASHES and health['status'] == 'degraded'
-                and set(checks) == READINESS_CHECKS
-                and [name for name, check in checks.items() if check['status'] != 'ok'] == ['gateway']
+                and {name: check['status'] for name, check in checks.items()} == STATUS_FAULT
                 and checks['gateway']['state'] == 'starting')
     except (AttributeError, KeyError, TypeError):
         return False
