@@ -123,8 +123,10 @@ def test_pinned_factory_executes_next_turn_model_and_effort(tmp_path, monkeypatc
     results, wire = exercise_mobile(tmp_path, monkeypatch, stale=True,
         selections=[selection(MODEL_A, 'low'), selection(MODEL_B, 'high')])
     assert [r['status'] for r in results] == ['completed', 'completed'], results
-    assert [(r['model'], r.get('reasoning')) for r in wire] == [
-        (MODEL_A, {'effort': 'low'}), (MODEL_B, {'effort': 'high'})]
+    # v1.0.8's Copilot chat wire carries the effort as top-level reasoning_effort.
+    assert [(r['model'], r.get('reasoning_effort')) for r in wire] == [
+        (MODEL_A, 'low'), (MODEL_B, 'high')]
+    assert all('reasoning' not in r for r in wire), wire
 
 
 def test_explicit_failure_never_executes_configured_fallback(tmp_path, monkeypatch):
@@ -171,7 +173,8 @@ def _native_main():
     from gateway.config import PlatformConfig
     from gateway.platforms import api_server
     import gateway.run as gateway_run
-    from hermes_state import SessionDB
+    from persistence_assembly import open_persistence, profile_scope
+    from persistence.conversation.sessions import NewSession
     from run_agent import AIAgent
     import backend.native_run_controls as controls
 
@@ -181,7 +184,7 @@ def _native_main():
                 'base_url': 'https://fallback.invalid/v1', 'api_key': 'synthetic-only',
                 'api_mode': 'chat_completions'}
     (home / 'config.yaml').write_text(json.dumps({
-        'model': {'default': DEFAULT, 'provider': 'copilot'},
+        'model': {'default': DEFAULT, 'provider': 'copilot', 'streaming': False},
         'fallback_model': fallback, 'platform_toolsets': {'api_server': []},
         'agent': {'max_turns': 2}, 'auxiliary': {'title_generation': {'enabled': False}},
         'memory': {'memory_enabled': False,
@@ -235,11 +238,12 @@ def _native_main():
         kwargs['max_retries'] = 0
         original_init(self, *args, **kwargs)
     openai.OpenAI.__init__ = sdk_init
-    AIAgent._disable_streaming = True
+    # v1.0.8 seeds streaming per instance from model.streaming (config above).
 
     async def main():
-        db = SessionDB(home / 'state.db')
-        db.create_session(SESSION, 'api_server')
+        # v1.0.8: the adapter's explicit store override is a Persistence handle.
+        db = open_persistence(profile_scope(home=home), eager=True)
+        db.sessions.create(NewSession(session_id=SESSION, source='api_server'))
         adapter = controls.run_controls_adapter(api_server.APIServerAdapter)(
             PlatformConfig(enabled=True, extra={'host': '127.0.0.1', 'port': 0, 'key': KEY}))
         adapter._session_db = db

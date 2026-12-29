@@ -164,11 +164,12 @@ def test_installed_native_midrun_rotation_rejects_duplicate(tmp_path):
         os.environ.get('HERMES_TEST_PYTHON', '/home/lindayi/projects/hermes-mobile/.venv/bin/python'),
         '-c', '''
 import sys
-sys.path.append('/usr/local/lib/hermes-agent/venv/lib/python3.11/site-packages')
+sys.path.append('/usr/local/lib/hermes-agent/venv/lib/python3.14/site-packages')
 import asyncio
 import os
 from pathlib import Path
-from hermes_state import SessionDB
+from persistence_assembly import open_persistence, profile_scope
+from persistence.conversation.sessions import NewSession
 from backend.native_catalog import NativeCatalog
 from backend.orchestration import Orchestrator
 from backend.runs import RunConflict, RunJournal
@@ -178,25 +179,26 @@ from test_orchestration import USER, until
 async def main():
     home = Path(os.environ['HOME']) / 'native-data'
     home.mkdir()
-    db = SessionDB(db_path=home / 'state.db')
-    db.create_session('native', source='test')
-    assert db.try_acquire_session_turn_lease('native', 'first-holder')
+    # v1.0.8: SessionDB lost these verbs; use the storage interface.
+    db = open_persistence(profile_scope(home=home), eager=True)
+    db.sessions.create(NewSession(session_id='native', source='test'))
+    assert db.coordination.try_acquire_turn_lease(session_id='native', holder='first-holder')
     journal = RunJournal(home / 'runs.db')
     catalog = NativeCatalog({'default': home})
     def history(profile, sid):
         return dict(profile=profile, session_id=sid, complete=True, history=[],
-                    canonical_session_id=db.resolve_resume_session_id(sid))
+                    canonical_session_id=db.lineage.resolve_resume_target(sid))
     runtime = Orchestrator(journal, ParallelGateway(), catalog, history_loader=history)
     try:
         first = await runtime.submit(USER, dict(session_id='native', input='one', idempotency_key='one'))
         await until(lambda: runtime.get(USER, first['id'])['status'] == 'running')
         before = journal.latest('owner', 'default', 'native')['anchor']
         assert before['canonical_session_id'] == 'native'
-        db.end_session('native', 'compression')
-        db.create_session('new-tip', source='test', parent_session_id='native')
-        assert db.resolve_resume_session_id('native') == 'new-tip'
-        assert db.resolve_resume_session_id('new-tip') == 'new-tip'
-        assert not db.try_acquire_session_turn_lease('new-tip', 'second-holder')
+        db.sessions.end('native', 'compression')
+        db.sessions.create(NewSession(session_id='new-tip', source='test', parent_session_id='native'))
+        assert db.lineage.resolve_resume_target('native') == 'new-tip'
+        assert db.lineage.resolve_resume_target('new-tip') == 'new-tip'
+        assert not db.coordination.try_acquire_turn_lease(session_id='new-tip', holder='second-holder')
         try:
             await runtime.submit(USER, dict(session_id='new-tip', input='two', idempotency_key='two'))
         except RunConflict:

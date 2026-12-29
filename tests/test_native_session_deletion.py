@@ -20,8 +20,44 @@ from pathlib import Path
 import os
 assert importlib.util.find_spec('backend.native_session_deletion'), 'native deletion guard not implemented'
 from backend.native_session_deletion import DeletionGuard, DeleteRefused
-from hermes_state import SessionDB
+# v1.0.8: hermes_state.SessionDB is a deprecated stand-in; the native store is a
+# persistence_assembly.Persistence handle. Test-only legacy helpers are attached
+# to the handle instance (type(db) stays the exact native class).
+from persistence_assembly import Persistence, open_persistence, profile_scope
+from persistence import RetiredSessionError
+from persistence.conversation.sessions import NewSession
+from persistence.conversation.messages import NewMessage
 home = Path(os.environ['HERMES_HOME'])
+def SessionDB(path):
+    handle = open_persistence(profile_scope(home=Path(path).parent), eager=True)
+    native = handle._bound_store().holder()
+    def create_session(sid, source, **kwargs):
+        try:
+            return handle.sessions.create(NewSession(session_id=sid, source=source, **kwargs))
+        except RetiredSessionError:
+            # v1.0.8 tombstones deleted ids; simulate an outside client that
+            # recreates the same id by clearing only that marker.
+            native._execute_write(lambda c: c.execute("DELETE FROM state_meta WHERE key=?", ('gateway.retired_session.v1.' + sid,)))
+            return handle.sessions.create(NewSession(session_id=sid, source=source, **kwargs))
+    def get_session(sid):
+        record = handle.sessions.get(sid)
+        return None if record is None else record.as_session_row()
+    helpers = dict(
+        create_session=create_session, get_session=get_session,
+        append_message=lambda sid, role, content: handle.messages.append(
+            sid, NewMessage.from_live({'role': role, 'content': content})),
+        end_session=lambda sid, reason: handle.sessions.end(sid, reason),
+        try_acquire_session_turn_lease=lambda sid, holder: handle.coordination.try_acquire_turn_lease(
+            session_id=sid, holder=holder),
+        release_session_turn_lease=lambda sid, holder: handle.coordination.release_turn_lease(
+            session_id=sid, holder=holder),
+        try_acquire_compression_lock=lambda sid, holder: handle.coordination.try_acquire_compression_lock(
+            session_id=sid, holder=holder),
+        _execute_write=lambda fn, patience_s=None: native._execute_write(fn, patience_s=patience_s),
+        _native=native)
+    for name, value in helpers.items():
+        setattr(handle, name, value)
+    return handle
 db = SessionDB(home / 'state.db')
 def make(sid='root', **kwargs):
     db.create_session(sid, 'api_server', **kwargs)
@@ -41,7 +77,7 @@ receipt = guard.delete('root', op)
 assert receipt['deleted'] is True and receipt['id'] == 'root'
 assert receipt['operation_id'] == op and receipt['files_deleted'] is False
 assert db.get_session('root') is None and db.get_session('unrelated')
-assert db._conn.execute("SELECT count(*) FROM messages WHERE session_id='root'").fetchone()[0] == 0
+assert db._native._conn.execute("SELECT count(*) FROM messages WHERE session_id='root'").fetchone()[0] == 0
 again = DeletionGuard(db, home, quiescent=lambda: True)
 assert again.receipt(op) == receipt
 make()  # An outside client may recreate; same operation MUST NOT delete again.
@@ -70,7 +106,7 @@ else:
     raise AssertionError('busy/unknown deletion admitted')
 assert db.get_session('root')
 for table in ('session_turn_leases', 'compression_locks'):
-    rows = db._conn.execute('SELECT holder FROM '+table).fetchall()
+    rows = db._native._conn.execute('SELECT holder FROM '+table).fetchall()
     assert all(r[0] == 'foreign' for r in rows)
 ''')
 
@@ -111,8 +147,8 @@ db._execute_write(lambda c: c.execute("UPDATE sessions SET source='subagent' WHE
 r = guard.delete('root', 'd'*32)
 assert r['deleted'] and set(r['deleted_ids']) == {'root','worker','grandchild'}
 assert all(db.get_session(s) is None for s in r['deleted_ids'])
-assert not db._conn.execute('SELECT * FROM session_turn_leases').fetchall()
-assert not db._conn.execute('SELECT * FROM compression_locks').fetchall()
+assert not db._native._conn.execute('SELECT * FROM session_turn_leases').fetchall()
+assert not db._native._conn.execute('SELECT * FROM compression_locks').fetchall()
 ''')
 
 
@@ -196,9 +232,9 @@ class Base:
             return web.json_response({'error':'unauthorized'}, status=401)
     async def _read_json_body(self, request):
         return await request.json(), None
-    def _ensure_session_db(self):
+    def _ensure_store(self):
         return db
-    async def _ensure_session_db_async(self):
+    async def _ensure_store_async(self):
         return db
     async def _handle_capabilities(self, request):
         return web.json_response({'features':{}})
@@ -382,16 +418,17 @@ asyncio.run(test())
 def test_atomic_final_recheck_catches_racing_metadata_and_lease_loss(tmp_path, change):
     probe(tmp_path, f"""
 make()
-original = db._execute_write
+# v1.0.8: the native writer is the store's StoreHolder; intercept it there.
+original = db._native._execute_write
 count = 0
 def racing(fn, patience_s=None):
     global count
     count += 1
     if count == 3:  # after two native lock acquisitions, before deletion BEGIN
-        db._execute_write = original
+        db._native._execute_write = original
         {change}
     return original(fn, patience_s=patience_s)
-db._execute_write = racing
+db._native._execute_write = racing
 try:
     guard.delete('root','a'*32)
 except DeleteRefused:
@@ -400,7 +437,7 @@ else:
     raise AssertionError('racing mutation admitted')
 assert db.get_session('root')
 assert guard.receipt('a'*32)['status'] == 'refused'
-rows = db._conn.execute('SELECT holder FROM session_turn_leases').fetchall()
+rows = db._native._conn.execute('SELECT holder FROM session_turn_leases').fetchall()
 assert all(row[0] == 'successor' for row in rows)
 """)
 
@@ -434,7 +471,7 @@ transcripts = home/'sessions'; transcripts.mkdir(exist_ok=True)
 f = transcripts/'root.jsonl'; f.write_text('external copy')
 r = guard.delete('root','a'*32)
 assert r['deleted'] is True and r['files_deleted'] is False
-assert not db._conn.execute('SELECT * FROM messages').fetchall()
+assert not db._native._conn.execute('SELECT * FROM messages').fetchall()
 assert f.read_text() == 'external copy'
 assert b'PRIVATE transcript' not in guard.records.read_bytes()
 """)
@@ -504,15 +541,18 @@ def test_native_validation_and_mutation_share_real_sqlite_writer_lock(tmp_path):
     probe(tmp_path, r"""
 import sqlite3
 make()
-other = SessionDB(home/'state.db')
+# v1.0.8 shares one in-process holder per store, so the competing writer is an
+# independent SQLite connection (what another process would use).
+other = sqlite3.connect(home/'state.db', timeout=0, isolation_level=None)
 checks = 0
 def quiescent():
     global checks
     checks += 1
     if checks == 2:
-        assert db._conn.in_transaction
+        assert db._native._conn.in_transaction
         try:
-            other._execute_write(lambda c:c.execute("INSERT INTO sessions(id,source,started_at,parent_session_id) VALUES ('racing','api_server',1,'root')"), patience_s=0)
+            other.execute('BEGIN IMMEDIATE')
+            other.execute("INSERT INTO sessions(id,source,started_at,parent_session_id) VALUES ('racing','api_server',1,'root')")
         except sqlite3.OperationalError as exc:
             assert 'locked' in str(exc)
         else:
@@ -522,7 +562,7 @@ guard.quiescent = quiescent
 assert guard.delete('root','a'*32)['deleted']
 assert checks == 2
 assert not db.get_session('racing')
-other.close()
+other.close()  # shared backend: closes this handle only
 """)
 
 
@@ -542,8 +582,8 @@ def sync_db():
 async def async_db():
     assert adapter._session_deletion_workers == 1, 'DB initialization untracked'
     return db
-adapter._ensure_session_db = sync_db
-adapter._ensure_session_db_async = async_db
+adapter._ensure_store = sync_db
+adapter._ensure_store_async = async_db
 async def test():
     client = await client_for()
     try:

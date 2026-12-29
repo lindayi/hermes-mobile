@@ -126,7 +126,7 @@ def guarded_tick(sdk, adapter, authorized, *, only_job=None, cancel_event=None):
             kwargs['cancel_event'] = cancel_event
         return native_run(job, **kwargs)
 
-    def deliver(job, content, adapters=None, loop=None):
+    def deliver(job, content, adapters=None, loop=None, *, for_failure=False):
         validate_job(job)
         if not authorized() or not job.get('execution_id'):
             return 'Member delivery not authorized'

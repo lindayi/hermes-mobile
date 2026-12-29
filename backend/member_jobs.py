@@ -147,7 +147,6 @@ def verify(config_path, member_id, profile, *, timeout=60, transport=None, attem
         raise ActivationError('Verification timeout must be 10..120 seconds')
     config, home, descriptor = delivery_settings(config_path,member_id,profile,require_verified=False)
     binding = delivery_binding(config,member_id,profile,home)
-    deadline = time.monotonic()+timeout
     cancel = threading.Event()
     timer = threading.Timer(timeout, cancel.set)
     timer.daemon = True
@@ -155,8 +154,11 @@ def verify(config_path, member_id, profile, *, timeout=60, transport=None, attem
         current, _, _ = delivery_settings(config_path,member_id,profile,require_verified=False)
         return not cancel.is_set() and delivery_binding(current,member_id,profile,home) == binding
     with scheduler_lock(home):
-        timer.start()
         sdk, adapter = load_native(home,descriptor)
+        timer.start()
+        # Receipt deadline excludes the (v1.0.x: multi-second) native import;
+        # the run_bounded watchdog still bounds the whole worker process.
+        deadline = time.monotonic()+timeout
         from cron.jobs import create_job, get_job, remove_job
         scripts = home/'scripts'
         scripts.mkdir(mode=0o700,exist_ok=True)

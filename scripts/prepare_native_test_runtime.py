@@ -17,48 +17,60 @@ from deploy.install_core import patch_targets, validate_baselines
 
 
 REPOSITORY = 'https://github.com/NousResearch/hermes-agent'
-REVISION = '8911e2e0edf750b104edbdc106d63d6cdac88524'
+REVISION = 'a6a705983d77be85fa50121eb5f7768f4f6c321d'
 RUNTIME_PATH = Path('/usr/local/lib/hermes-agent')
-PYTHON_VERSION = '3.11'
-UV_VERSION = '0.9.28'
-UV_SHA256 = '7b8460a2b624d8ab27cb293a2c9f2393f9efc4e36e0fb886a6c2360e23fb48be'
+PYTHON_VERSION = '3.14'
+UV_VERSION = '0.13.5'
+UV_SHA256 = 'fa8d26e08e34c29c0c4e820cf3181757086d547240b4f4d31ff1d8bd810ca946'
 OPTIONAL_EXTRAS = ('messaging',)
 SQLITE_REPOSITORY = 'https://github.com/sqlite/sqlite'
 SQLITE_REVISION = 'a5333afb9ad1aa473f8963b92caeaa955f47dc74'
 SQLITE_VERSION = '3.51.3'
 SQLITE_MINIMUM = (3, 51, 3)
 UPSTREAM_HASHES = {
-    'pyproject.toml': '1f928b1560b0669291b3f7d562aa78c99ac4f927375939ca97fd3c3e7494cb91',
-    'uv.lock': '8fd868b9da8b6bc2f4aa94a845e210eccdd5e31be7a0b404f0a8527ced0fddec',
+    'pyproject.toml': '31164e0a1e0d8b9c53b40a79f1935606100b3865e782e93c5af26c28c68a3f02',
+    'uv.lock': '9fe7bc1b3da5f96e2cb7f88eec83debf6da0a160b8c71e1e962787221e08dfe5',
 }
 TARGETS = {
-    'run_agent.py': {
-        'installed_sha256': 'a26e5264738f1c62347e63c1265e562d3cfae439dadc313db48572f3e9cc751b',
-        'staged_sha256': 'fb58e81ac57c0f49370d72146d21250d1cfeaa0b964c9996e972954bbc343609',
+    'agent/turn_facade_lease.py': {
+        'installed_sha256': '319a80b14eb5b4246e2c6649ba7de86f059bc701d14b26cfe714a7446c9387c3',
+        'staged_sha256': '2b6c320561b34bf8ac6be9ca1f6791a6f70e6536aff862fa4ec5d9944800ce95',
     },
     'gateway/platforms/api_server.py': {
-        'installed_sha256': '2893fba247bbe1523eaaf0b90646238c3cfb4208a9a69f3f80fadbc7dd1ddbdd',
-        'staged_sha256': '187c92509b3769c04756f0dc800d3597ea891ea21262e8a32ceaf3972ac95300',
+        'installed_sha256': '2d8bcf712a4abaac98f4b8779dad9c942a3a204dd284ee11592176b2a42d2b67',
+        'staged_sha256': 'fc59cdf675235aaaadbc9bc68eb7bcad5dbd9fd009908a5c575f0d307429b479',
     },
-    'cron/scheduler.py': {
-        'installed_sha256': 'ac0d2f0edcfaf26ffa21aa4e7478b44bb78e6f43e3072697e2849f2b1b13b7e7',
-        'staged_sha256': '4c75d873de809f72e865b9aab2a9f6e1c1008859b60373f9d721d0847d21e9fe',
+    'gateway/platforms/api_server_runs.py': {
+        'installed_sha256': '2d354c3df231c5063ed234ec284861809df817046a72b67cd924aed480d0d940',
+        'staged_sha256': '7fdf0105a731dc1f69e60f11173c5ec02104b6724b90967b02b8dcafb9179627',
     },
-    'tools/send_message_tool.py': {
-        'installed_sha256': '5c0f0898b5a16d5c63cd083281ac5c307541ed704c46acfcfbc368b5eea1dc21',
-        'staged_sha256': '56ed3549db505cb38c9e000cb56ca13017f386c9080c3e5467f34cf9ab12e31c',
+    'gateway/platforms/api_server_store.py': {
+        'installed_sha256': 'e23b76209d8af66e75d0d1d159cfd344beeac7b35b115362a09311c99cd05974',
+        'staged_sha256': '58d6a14bdd19c8b26665286ddbe3dd11875c061304f8db265ea6e652a80e863f',
+    },
+    'cron/scheduler_delivery.py': {
+        'installed_sha256': '6998285915dbd3675e06bceec6ad4cffc5c6028ef36faec1f77b234f4708a296',
+        'staged_sha256': 'c29578d9c7aa824cc1473c0e67263f2e6f2fd8feb8f8416cdea742a77077a54b',
+    },
+    'cron/scheduler_delivery_standalone.py': {
+        'installed_sha256': '6f3816cc2a529b00d5fe0690dfd6bac29de1f41f64e0d5bb6e513c0b3d9cd4bc',
+        'staged_sha256': 'd7e85abf76c08e72c7db8fffd6fd08a1ae462de1d8182daf8ea69d1257e827fa',
+    },
+    'gateway/outbound/send.py': {
+        'installed_sha256': '8c77018f97a1ec961f5b3db187852f74ebcf12b3be817cad64c0e572c63437a3',
+        'staged_sha256': 'd84e3210d37f1ad50b62b0efb980e1fec816d9307da62b549c28118e8a6b36c8',
     },
 }
 PATCHES = (
     {
         'path': 'patches/native-compat.patch',
-        'sha256': '2add04e93a5ea74eeeb407dc9d5556bb38c1454b5c8bf307c3e8490e9b72dd32',
-        'targets': ('gateway/platforms/api_server.py', 'run_agent.py'),
+        'sha256': '87bc43ade8025a45a3815106412a5787a2383bf23b87a1c569d8faa067cf2dd9',
+        'targets': ('agent/turn_facade_lease.py', 'gateway/platforms/api_server.py', 'gateway/platforms/api_server_runs.py', 'gateway/platforms/api_server_store.py'),
     },
     {
         'path': 'patches/cron-delivery.patch',
-        'sha256': '444af4887abcea020baaf8c8cfbf4679670d38cdc2fc302a97ad5c54d68fc1ff',
-        'targets': ('cron/scheduler.py', 'tools/send_message_tool.py'),
+        'sha256': 'b1127b01d205d8f08e334c4a74bc6314c82063d7ced85ee9555d8039d6de08f8',
+        'targets': ('cron/scheduler_delivery.py', 'cron/scheduler_delivery_standalone.py', 'gateway/outbound/send.py'),
     },
 )
 EXISTING_LINKS = ('node_modules', 'package.json')
@@ -360,8 +372,8 @@ def prepare_runtime(repository_root, environ):
         raise RuntimeError('Provisioning must run from the canonical GitHub workspace')
     spec = load_runtime_spec(root)
     records = validate_patch_inputs(root, spec)
-    if sys.version_info[:2] != (3, 11):
-        raise RuntimeError('Native runtime setup requires the pinned Python 3.11 action')
+    if sys.version_info[:2] != (3, 14):
+        raise RuntimeError('Native runtime setup requires the pinned Python 3.14 action')
     target = Path(spec['runtime_path'])
     preserved = _validate_target(target, workspace)
     sqlite_prefix = runner_temp / f'hermes-native-sqlite-{SQLITE_VERSION}'
@@ -439,7 +451,7 @@ def prepare_runtime(repository_root, environ):
         for entry in PATCHES:
             print(f'{entry["path"]} sha256={entry["sha256"]}')
         print(f'Verified SQLite {sqlite_version} and locked extras: {", ".join(spec["extras"])}.')
-        print('Verified all four installed and staged source hashes; no provider or model extras enabled.')
+        print('Verified all patched installed and staged source hashes; no provider or model extras enabled.')
     except BaseException as error:
         try:
             _remove_created_runtime(target, preserved)

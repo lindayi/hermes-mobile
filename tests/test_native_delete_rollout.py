@@ -9,10 +9,14 @@ from deploy import native_controls_release as release
 
 
 def test_deletion_storage_implementation_is_an_attested_dependency():
-    storage = Path('/usr/local/lib/hermes-agent/hermes_state.py')
-    supported = '70c69963f39902bad1b3ed1b943aaa1dc195b986ebd267fe1b0ce49a0c6d6723'
-    assert hashlib.sha256(storage.read_bytes()).hexdigest() == supported
-    assert release.NATIVE_DEPENDENCIES.get(storage) == supported
+    from backend import native_session_deletion as deletion
+    core = Path('/usr/local/lib/hermes-agent')
+    # v1.0.8: the destructive dependency is the persistence layer, not hermes_state.
+    assert core / 'persistence/sqlite/conversation/_store/sessions.py' in {
+        path for path, _ in deletion.SUPPORTED_STORAGE.values()}
+    for storage, supported in deletion.SUPPORTED_STORAGE.values():
+        assert hashlib.sha256(storage.read_bytes()).hexdigest() == supported
+        assert release.NATIVE_DEPENDENCIES.get(storage) == supported
 
 
 @pytest.fixture
@@ -39,7 +43,8 @@ def versions(tmp_path, monkeypatch):
     for root in roots:
         (root / 'backend/model_controls.py').write_text(
             '_CONTROL_HASHES = ' + repr(maps[1])
-            + '\n_PRE_MODEL_CONTROL_HASHES = ' + repr(release.PRE_MODEL_CONTROL_HASHES)
+            + '\n_PRE_V108_CONTROL_HASHES = ' + repr(release.PRE_V108_CONTROL_HASHES)
+        + '\n_PRE_MODEL_CONTROL_HASHES = ' + repr(release.PRE_MODEL_CONTROL_HASHES)
             + '\n_PRE_PHOTO_CONTROL_HASHES = ' + repr(release.PRE_PHOTO_CONTROL_HASHES)
             + '\n_PRE_CLARIFICATION_CONTROL_HASHES = ' + repr(release.PRE_CLARIFICATION_CONTROL_HASHES)
             + '\n_PRE_ROUTING_CONTROL_HASHES = ' + repr(release.PRE_ROUTING_CONTROL_HASHES)

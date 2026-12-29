@@ -2,7 +2,6 @@
 All stores/config/scripts are under pytest tmp_path, never production profiles.
 """
 import asyncio
-import importlib.util
 import json
 import sys
 import threading
@@ -14,15 +13,9 @@ import pytest
 from test_delivery_adapter import adapter, mock_http
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGE = ROOT / 'patches/cron-delivery-stage'
-
-
-def load_staged(name, relative):
-    spec = importlib.util.spec_from_file_location(name, STAGE / relative)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+# Native cron imports may drop the implicit cwd entry; keep the mobile backend importable.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 @pytest.fixture
@@ -33,16 +26,10 @@ def native(tmp_path, monkeypatch):
     token = set_hermes_home_override(tmp_path)
     from cron.jobs import use_cron_store
     with use_cron_store(tmp_path):
-        scheduler = load_staged('cron.mobile_test_scheduler', 'cron/scheduler.py')
-        old = sys.modules.get('tools.send_message_tool')
-        load_staged('tools.send_message_tool', 'tools/send_message_tool.py')
+        import cron.scheduler as scheduler
         try:
             yield scheduler, tmp_path
         finally:
-            if old is not None:
-                sys.modules['tools.send_message_tool'] = old
-            else:
-                sys.modules.pop('tools.send_message_tool', None)
             reset_hermes_home_override(token)
 
 
@@ -75,7 +62,9 @@ def live_run(scheduler, job, obj):
     thread.start()
     ready.wait(5)
     try:
-        return scheduler.run_one_job(job, adapters={obj.platform: obj}, loop=loop)
+        # v1.0.8 run_one_job binds execution_id onto the passed dict (manual-run
+        # callers read it back); each actual run gets its own job snapshot.
+        return scheduler.run_one_job(dict(job), adapters={obj.platform: obj}, loop=loop)
     finally:
         loop.call_soon_threadsafe(loop.stop)
         thread.join(5)
@@ -90,15 +79,7 @@ def test_standalone_execution_preserves_metadata(native, monkeypatch):
         return httpx.Response(200, json={'id':'standalone-receipt', 'status':'stored'})
     mock_http(monkeypatch, serve)
     job, obj = make_job(home)
-    old = sys.modules.get('tools.send_message_tool')
-    try:
-        load_staged('tools.send_message_tool', 'tools/send_message_tool.py')
-        assert scheduler.run_one_job(job)
-    finally:
-        if old is not None:
-            sys.modules['tools.send_message_tool'] = old
-        else:
-            sys.modules.pop('tools.send_message_tool', None)
+    assert scheduler.run_one_job(job)
     assert len(requests) == 1, 'Standalone delivery must preserve execution metadata'
     from cron.executions import list_executions
     assert requests[0]['run_id'] == list_executions(job_id=job['id'])[0]['id']
@@ -145,18 +126,29 @@ def test_failed_mobile_destination_does_not_block_actual_whatsapp_sender(native,
     mock_http(monkeypatch, lambda request: (mobile_calls.append(request) or httpx.Response(503)))
     # Only WhatsApp's HTTP client is replaced, not its actual standalone sender.
     import aiohttp
+    from plugins.platforms.whatsapp.adapter import _bridge_auth_proof
+    bridge_token = 'test-bridge-token-' + 'b'*32
     class Response:
-        status = 200
+        def __init__(self, body, status=200): self.body, self.status = body, status
         async def __aenter__(self): return self
         async def __aexit__(self, *args): pass
-        async def json(self): return {'messageId': 'wa-confirmed'}
+        async def json(self): return self.body
     class Network:
+        # v1.0.8 standalone sender proves the bridge holds its token before posting.
         async def __aenter__(self): return self
         async def __aexit__(self, *args): pass
+        def get(self, url, headers=None, **kwargs):
+            if url.endswith('/auth-proof'):
+                return Response({'authProof': _bridge_auth_proof(bridge_token, headers['X-Hermes-Bridge-Challenge'])})
+            assert url.endswith('/health') and headers == {'Authorization': 'Bearer ' + bridge_token}
+            return Response({'status': 'connected'})
         def post(self, url, **kwargs):
             whatsapp_calls.append((url,kwargs['json']))
-            return Response()
+            return Response({'messageId': 'wa-confirmed'})
     monkeypatch.setattr(aiohttp, 'ClientSession', Network)
+    session = home/'platforms/whatsapp/session'
+    session.mkdir(parents=True)
+    (session/'.bridge-token').write_text(bridge_token)
     job, obj = make_job(home)
     from hermes_cli.plugins import PluginContext, PluginManager, PluginManifest
     from plugins.platforms.whatsapp.adapter import register
@@ -169,7 +161,7 @@ def test_failed_mobile_destination_does_not_block_actual_whatsapp_sender(native,
     job['origin'] = {'platform':'whatsapp','chat_id':'15555550123@s.whatsapp.net'}
     assert scheduler.run_one_job(job)
     assert len(mobile_calls) == 3
-    assert whatsapp_calls == [('http://localhost:3000/send', {
+    assert whatsapp_calls == [('http://127.0.0.1:3000/send', {
         'chatId':'15555550123@s.whatsapp.net','message':'unchanged result'})]
     from cron.jobs import get_job
     from cron.executions import list_executions

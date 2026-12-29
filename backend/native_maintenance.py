@@ -10,6 +10,8 @@ import os
 import sqlite3
 import sys
 import threading
+import hashlib
+import inspect
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -25,6 +27,21 @@ TERMINAL = {'completed', 'failed', 'error', 'interrupted', 'timeout',
 
 
 _tracker_install_lock = threading.Lock()
+# Exact v1.0.8 agent.daemon_pool.DaemonThreadPoolExecutor.submit (profile-scope
+# carry, then stdlib submit). Any other own submit leaves coverage unknown.
+KNOWN_DAEMON_SUBMITS = {'31da1556cff79cb28770af7de9b80ae1312467636252076d044efbeeb22bf724'}
+
+
+def _known_submit(executor_class, submit):
+    if submit is ThreadPoolExecutor.submit:
+        return True
+    if executor_class.__dict__.get('submit') is not submit:
+        return False
+    try:
+        digest = hashlib.sha256(inspect.getsource(submit).encode()).hexdigest()
+    except (OSError, TypeError):
+        return False
+    return digest in KNOWN_DAEMON_SUBMITS
 
 
 class _DelegationWorkTracker:
@@ -46,7 +63,7 @@ class _DelegationWorkTracker:
                 or (t.daemon and getattr(t, '_target', None) is _worker))
                 for t in threading.enumerate()))
         original_submit = executor_class.submit
-        self.known = self.known and original_submit is ThreadPoolExecutor.submit
+        self.known = self.known and _known_submit(executor_class, original_submit)
 
         def submit(executor, fn, /, *args, **kwargs):
             # Nested child timeout pools are unnamed; all daemon-pool work in
@@ -88,7 +105,7 @@ class _DelegationWorkTracker:
             return future
 
         self.submit_wrapper = submit
-        if original_submit is ThreadPoolExecutor.submit:
+        if self.known:
             executor_class.submit = submit
 
     def count(self):
@@ -105,7 +122,7 @@ def install_delegation_tracking():
     Only the dependency-free daemon pool module is imported, never registries.
     All daemon-pool prefixes are covered; stdlib executors remain unchanged.
     """
-    from tools.daemon_pool import DaemonThreadPoolExecutor
+    from agent.daemon_pool import DaemonThreadPoolExecutor
 
     with _tracker_install_lock:
         tracker = DaemonThreadPoolExecutor.__dict__.get('_native_maintenance_tracker')
@@ -219,9 +236,9 @@ def maintenance_snapshot(adapter, registry, delegations, state_db):
 def _local_sources():
     # Looking up already-loaded modules avoids registry initialization (which
     # restores and can mutate the shared durable delegation DB).
-    registry_module = sys.modules.get('tools.process_registry')
+    registry_module = sys.modules.get('terminal_backends.process_registry')
     return (getattr(registry_module, 'process_registry', None),
-            sys.modules.get('tools.async_delegation'),
+            sys.modules.get('agent.subagents.background'),
             Path(os.environ['HERMES_HOME']) / 'state.db')
 
 

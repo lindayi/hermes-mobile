@@ -18,6 +18,18 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
 
 
+def _sdk_db_path(sdk):
+    """The SDK's durable ledger file (v1.0.8: the profile store; legacy: _db_path)."""
+    legacy = getattr(sdk, '_db_path', None)
+    if legacy is not None:
+        return Path(legacy())
+    from persistence_assembly import store_location
+    location = store_location(sdk._scope())
+    if location is None:
+        raise ValueError('notification ledger has no local store')
+    return Path(location)
+
+
 class NotificationConflict(ValueError):
     pass
 
@@ -335,7 +347,7 @@ class NotificationCapture:
                 self.condition.notify_all()
 
     def _matches_home(self):
-        return Path(self.sdk._db_path()).resolve() == self.home / 'state.db'
+        return _sdk_db_path(self.sdk).resolve() == self.home / 'state.db'
 
     def source_row(self, event):
         if event.get('type') != 'async_delegation':
@@ -447,12 +459,13 @@ class NotificationCapture:
         self.envelopes = getattr(self.original_queue, '_notification_envelopes', {})
         self.original_queue._notification_envelopes = self.envelopes
         owner = self
-        def publish(event, result):
-            if not owner._matches_home():
-                return owner.original_publish(event, result)
+        def publish(event, result, **kwargs):
+            # v1.0.8 'delivered' = recorded but never offered (auto-resume); not ours to deliver.
+            if not owner._matches_home() or kwargs.get('delivery', 'pending') != 'pending':
+                return owner.original_publish(event, result, **kwargs)
             with owner.worker(publication=True):
                 owner.outbox.capture(event, result, route=owner.classify(event))
-                return owner.original_publish(event, result)
+                return owner.original_publish(event, result, **kwargs)
         publish._notification_owner = self
         self.publish = publish
         class CapturingQueue:
@@ -561,11 +574,11 @@ def notification_adapter(base, home, *, state_dir):
             super().__init__(*args, **kwargs)
 
         def _notification_sdk(self):
-            from tools import async_delegation
-            return async_delegation
+            from agent.subagents import background
+            return background
 
         def _notification_registry(self):
-            from tools.process_registry import process_registry
+            from terminal_backends.process_registry import process_registry
             return process_registry
 
         def import_notification_records(self, records):

@@ -21,46 +21,95 @@ class DeleteRefused(Exception):
         self.code, self.status = code, status
 
 
-SUPPORTED_STORAGE_PATH = Path('/usr/local/lib/hermes-agent/hermes_state.py')
-SUPPORTED_STORAGE_SHA256 = '70c69963f39902bad1b3ed1b943aaa1dc195b986ebd267fe1b0ce49a0c6d6723'
+_CORE = Path('/usr/local/lib/hermes-agent')
+# Every v1.0.8 module whose code this boundary drives directly: the handle class,
+# the SQLite store/holder (writer lock + BEGIN IMMEDIATE), the delete transaction
+# and delegate walker, the local-lineage scope, the lease repository and the
+# post-commit cleanup. module -> (exact file, sha256). Fail closed on any drift.
+SUPPORTED_STORAGE = {
+    'persistence_assembly': (_CORE / 'persistence_assembly.py', '55da64ce5d4313934ff0037e67a32d17cb883ffaf7c95a68fa111c9dccb498e3'),
+    'persistence.sqlite._backend': (_CORE / 'persistence/sqlite/_backend.py', '837bdd4327fa2f6b220a48c776ca800e21607ce9e47f9efc2fefbef7424ff830'),
+    'persistence.sqlite._holder': (_CORE / 'persistence/sqlite/_holder.py', 'd21546dc35448735a22fbfd16b291866245ce2e333f6ef02714dedb36deec6ae'),
+    'persistence.sqlite.conversation._store.sessions': (_CORE / 'persistence/sqlite/conversation/_store/sessions.py', '6939a5322b5e7f133b37c09cfff20034de3758fae7a0baeff09e6ef87a232d8d'),
+    'persistence.sqlite.conversation._store.local': (_CORE / 'persistence/sqlite/conversation/_store/local.py', 'b4bde4b8eddd3929ee20cd747132d9c5d475248938c053401ea47bbab9552f7f'),
+    'persistence.sqlite.authority.coordination': (_CORE / 'persistence/sqlite/authority/coordination.py', '6033d61f5b77eabd0aa7110507a9f5f91d0a8e83987bec3364f6c9f6649c7de9'),
+    'session_retention': (_CORE / 'session_retention.py', '0914be2370bbe29ddc9bde164894c1b2ec3c9c9dbc2fc763f01d56869160e0d5'),
+}
+
+
+def _storage_modules():
+    import importlib
+    import sys
+    modules = {}
+    for name, (path, digest) in SUPPORTED_STORAGE.items():
+        module = sys.modules.get(name) or importlib.import_module(name)
+        if (Path(module.__file__) != path or Path(module.__spec__.origin) != path
+                or path.resolve() != path
+                or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
+            raise ValueError('Unsupported storage identity')
+        modules[name] = module
+    return modules
 
 
 def _supported_storage(db=None):
-    """Identify our direct destructive dependency, not arbitrary plugin code.
+    """Identify our direct destructive dependencies, not arbitrary plugin code.
 
     The OS and in-process plugins remain trusted. This is a fail-closed ABI
     compatibility pin, not protection against an attacker monkeypatching Python.
     Never opens storage or tests destructive semantics to establish support.
+    Returns the verified modules for the caller to use (never re-imported).
     """
     try:
-        import hermes_state as storage
-        path = SUPPORTED_STORAGE_PATH
-        cls = storage.SessionDB
-        if (Path(storage.__file__) != path or Path(storage.__spec__.origin) != path
-                or path.resolve() != path or cls.__module__ != 'hermes_state'
-                or cls.__qualname__ != 'SessionDB'
-                or Path(cls.__init__.__code__.co_filename) != path
-                or Path(cls.delete_session.__code__.co_filename) != path
-                or (db is not None and type(db) is not cls)
-                or hashlib.sha256(path.read_bytes()).hexdigest() != SUPPORTED_STORAGE_SHA256):
+        m = _storage_modules()
+        paths = {name: path for name, (path, _) in SUPPORTED_STORAGE.items()}
+        assembly, backend = m['persistence_assembly'], m['persistence.sqlite._backend']
+        holder_mod, sessions = m['persistence.sqlite._holder'], m['persistence.sqlite.conversation._store.sessions']
+        local, coordination = m['persistence.sqlite.conversation._store.local'], m['persistence.sqlite.authority.coordination']
+        coord_cls = coordination.SQLiteCoordinationRepository
+        code = lambda fn: Path(fn.__code__.co_filename)
+        expected = (
+            (assembly.Persistence, 'persistence_assembly', 'Persistence'),
+            (backend.SQLiteStore, 'persistence.sqlite._backend', 'SQLiteStore'),
+            (holder_mod.StoreHolder, 'persistence.sqlite._holder', 'StoreHolder'),
+            (coord_cls, 'persistence.sqlite.authority.coordination', 'SQLiteCoordinationRepository'))
+        if (any(cls.__module__ != mod or cls.__qualname__ != qual for cls, mod, qual in expected)
+                or code(assembly.Persistence.__getattr__) != paths['persistence_assembly']
+                or code(holder_mod.StoreHolder._execute_write) != paths['persistence.sqlite._holder']
+                or code(sessions.delete_session) != paths['persistence.sqlite.conversation._store.sessions']
+                or code(sessions._collect_delegate_child_ids) != paths['persistence.sqlite.conversation._store.sessions']
+                or code(sessions.get_session_delete_targets) != paths['persistence.sqlite.conversation._store.sessions']
+                or code(local.owned_lineage_ids) != paths['persistence.sqlite.conversation._store.local']
+                or any(code(getattr(coord_cls, verb)) != paths['persistence.sqlite.authority.coordination']
+                       for verb in ('try_acquire_turn_lease', 'release_turn_lease',
+                                    'try_acquire_compression_lock', 'release_compression_lock'))
+                or code(m['session_retention'].after_sessions_removed) != paths['session_retention']):
             raise ValueError('Unsupported storage identity')
+        if db is not None:
+            if type(db) is not assembly.Persistence or db.read_only:
+                raise ValueError('Unsupported storage identity')
+            store = db._bound_store()
+            if (type(store) is not backend.SQLiteStore or type(store.holder()) is not holder_mod.StoreHolder
+                    or type(store.coordination) is not coord_cls):
+                raise ValueError('Unsupported storage identity')
+        return m
     except Exception:
         raise DeleteRefused('unsupported_native_storage', 503) from None
 
 
 class _NativeWriteFacade:
-    """Per-call composition, never patches a live SessionDB or native class.
+    """Per-call composition, never patches a live StoreHolder or native class.
 
-    Native delete_session supplies the actual deletion callback. Its original
-    _execute_write still owns BEGIN/commit/rollback; validation runs on that
-    exact connection, under its write lock, immediately before the callback.
+    Native delete_session supplies the actual deletion callback. The holder's
+    original _execute_write still owns BEGIN IMMEDIATE/commit/rollback; validation
+    runs on that exact connection, under its writer lock, immediately before the
+    callback.
     """
-    def __init__(self, db, validate=None):
-        self.db, self.validate = db, validate
+    def __init__(self, holder, validate=None):
+        self.holder, self.validate = holder, validate
         self.mutation_started = False
 
     def __getattr__(self, name):
-        return getattr(self.db, name)
+        return getattr(self.holder, name)
 
     def _execute_write(self, fn, patience_s=None):
         def guarded(conn):
@@ -68,7 +117,7 @@ class _NativeWriteFacade:
                 self.validate(conn)
                 self.mutation_started = True
             return fn(conn)
-        return self.db._execute_write(guarded, patience_s=0)
+        return self.holder._execute_write(guarded, patience_s=0)
 
 
 def _references(value, ids):
@@ -101,9 +150,11 @@ class DeletionGuard:
     def __init__(self, db, home, *, quiescent):
         _supported_storage(db)
         self.db, self.home, self.quiescent = db, Path(home), quiescent
+        store_path = Path(db._bound_store().store_path)
         if (not self.home.is_absolute() or self.home.resolve() != self.home
-                or Path(db.db_path) != self.home / 'state.db'
-                or Path(db.db_path).resolve() != self.home / 'state.db'):
+                or Path(db.scope.profile_dir) != self.home
+                or store_path != self.home / 'state.db'
+                or store_path.resolve() != self.home / 'state.db'):
             raise DeleteRefused('native_profile_mismatch', 503)
         directory = self.home / 'mobile-delete-records'
         directory.mkdir(mode=0o700, exist_ok=True)
@@ -142,15 +193,18 @@ class DeletionGuard:
                          (receipt['operation_id'], receipt['id'], json.dumps(receipt)))
             conn.commit()
 
-    def _validate(self, conn, root, targets, holder):
+    def _validate(self, conn, root, targets, holder, modules, native):
         if not conn.in_transaction or self.quiescent() is not True:
             raise DeleteRefused('native_not_quiescent')
         ids = set(targets)
-        # SessionDB's Python lock is non-reentrant: use its connection-level
-        # cascade walker here, never the locking public enumeration method.
-        from hermes_state import _collect_delegate_child_ids
-        actual = {root, *_collect_delegate_child_ids(conn, [root])}
-        if conn is not self.db._conn or actual != ids:
+        # The holder's writer lock is held: use the connection-level walkers,
+        # never the locking public enumeration verbs.
+        local = modules['persistence.sqlite.conversation._store.local']
+        sessions = modules['persistence.sqlite.conversation._store.sessions']
+        if set(local.owned_lineage_ids(conn, root)) != {root}:
+            raise DeleteRefused('ambiguous_session_lineage')
+        actual = {root, *sessions._collect_delegate_child_ids(conn, [root])}
+        if conn is not native._conn or actual != ids:
             raise DeleteRefused('session_changed')
         ph = ','.join('?' for _ in targets)
         rows = {r['id']: dict(r) for r in conn.execute(
@@ -199,8 +253,8 @@ class DeletionGuard:
         for row in conn.execute('SELECT session_key,entry_json FROM gateway_routing'):
             if row['session_key'] in ids or _references(json.loads(row['entry_json']), ids):
                 raise DeleteRefused('routed_session')
-        for row in conn.execute('SELECT origin_session,origin_ui_session_id,parent_session_id,event_json,result_json,task_json FROM async_delegations'):
-            if any(row[k] in ids for k in ('origin_session', 'origin_ui_session_id', 'parent_session_id')):
+        for row in conn.execute('SELECT origin_session,origin_ui_session_id,origin_session_id,parent_session_id,event_json,result_json,task_json FROM async_delegations'):
+            if any(row[k] in ids for k in ('origin_session', 'origin_ui_session_id', 'origin_session_id', 'parent_session_id')):
                 raise DeleteRefused('associated_async_delegation')
             if any(row[k] and _references(json.loads(row[k]), ids) for k in ('event_json', 'result_json', 'task_json')):
                 raise DeleteRefused('associated_async_delegation')
@@ -208,7 +262,7 @@ class DeletionGuard:
     def delete(self, session_id, operation_id):
         if not _valid_id(session_id) or not _valid_operation(operation_id):
             raise DeleteRefused('invalid_deletion_input', 400)
-        _supported_storage(self.db)
+        modules = _supported_storage(self.db)
         previous = self.receipt(operation_id)
         if previous:
             if previous['id'] != session_id:
@@ -223,12 +277,14 @@ class DeletionGuard:
             return previous
         holder = 'mobile-delete:' + uuid.uuid4().hex
         turns, compressions = [], []
-        native = _NativeWriteFacade(self.db)
-        cls = type(self.db)
+        store = self.db._bound_store()
+        coordination = store.coordination
+        native = _NativeWriteFacade(store.holder())
+        sessions = modules['persistence.sqlite.conversation._store.sessions']
         try:
             if self.quiescent() is not True:
                 raise DeleteRefused('native_not_quiescent')
-            targets = self.db.get_session_delete_targets(session_id)
+            targets = list(sessions.get_session_delete_targets(native.holder, session_id))
             if not targets:
                 raise DeleteRefused('session_not_found', 404)
             if len(targets) > 100:
@@ -237,18 +293,20 @@ class DeletionGuard:
                 raise DeleteRefused('invalid_delegate_identity')
             targets = sorted(targets)
             for sid in targets:
-                if not cls.try_acquire_session_turn_lease(native, sid, holder, patience_s=0):
+                if not coordination.try_acquire_turn_lease(session_id=sid, holder=holder, patience_s=0):
                     raise DeleteRefused('session_busy')
                 turns.append(sid)
-                if not cls.try_acquire_compression_lock(native, sid, holder):
+                if not coordination.try_acquire_compression_lock(session_id=sid, holder=holder):
                     raise DeleteRefused('session_busy')
                 compressions.append(sid)
-            native.validate = lambda conn: self._validate(conn, session_id, targets, holder)
-            if not cls.delete_session(native, session_id, expected_delete_ids=targets):
+            native.validate = lambda conn: self._validate(conn, session_id, targets, holder, modules, native.holder)
+            from gateway.session_ingress_media import native_inputs_root
+            removed = sessions.delete_session(native, session_id, expected_delete_ids=targets,
+                                              media_root=str(native_inputs_root()))
+            if not removed or set(removed) != set(targets):
                 raise DeleteRefused('session_changed')
             receipt.update(deleted=True, status='deleted', deleted_ids=targets)
             self._save(receipt)
-            return receipt
         except Exception as error:
             failure = error if isinstance(error, DeleteRefused) else DeleteRefused('native_evidence_unavailable', 503)
             if not native.mutation_started:
@@ -262,10 +320,17 @@ class DeletionGuard:
         finally:
             native.validate = None
             for sid in reversed(compressions):
-                cls.release_compression_lock(native, sid, holder)
+                coordination.release_compression_lock(session_id=sid, holder=holder)
             for sid in reversed(turns):
-                cls.release_session_turn_lease(native, sid, holder)
-
+                coordination.release_turn_lease(session_id=sid, holder=holder)
+        # Native post-commit work (plugin hook, retired media). Transcript files
+        # are deliberately retained (sessions_dir=None): files_deleted is False.
+        try:
+            modules['session_retention'].after_sessions_removed(
+                self.db, self.home, targets, reason='delete', primary=session_id, sessions_dir=None)
+        except Exception:
+            pass
+        return receipt
 
 
 
@@ -411,7 +476,9 @@ def session_deletion_adapter(base, home, *, evidence=_native_evidence):
                     # Owner-only fixed home; native open/schema work belongs
                     # to this tracked worker too, not an untracked lazy await.
                     _supported_storage()
-                    db = self._ensure_session_db()
+                    db = self._ensure_store()
+                    if db is None:
+                        raise DeleteRefused('native_delete_unavailable', 503)
                     guard = DeletionGuard(db, home, quiescent=lambda: admitted == 0 and self._deletion_quiescent())
                     return guard.delete(sid, body['operation_id'])
                 scheduled = True
@@ -434,7 +501,9 @@ def session_deletion_adapter(base, home, *, evidence=_native_evidence):
                 return web.json_response({'error': {'code': 'invalid_operation_id'}}, status=400)
             try:
                 def lookup():
-                    db = self._ensure_session_db()
+                    db = self._ensure_store()
+                    if db is None:
+                        raise DeleteRefused('receipt_unavailable', 503)
                     return DeletionGuard(db, home, quiescent=lambda: False).receipt(operation_id)
                 receipt = await self._deletion_job(lookup)
                 if receipt is None:
@@ -455,7 +524,7 @@ def session_deletion_adapter(base, home, *, evidence=_native_evidence):
             if not request.match_info.get('profile') and not request.path.startswith('/p/'):
                 try:
                     _supported_storage(getattr(self, '_session_db', None))
-                    _supported_storage(getattr(self, '_session_dbs', {}).get(str(home)))
+                    _supported_storage(getattr(self, '_home_stores', {}).get(str(home)))
                 except DeleteRefused:
                     data.setdefault('features', {}).pop('mobile_session_delete_version', None)
                 else:

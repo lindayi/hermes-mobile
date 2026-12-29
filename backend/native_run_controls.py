@@ -1,5 +1,6 @@
 """Process-local compatibility for the dedicated mobile owner listener only."""
 import asyncio
+import dataclasses
 import json
 import base64
 import inspect
@@ -64,11 +65,22 @@ def validate_photo_text_budget(body):
         raise ValueError('Native text request exceeds the existing limit')
 
 
+def _copilot_catalog():
+    """Catalog module of the installed github-copilot plugin (v1.0.8 moved it out of core)."""
+    import sys
+    from providers import get_provider_profile
+
+    profile = get_provider_profile('copilot')
+    return sys.modules[profile.picker_catalog.__module__]
+
+
 def _mobile_model_options():
     try:
         from gateway.platforms import api_server
         from hermes_cli.inventory import build_model_options_payload, load_picker_context
-        from hermes_cli import models as model_catalog
+        from hermes_cli.models import _urlopen_model_catalog_request
+
+        model_catalog = _copilot_catalog()
 
         provider_catalog = build_model_options_payload(
             load_picker_context(), include_unconfigured=True)
@@ -96,8 +108,8 @@ def _mobile_model_options():
         # The generic helper may retry anonymously. That is not capability authority.
         from urllib.request import Request
         request = Request(model_catalog.COPILOT_MODELS_URL, headers={
-            **model_catalog.copilot_default_headers(), 'Authorization': 'Bearer ' + token})
-        with model_catalog._urlopen_model_catalog_request(request, timeout=5.0) as response:
+            **model_catalog.copilot_default_headers(api_key=token), 'Authorization': 'Bearer ' + token})
+        with _urlopen_model_catalog_request(request, timeout=5.0) as response:
             raw = response.read(1_048_577)
         if len(raw) > 1_048_576:
             return dict(_MOBILE_MODEL_OPTIONS_UNAVAILABLE)
@@ -277,14 +289,73 @@ def _install_photo_hook_privacy():
         lifecycle.invoke_hook = invoke_hook
 
 
+def _install_photo_strip_guard():
+    """Native recovery drops images and resends text; a mobile photo turn must fail instead."""
+    import agent.chat_completion_helpers as chat_helpers
+    import agent.turn_api_request as turn_request
+    import agent.turn_recovery as recovery
+    import session_rescue
+
+    with _PHOTO_HOOK_INSTALL_LOCK:
+        if getattr(recovery.recover_before_classification, '_mobile_photo_guard', False):
+            return
+        recover = recovery.recover_before_classification
+        strip_retry = recovery._strip_request_images_and_retry
+        divert = session_rescue.divert_session_transcript_jsonl
+
+        @wraps(strip_retry)
+        def guarded_strip_retry(agent, api_messages):
+            if getattr(agent, '_mobile_photo_turn', False):
+                agent._refuse_photo_strip()
+            return strip_retry(agent, api_messages)
+
+        @wraps(recover)
+        def guarded_recover(agent, api_error, **kwargs):
+            rejected = getattr(agent, '_image_rejecting_models', None)
+            before = set(rejected or ())
+            result = recover(agent, api_error, **kwargs)
+            if getattr(agent, '_mobile_photo_turn', False) and set(rejected or ()) != before:
+                agent._refuse_photo_strip()
+            return result
+
+        def guarded_send_strip(strip):
+            @wraps(strip)
+            def send_strip(agent, api_messages):
+                stripped = strip(agent, api_messages)
+                if stripped and getattr(agent, '_mobile_photo_turn', False):
+                    agent._refuse_photo_strip()
+                return stripped
+            return send_strip
+
+        @wraps(divert)
+        def private_divert(session_id, messages, **kwargs):
+            return divert(session_id, _canonical_photo_message(list(messages or ())), **kwargs)
+
+        guarded_recover._mobile_photo_guard = True
+        recovery._strip_request_images_and_retry = guarded_strip_retry
+        for module in (turn_request, chat_helpers):
+            module.strip_images_for_rejecting_model = guarded_send_strip(
+                module.strip_images_for_rejecting_model)
+        session_rescue.divert_session_transcript_jsonl = private_divert
+        import sys
+        for module in list(sys.modules.values()):
+            if (getattr(module, '__name__', '').startswith('agent.')
+                    and module.__dict__.get('recover_before_classification') is recover):
+                module.recover_before_classification = guarded_recover
+        recovery.recover_before_classification = guarded_recover
+
+
 @lru_cache(maxsize=16)
 def _private_photo_class(base):
     class PrivatePhotoAgent(base):
         def __setattr__(self, name, value):
             if name == '_vision_supported' and value is False and getattr(self, '_mobile_photo_turn', False):
-                super().__setattr__('_mobile_photo_failed', True)
-                raise NativePhotoFailure('The configured model rejected photo input; select a vision-capable model and resend.')
+                self._refuse_photo_strip()
             super().__setattr__(name, value)
+
+        def _refuse_photo_strip(self):
+            self._mobile_photo_failed = True
+            raise NativePhotoFailure('The configured model rejected photo input; select a vision-capable model and resend.')
 
         def run_conversation(self, user_message, *args, **kwargs):
             self._mobile_photo_turn = isinstance(user_message, list) and any(
@@ -294,6 +365,7 @@ def _private_photo_class(base):
                 self._mobile_photo_turn = False
                 raise NativePhotoFailure('The configured model does not support photos; select a vision-capable model and resend.')
             _install_photo_hook_privacy()
+            _install_photo_strip_guard()
             hook_token = _MOBILE_PHOTO_HOOK_ACTIVE.set(self._mobile_photo_turn)
             try:
                 try:
@@ -317,10 +389,6 @@ def _private_photo_class(base):
                 self._mobile_photo_failed = True
                 raise NativePhotoFailure('The configured vision analyzer could not process the attached image.')
             return super()._describe_image_for_anthropic_fallback(image_url, role)
-
-        def _save_session_log(self, messages=None):
-            return super()._save_session_log(photo_persistence_copy(
-                messages if messages is not None else self._session_messages))
 
         def _dump_api_request_debug(self, api_kwargs, *, reason, error=None):
             safe_error = RuntimeError(photo_persistence_copy(str(error))) if error is not None else None
@@ -359,36 +427,85 @@ def _private_photo_class(base):
     return PrivatePhotoAgent
 
 
-def _private_db_method(method):
+def _private_record(record):
+    """Canonicalize one v1.0.8 storage record; held records must match stored text."""
+    if isinstance(record, (list, tuple)):
+        return type(record)(_private_record(item) for item in record)
+    if not dataclasses.is_dataclass(record) or isinstance(record, type):
+        return record
+    changes = {}
+    for field in dataclasses.fields(record):
+        value = getattr(record, field.name)
+        if field.name == 'api_content':
+            copied = None if _INLINE_PHOTO.search(str(value)) else value
+        elif field.name == 'content':
+            copied = (_canonical_photo_content(value) if getattr(record, 'role', None) == 'user'
+                      else photo_persistence_copy(value))
+        elif dataclasses.is_dataclass(value) or (
+                isinstance(value, tuple) and any(dataclasses.is_dataclass(item) for item in value)):
+            copied = _private_record(value)
+        elif isinstance(value, tuple):
+            copied = tuple(photo_persistence_copy(item) for item in value)
+        else:
+            copied = photo_persistence_copy(value)
+        if copied != value:
+            changes[field.name] = copied
+    return dataclasses.replace(record, **changes) if changes else record
+
+
+def _private_repository_method(method):
     signature = inspect.signature(method)
+
+    @wraps(method)
     def private_write(*args, **kwargs):
         bound = signature.bind(*args, **kwargs)
-        for key in ('messages', 'content', 'api_content'):
-            if key in bound.arguments:
-                value = bound.arguments[key]
-                if key == 'api_content' and _INLINE_PHOTO.search(str(value)):
-                    bound.arguments[key] = None
-                elif key == 'content' and bound.arguments.get('role') == 'user':
-                    bound.arguments[key] = _canonical_photo_content(value)
-                elif key == 'messages':
-                    bound.arguments[key] = _canonical_photo_message(value)
-                elif key == 'content':
-                    bound.arguments[key] = photo_persistence_copy(value)
-                else:
-                    bound.arguments[key] = photo_persistence_copy(value)
+        for key, value in bound.arguments.items():
+            if key == 'session_id':
+                continue
+            if key == 'api_content':
+                if _INLINE_PHOTO.search(str(value)):
+                    return False  # The replay sidecar holds image bytes: never store it.
+            elif key == 'content':
+                bound.arguments[key] = _canonical_photo_content(value)
+            elif key in _PRIVATE_RECORD_ARGUMENTS:
+                bound.arguments[key] = _private_record(value)
         return method(*bound.args, **bound.kwargs)
     return private_write
+
+
+_PRIVATE_RECORD_ARGUMENTS = frozenset({
+    'message', 'messages', 'replacement', 'changes', 'carried', 'coverage', 'held_for_cas'})
+_PRIVATE_REPOSITORY_WRITES = (
+    'append', 'append_batch', 'compact', 'replace_transcript', 'rewrite_pruned_rows',
+    'set_user_message_content', 'set_latest_user_api_content', 'set_message_api_content')
+
+
+def _install_private_storage(agent):
+    """Wrap every transcript write of the agent's store; an unknown store fails closed."""
+    from persistence_assembly import Persistence
+
+    handles = [handle for handle in (getattr(agent, 'persistence', None),
+                                     getattr(agent, '_session_db', None)) if handle is not None]
+    for handle in handles:
+        if not isinstance(handle, Persistence):
+            handle = getattr(handle, '_store', None)  # hermes_state.SessionDB stand-in
+        if not isinstance(handle, Persistence):
+            raise RuntimeError('Private photo storage is unavailable for this session store')
+        if handle.read_only:
+            continue
+        repository = handle.messages
+        if getattr(repository, '_mobile_photo_private', False):
+            continue
+        for name in _PRIVATE_REPOSITORY_WRITES:
+            setattr(repository, name, _private_repository_method(getattr(repository, name)))
+        repository._mobile_photo_private = True
 
 
 def private_photo_agent(agent):
     _install_photo_log_filters()
     agent.__class__ = _private_photo_class(type(agent))
-    db = getattr(agent, '_session_db', None)
-    if db is not None and not getattr(db, '_mobile_photo_private', False):
-        for name in ('_insert_message_rows', 'append_message', 'archive_and_compact',
-                     'set_latest_user_api_content'):
-            setattr(db, name, _private_db_method(getattr(db, name)))
-        db._mobile_photo_private = True
+    if any(getattr(agent, name, None) is not None for name in ('persistence', '_session_db')):
+        _install_private_storage(agent)
     return agent
 
 
@@ -651,8 +768,13 @@ def run_controls_adapter(base):
                         if result.get('model') != selected_model:
                             raise RuntimeError('Selected reasoning transport is unavailable')
                         if agent.api_mode == 'chat_completions':
-                            result['extra_body'] = {**result.get('extra_body', {}),
-                                                    'reasoning': {'effort': reasoning_effort}}
+                            # The Copilot plugin's chat wire field; send one effort only.
+                            result['reasoning_effort'] = reasoning_effort
+                            extra = {key: value for key, value in (result.get('extra_body') or {}).items()
+                                     if key != 'reasoning'}
+                            result.pop('extra_body', None)
+                            if extra:
+                                result['extra_body'] = extra
                         elif agent.api_mode == 'codex_responses':
                             result['reasoning'] = {'effort': reasoning_effort}
                         else:
@@ -669,7 +791,7 @@ def run_controls_adapter(base):
                     selected_reasoning_extra, agent)
                 agent._supports_reasoning_extra_body = MethodType(
                     selected_reasoning_supported, agent)
-            if hasattr(agent, '_save_session_log'):
+            if hasattr(agent, '_dump_api_request_debug'):
                 agent = private_photo_agent(agent)
             if run_id is None:
                 return agent  # Other native entry points retain their ordinary lifecycle.
@@ -706,8 +828,23 @@ def run_controls_adapter(base):
             agent.steer = steer
             agent.clear_interrupt = clear_interrupt
             agent.run_conversation = run
-            agent.clarify_callback = lambda question, choices=None, multi_select=False: (
-                self._clarify(run_id, agent, question, choices, multi_select))
+            def clarify_callback(question, choices=None, multi_select=False):
+                if isinstance(question, list):
+                    # v1.0.8 batch contract: questions=[{qid, question, choices, multi_select}]
+                    # -> {"answers": {qid: raw | None}, "outcome": ...}. Each question is
+                    # asked through the same run-bound waiter, stopping at the first miss.
+                    answers, outcome = {}, 'submitted'
+                    for entry in question:
+                        try:
+                            answers[entry['qid']] = self._clarify(
+                                run_id, agent, entry['question'], entry.get('choices'),
+                                bool(entry.get('multi_select')))
+                        except RuntimeError as exc:
+                            outcome = 'timed_out' if 'expired' in str(exc) else 'cancelled'
+                            break
+                    return {'answers': answers, 'outcome': outcome}
+                return self._clarify(run_id, agent, question, choices, multi_select)
+            agent.clarify_callback = clarify_callback
             def commentary(text, already_streamed=False):
                 # This is the native safe PUBLIC interim seam, never reasoning.
                 if (already_streamed or not getattr(agent, 'show_commentary', True)

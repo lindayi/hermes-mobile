@@ -1,7 +1,15 @@
 """Install reviewed Hermes compatibility patches. Requires explicit sudo execution."""
 from pathlib import Path
 
-ALLOWED={'run_agent.py','gateway/platforms/api_server.py','cron/scheduler.py','tools/send_message_tool.py'}
+ALLOWED={
+    'agent/turn_facade_lease.py',
+    'gateway/platforms/api_server.py',
+    'gateway/platforms/api_server_runs.py',
+    'gateway/platforms/api_server_store.py',
+    'cron/scheduler_delivery.py',
+    'cron/scheduler_delivery_standalone.py',
+    'gateway/outbound/send.py',
+}
 
 
 def patch_targets(text):

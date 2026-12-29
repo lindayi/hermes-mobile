@@ -10,6 +10,16 @@ _OWNER_SOURCE = Path('/home/lindayi/projects/hermes-mobile')
 _OWNER_RELEASES = Path('/home/lindayi/.local/share/hermes-mobile-deploy/releases')
 _CONTROL_HASHES = {
     'backend/native_controls_service.py': 'f0b27766bb923976cc97dccacd54005989f74e026a6ecc2f167817a248ee24ab',
+    'backend/native_run_controls.py': 'd69e31c420e58d01a3672dd61142b4f3d9fa1c777e84ff54e66d486c9c98da60',
+    'backend/native_api_service.py': 'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22',
+    'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
+    'backend/native_session_deletion.py': '3777fa8862971a98c170cc1a03e5db903c6eaaffee9deba44cb9f955a65e22a4',
+    'backend/native_notifications.py': '1e3363f6bec3243db5ca80176da71687adaf2091b2dba0863d117edae47c2467',
+}
+
+# Exact live family on Hermes v0.20, retained for drain/rollback of the v1.0.8 upgrade.
+_PRE_V108_CONTROL_HASHES = {
+    'backend/native_controls_service.py': 'f0b27766bb923976cc97dccacd54005989f74e026a6ecc2f167817a248ee24ab',
     'backend/native_run_controls.py': 'dea26481acb1eea4b740ce311fa225bdc1ede8fc7936e253ae1999d9558cf013',
     'backend/native_api_service.py': 'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22',
     'backend/native_maintenance.py': 'e79cfee2bf8d32c3f51dd3ee9247e23029376e10c5e55ea21aa373d6d72535c5',
@@ -89,7 +99,7 @@ def _control_source_hashes(root):
     """Select an exact approved version, never a per-file mixture."""
     import hashlib
     try:
-        versions = (_CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES, _PRE_CLARIFICATION_CONTROL_HASHES,
+        versions = (_CONTROL_HASHES, _PRE_V108_CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES, _PRE_CLARIFICATION_CONTROL_HASHES,
                     _PRE_ROUTING_CONTROL_HASHES,
                     _TIMEOUT_BASELINE_CONTROL_HASHES, _PREVIOUS_CONTROL_HASHES)
         for hashes in versions:
@@ -121,7 +131,7 @@ def standalone_owner_verified():
     from pathlib import Path
     try:
         native=Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server.py')
-        if hashlib.sha256(native.read_bytes()).hexdigest()!='187c92509b3769c04756f0dc800d3597ea891ea21262e8a32ceaf3972ac95300':
+        if hashlib.sha256(native.read_bytes()).hexdigest()!='fc59cdf675235aaaadbc9bc68eb7bcad5dbd9fd009908a5c575f0d307429b479':
             return False
         pid=subprocess.check_output(
             ['/usr/bin/systemctl','--user','show','hermes-mobile-api.service',

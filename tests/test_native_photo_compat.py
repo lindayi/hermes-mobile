@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import socket
 import subprocess
+import tarfile
 import textwrap
 import time
 
@@ -25,9 +26,16 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE_PYTHON = '/usr/local/lib/hermes-agent/venv/bin/python'
 
 
-def run_native_probe(tmp_path, code):
+# NousResearch/hermes-labs-plugins@49f0c0f, the revision v1.0.8's plugin catalog pins.
+COPILOT_PLUGIN = ROOT / 'tests/fixtures/github-copilot-plugin-49f0c0f.tar.gz'
+
+
+def run_native_probe(tmp_path, code, *, copilot_plugin=False):
     home = tmp_path / 'isolated-home'
     home.mkdir()
+    if copilot_plugin:
+        with tarfile.open(COPILOT_PLUGIN) as archive:
+            archive.extractall(home / 'plugins', filter='data')
     environment = {
         'HOME': str(home),
         'HERMES_HOME': str(home),
@@ -103,8 +111,9 @@ def test_pinned_github_reasoning_effort_reaches_both_provider_wire_modes(tmp_pat
         chat_helpers._prompt_cache_scope_for_agent = lambda agent: 'synthetic-scope'
         chat_helpers._provider_preferences_for_agent = lambda agent: None
         native_compaction.native_compaction_context_management = lambda *args, **kwargs: None
-        import providers
-        assert providers.get_provider_profile('copilot').__class__.__name__ == 'CopilotProfile'
+        # v1.0.8 moved GitHub Copilot out of core: use the catalog-pinned plugin.
+        from providers import get_provider_profile
+        assert type(get_provider_profile('copilot')).__name__ == 'CopilotProfile'
 
         class Base:
             def __init__(self):
@@ -174,16 +183,48 @@ def test_pinned_github_reasoning_effort_reaches_both_provider_wire_modes(tmp_pat
             for effort in ('low', 'high', 'none'):
                 kwargs = wire_kwargs(mode, effort)
                 if mode == 'chat_completions':
-                    assert kwargs['extra_body']['reasoning'] == {'effort': effort}
+                    assert kwargs['reasoning_effort'] == effort
+                    assert 'reasoning' not in kwargs.get('extra_body', {})
                 else:
                     assert kwargs['reasoning'] == {'effort': effort}
 
             default_kwargs = wire_kwargs(mode, None)
             if mode == 'chat_completions':
                 assert 'reasoning' not in default_kwargs.get('extra_body', {})
+                assert 'reasoning_effort' not in default_kwargs
             else:
                 assert 'reasoning' not in default_kwargs
-    ''')
+    ''', copilot_plugin=True)
+
+
+def test_model_options_read_the_installed_copilot_plugin_catalog(tmp_path):
+    run_native_probe(tmp_path, r'''
+        import io, json
+        from gateway.platforms import api_server
+        import hermes_cli.inventory as inventory
+        import hermes_cli.models as models
+        import backend.native_run_controls as controls
+
+        inventory.load_picker_context = lambda: object()
+        inventory.build_model_options_payload = lambda context, include_unconfigured: {
+            'provider': 'copilot', 'model': 'model-a',
+            'providers': [{'slug': 'copilot', 'authenticated': True, 'models': ['model-a']}]}
+        api_server._resolve_request_runtime_agent_kwargs = lambda provider: {'api_key': 'synthetic-token'}
+        seen = []
+        def urlopen(request, timeout):
+            seen.append((request.full_url, request.get_header('Authorization'),
+                         request.get_header('Editor-version')))
+            return io.BytesIO(json.dumps({'data': [{'id': 'model-a', 'capabilities': {
+                'supports': {'reasoning_effort': ['low', 'xhigh']}}}]}).encode())
+        models._urlopen_model_catalog_request = urlopen
+        assert controls._mobile_model_options() == {
+            'available': True, 'default': {'model': 'model-a', 'provider': 'copilot'},
+            'models': [{'id': 'model-a', 'provider': 'copilot', 'label': 'model-a',
+                        'reasoning_efforts': ['low', 'xhigh']}]}
+        assert len(seen) == 1 and seen[0][:2] == (
+            'https://api.githubcopilot.com/models', 'Bearer synthetic-token')
+        assert seen[0][2], 'Copilot editor headers are required'
+    ''', copilot_plugin=True)
 
 
 @contextmanager
@@ -207,7 +248,9 @@ def native_photo_api(tmp_path, *, provider_failure=False, provider_echo=False, a
         from threading import Thread
         from gateway.config import PlatformConfig
         from gateway.platforms.api_server import APIServerAdapter
-        from hermes_state import SessionDB
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.sessions import NewSession
+        from persistence.conversation.messages import NewMessage
         from run_agent import AIAgent
         import hermes_cli.lifecycle as lifecycle
         from backend.native_run_controls import private_photo_agent, run_controls_adapter
@@ -216,15 +259,15 @@ def native_photo_api(tmp_path, *, provider_failure=False, provider_echo=False, a
             Path(os.environ['HERMES_HOME']), Path(os.environ['NATIVE_READY']),
             Path(os.environ['NATIVE_CAPTURE']), os.environ['NATIVE_API_KEY'],
             int(os.environ['NATIVE_API_PORT']))
-        db = SessionDB(db_path=home / 'state.db')
+        db = open_persistence(profile_scope(home=home), eager=True)
         if os.environ.get('NATIVE_ALIASES') == '1':
-            db.create_session('photo-alias-one', 'api_server')
-            db.end_session('photo-alias-one', 'compression')
-            db.create_session('photo-alias-two', 'api_server', parent_session_id='photo-alias-one')
-            db.end_session('photo-alias-two', 'compression')
-            db.create_session('photo-assembled-session', 'api_server', parent_session_id='photo-alias-two')
+            db.sessions.create(NewSession(session_id='photo-alias-one', source='api_server'))
+            db.sessions.end('photo-alias-one', 'compression')
+            db.sessions.create(NewSession(session_id='photo-alias-two', source='api_server', parent_session_id='photo-alias-one'))
+            db.sessions.end('photo-alias-two', 'compression')
+            db.sessions.create(NewSession(session_id='photo-assembled-session', source='api_server', parent_session_id='photo-alias-two'))
         else:
-            db.create_session('photo-assembled-session', 'api_server')
+            db.sessions.create(NewSession(session_id='photo-assembled-session', source='api_server'))
         captures, compactions, hooks = [], [], []
         lifecycle.has_hook = lambda name: name in {'pre_api_request', 'pre_llm_call', 'post_llm_call'}
         def capture_hook(name, *args, **kwargs):
@@ -235,6 +278,12 @@ def native_photo_api(tmp_path, *, provider_failure=False, provider_echo=False, a
         class ProviderHandler(BaseHTTPRequestHandler):
             def do_POST(self):
                 payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                # v1.0.8 also probes custom endpoints and names new sessions in the
+                # background; both must stay text-only and neither is the photo turn.
+                if not self.path.endswith('/chat/completions') or 'response_format' in payload:
+                    assert 'data:image/' not in json.dumps(payload)
+                    self.send_error(404)
+                    return
                 images, image_urls, texts = [], [], []
                 for message in payload.get('messages', []):
                     content = message.get('content')
@@ -290,7 +339,7 @@ def native_photo_api(tmp_path, *, provider_failure=False, provider_echo=False, a
                 enabled_toolsets=[], skip_memory=True, skip_background_review=True,
                 skip_context_files=True, max_iterations=1, quiet_mode=True,
                 session_id=kwargs['session_id'], platform='api_server')
-            agent._session_db = db
+            agent._session_db = agent.persistence = db
             agent._session_db_created = True
             agent._model_supports_vision = lambda: True
             agent._disable_streaming = True
@@ -314,7 +363,7 @@ def native_photo_api(tmp_path, *, provider_failure=False, provider_echo=False, a
                     'metadata': {key: value for key, value in live.items()
                                  if key not in ('content', 'api_content')},
                 })
-                db.archive_and_compact(agent.session_id, agent._session_messages)
+                db.messages.compact(agent.session_id, [NewMessage.from_live(m) for m in agent._session_messages])
                 capture_path.write_text(json.dumps({'captures': captures, 'compactions': compactions, 'hooks': hooks}))
                 return result
 
@@ -417,15 +466,27 @@ def test_native_transcript_and_json_snapshot_omit_image_bytes(tmp_path):
         from datetime import datetime
         from pathlib import Path
         import os
-        from hermes_state import SessionDB
+        import sqlite3
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.messages import NewMessage
+        from persistence.conversation.sessions import NewSession
         from run_agent import AIAgent
-        from backend.native_run_controls import private_photo_agent
+        from backend.native_run_controls import _install_photo_strip_guard, private_photo_agent
 
         home = Path(os.environ['HERMES_HOME'])
-        db = SessionDB(home / 'state.db')
-        db.create_session('photo-fixture', 'api_server')
+        db = open_persistence(profile_scope(home=home), eager=True)
+        db.sessions.create(NewSession(session_id='photo-fixture', source='api_server'))
+        def stored():
+            connection = sqlite3.connect(home / 'state.db')
+            connection.row_factory = sqlite3.Row
+            try:
+                return connection.execute(
+                    'SELECT content, api_content FROM messages WHERE session_id=? ORDER BY id',
+                    ('photo-fixture',)).fetchall()
+            finally:
+                connection.close()
         agent = AIAgent.__new__(AIAgent)
-        agent._session_db = db
+        agent._session_db = agent.persistence = db
         agent._session_db_created = True
         agent._last_flushed_db_idx = 0
         agent._flushed_db_message_ids = set()
@@ -446,11 +507,7 @@ def test_native_transcript_and_json_snapshot_omit_image_bytes(tmp_path):
         }
         message['api_content'] = json.dumps(message)
         agent._flush_messages_to_session_db([message], conversation_history=[])
-        row = db._conn.execute(
-            'SELECT content, api_content FROM messages WHERE session_id=?',
-            ('photo-fixture',),
-        ).fetchone()
-        assert row is not None
+        row = stored()[0]
         assert '[screenshot]' in row['content']
         from backend.task_reminder_presentation import matches_user
         photo_run = {'id': 'photo-fixture-run', 'input': 'Describe this synthetic photo.',
@@ -467,11 +524,15 @@ def test_native_transcript_and_json_snapshot_omit_image_bytes(tmp_path):
         agent._cached_system_prompt = ''
         agent.tools = []
         agent.verbose_logging = False
-        agent._save_session_log([message])
-        snapshot = (agent.logs_dir / 'session_photo-fixture.json').read_text()
+        # v1.0.8 replaced the per-session JSON log with a rescue JSONL written
+        # when the store is swapped out; it is the remaining snapshot surface.
+        _install_photo_strip_guard()
+        from session_rescue import divert_session_transcript_jsonl
+        snapshot = divert_session_transcript_jsonl(
+            'photo-fixture', [message], sessions_dir=agent.logs_dir).read_text()
         assert marker not in snapshot
         assert 'data:image/' not in snapshot
-        assert '[photo attachment omitted after processing]' in snapshot
+        assert 'Describe this synthetic photo.' in snapshot and '[screenshot]' in snapshot
         assert marker not in str(tuple(row))
         assert row['api_content'] is None
         agent.api_mode = 'chat_completions'
@@ -488,12 +549,11 @@ def test_native_transcript_and_json_snapshot_omit_image_bytes(tmp_path):
         assert 'Describe this synthetic photo.' in dump_text
         assert message['content'][1]['image_url']['url'] == data_url
         for _ in range(3):
-            db.archive_and_compact('photo-fixture', [message])
-        db.append_message('photo-fixture', 'user', content=message['content'],
-                          api_content=json.dumps(message))
-        rows = db._conn.execute(
-            'SELECT content, api_content FROM messages WHERE session_id=?',
-            ('photo-fixture',)).fetchall()
+            db.messages.compact('photo-fixture', [NewMessage(
+                role='user', content=message['content'], api_content=message['api_content'])])
+        db.messages.append('photo-fixture', NewMessage(
+            role='user', content=message['content'], api_content=json.dumps(message)))
+        rows = stored()
         assert len(rows) >= 5
         assert marker not in str([tuple(row) for row in rows])
         assert 'data:image/' not in str([tuple(row) for row in rows])
@@ -707,7 +767,7 @@ def test_native_photo_pre_api_hooks_get_sanitized_copies_and_text_hooks_stay_unc
         def no_network(*args, **kwargs):
             raise AssertionError('Synthetic native test attempted a network connection')
         with patch.object(socket.socket, 'connect', no_network), \
-             patch.object(run_agent, 'OpenAI', return_value=client):
+             patch('agent.process_bootstrap.OpenAI', return_value=client):
             agent = run_agent.AIAgent(
                 model='synthetic-photo-model', provider='custom',
                 base_url='http://127.0.0.1:1/v1', api_key='synthetic-not-a-provider-key',
@@ -798,7 +858,7 @@ def test_native_conversation_loop_rejects_image_4xx_without_text_retry(tmp_path,
         logger.addHandler(handler)
         try:
             with patch.object(socket.socket, 'connect', no_network), \
-                 patch.object(run_agent, 'OpenAI', return_value=client):
+                 patch('agent.process_bootstrap.OpenAI', return_value=client):
                 agent = run_agent.AIAgent(
                     model='synthetic-photo-model', provider='custom',
                     base_url='http://127.0.0.1:1/v1', api_key='synthetic-not-a-provider-key',
@@ -835,6 +895,48 @@ def test_native_conversation_loop_rejects_image_4xx_without_text_retry(tmp_path,
         if SUPPORTS_NATIVE_VISION:
             assert 'Non-retryable client error' in logged
     '''.replace('SUPPORTS_NATIVE_VISION', repr(supports_vision)))
+
+
+@pytest.mark.parametrize('body', [
+    'image_url is not supported by this model', 'failed to decode image: unsupported image format'])
+def test_native_image_rejection_recovery_never_resends_text_only(tmp_path, body):
+    run_native_probe(tmp_path, '''
+        import base64
+        from unittest.mock import Mock, patch
+        import httpx
+        from openai import BadRequestError
+        import run_agent
+        from backend.native_run_controls import private_photo_agent
+
+        client = Mock()
+        client.chat.completions.create.side_effect = BadRequestError(
+            BODY, response=httpx.Response(400, request=httpx.Request('POST', 'http://127.0.0.1/synthetic')),
+            body={'error': BODY})
+        url = 'data:image/png;base64,' + base64.b64encode(b'SYNTHETIC' * 64).decode()
+        with patch('agent.process_bootstrap.OpenAI', return_value=client):
+            agent = private_photo_agent(run_agent.AIAgent(
+                model='synthetic-photo-model', provider='custom',
+                base_url='http://127.0.0.1:1/v1', api_key='synthetic-not-a-provider-key',
+                enabled_toolsets=[], skip_memory=True, skip_background_review=True,
+                skip_context_files=True, max_iterations=3, quiet_mode=True,
+                session_id='photo-reject-fixture', platform='api_server'))
+            agent.client = client
+            agent._model_supports_vision = lambda: True
+            agent._disable_streaming = True
+            try:
+                result = agent.run_conversation([
+                    {'type': 'text', 'text': 'Inspect synthetic photo'},
+                    {'type': 'image_url', 'image_url': {'url': url}}],
+                    conversation_history=[], task_id='photo-reject-fixture')
+            except RuntimeError as error:
+                assert 'photo' in str(error).lower(), error
+            else:
+                assert result.get('failed') is True, result
+        calls = client.chat.completions.create.call_args_list
+        photo_calls = [c for c in calls if 'response_format' not in c.kwargs]
+        assert len(photo_calls) == 1, len(photo_calls)
+        assert 'data:image/' in str(photo_calls[0].kwargs['messages'])
+    '''.replace('BODY', repr(body)))
 
 
 def test_native_model_boundary_receives_four_distinct_near_limit_photos_in_order(tmp_path):
@@ -874,7 +976,7 @@ def test_native_model_boundary_receives_four_distinct_near_limit_photos_in_order
         def no_network(*args, **kwargs):
             raise AssertionError('Synthetic native test attempted a network connection')
         with patch.object(socket.socket, 'connect', no_network), \
-             patch.object(run_agent, 'OpenAI', return_value=client):
+             patch('agent.process_bootstrap.OpenAI', return_value=client):
             agent = run_agent.AIAgent(
                 model='synthetic-photo-model', provider='custom',
                 base_url='http://127.0.0.1:1/v1', api_key='synthetic-not-a-provider-key',

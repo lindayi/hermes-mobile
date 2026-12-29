@@ -25,7 +25,7 @@ ROOT_MARKER = {'kind': 'hermes-mobile-tests-v1', 'uid': os.getuid()}
 LOG_LIMIT = 1024 * 1024
 PYTEST_BOOTSTRAP = (
     "import sys; "
-    "sys.path.append('/usr/local/lib/hermes-agent/venv/lib/python3.11/site-packages'); "
+    "sys.path.append('/usr/local/lib/hermes-agent/venv/lib/python3.14/site-packages'); "
     "import pytest; raise SystemExit(pytest.main(sys.argv[1:]))"
 )
 SUFFIX = {'python': '.py', 'js': '.test.mjs', 'browser': '.spec.mjs'}

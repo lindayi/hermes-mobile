@@ -237,7 +237,7 @@ def test_native_catalog_uses_only_exact_authenticated_model_efforts(monkeypatch,
             return json.load(urlopen(Request(models.COPILOT_MODELS_URL), 5))['data']
     models.fetch_github_model_catalog = fetch
     models.COPILOT_MODELS_URL = 'https://api.githubcopilot.com/models'
-    models.copilot_default_headers = lambda: {}
+    models.copilot_default_headers = lambda api_key='': {}
     models._urlopen_model_catalog_request = urlopen
     models._payload_items = lambda payload: payload['data']
 
@@ -257,6 +257,7 @@ def test_native_catalog_uses_only_exact_authenticated_model_efforts(monkeypatch,
     monkeypatch.setitem(sys.modules, 'hermes_cli.inventory', inventory)
     monkeypatch.setitem(sys.modules, 'hermes_cli.models', models)
 
+    monkeypatch.setattr(controls, '_copilot_catalog', lambda: models)
     result = controls._mobile_model_options()
     if auth_failure:
         assert result == {'available': False, 'models': [], 'default': None}
@@ -312,24 +313,64 @@ def test_steer_dedup_exact_input_and_post_body_status_gate(registry):
 
 def native_agent():
     sys.path.insert(0, '/usr/local/lib/hermes-agent')
-    # Compile exact installed methods without importing the CLI's dotenv/plugin startup.
+    # v1.0.8: AIAgent is a facade over mixins. Compile the exact installed mixin
+    # methods and their module helpers without importing the CLI/plugin startup.
     import ast
+    import contextlib
     import re
     from pathlib import Path
-    tree = ast.parse(Path('/usr/local/lib/hermes-agent/run_agent.py').read_text())
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AIAgent')
-    names = {'steer', '_drain_pending_steer', 'clear_interrupt', '_strip_think_blocks',
-             '_fire_streamed_codex_commentary', '_interim_text_was_delivered',
-             '_record_delivered_interim_text', '_normalize_interim_visible_text'}
-    cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
-    cls.bases = []
-    ns = {'threading': threading, 're': re, 'redact_sensitive_text': lambda text: text,
-          'logger': SimpleNamespace(debug=lambda *a, **k: None)}
-    module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), cls], type_ignores=[])
+    from typing import Any, NamedTuple, Optional
+    core = Path('/usr/local/lib/hermes-agent')
+
+    def pick(rel, cls_names, func_names, assigns=()):
+        tree = ast.parse((core / rel).read_text())
+        out = []
+        for n in tree.body:
+            if isinstance(n, ast.ClassDef) and n.name in cls_names:
+                if cls_names[n.name] is not None:
+                    n.body = [m for m in n.body if isinstance(m, ast.FunctionDef)
+                              and m.name in cls_names[n.name]]
+                    n.bases = []
+                out.append(n)
+            elif isinstance(n, ast.FunctionDef) and n.name in func_names:
+                out.append(n)
+            elif isinstance(n, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id in assigns for t in n.targets):
+                out.append(n)
+            elif (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+                    and n.target.id in assigns):
+                out.append(n)
+        return out
+
+    body = []
+    body += pick('agent/think_scrubber.py', {}, (), ('THINK_TAG_NAMES',))
+    body += pick('agent/agent_runtime_helpers.py', {}, {'_flatten_content_text', 'strip_think_blocks'},
+                 ('_TOOL_CALL_TAG_NAMES', '_NS_PREFIX', '_REASONING_BLOCK_PATTERNS', '_TOOL_CALL_BLOCK_PATTERNS',
+                  '_NAMED_FUNCTION_BLOCK_PATTERN', '_UNTERMINATED_REASONING_BLOCK_PATTERN',
+                  '_ORPHAN_REASONING_TAG_PATTERN', '_STRAY_TOOL_CALL_CLOSER_PATTERN',
+                  '_UNTERMINATED_TOOL_CALL_PATTERN', '_THINK_STRIP_PATTERNS'))
+    body += pick('agent/interrupt_control.py', {
+        'SteerPart': None,
+        'InterruptControlMixin': {'steer', '_drain_pending_steer', 'clear_interrupt'}},
+        {'_ic_lock', '_ic_slot', '_steer_parts', '_set_steer_parts', '_steer_fates', '_reset_interrupt_flags',
+         '_clear_interrupt_signals', '_drop_pending_steers', '_ic_signal_tool_workers'})
+    body += pick('agent/stream_delivery.py', {'StreamDeliveryMixin': {
+        '_fire_streamed_codex_commentary', '_interim_text_was_delivered', '_record_delivered_interim_text',
+        '_normalize_interim_visible_text', '_visible_commentary', '_deliver_interim'}}, ())
+    ns = {'threading': threading, 're': re, 'contextlib': contextlib, 'Any': Any, 'NamedTuple': NamedTuple,
+          'Optional': Optional, 'logger': SimpleNamespace(debug=lambda *a, **k: None),
+          '_set_interrupt': lambda *a, **k: None, 'note_first_output': lambda *a, **k: None,
+          'visible_commentary': lambda text, strip_thinking: strip_thinking(text).strip()}
+    module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), *body], type_ignores=[])
     exec(compile(ast.fix_missing_locations(module), '<installed AIAgent methods>', 'exec'), ns)
-    agent = object.__new__(ns['AIAgent'])
+    AIAgent = type('AIAgent', (ns['InterruptControlMixin'], ns['StreamDeliveryMixin']), {
+        '_strip_think_blocks': lambda self, content: ns['strip_think_blocks'](self, content)})
+    agent = object.__new__(AIAgent)
     agent._pending_steer = None
     agent._pending_steer_lock = threading.Lock()
+    agent._pending_redirect = None
+    agent._pending_redirect_lock = threading.Lock()
+    agent._interrupt_requested = False
     agent._execution_thread_id = None
     agent.show_commentary = True
     return agent
@@ -393,7 +434,8 @@ def test_clarification_callback_waits_for_answer_and_returns_tool_result(registr
     asyncio.run(check())
 
 
-def test_pinned_clarify_tool_dispatches_to_the_run_bound_waiter(registry):
+def test_pinned_clarify_tool_dispatches_to_the_run_bound_waiter(registry, monkeypatch):
+    monkeypatch.syspath_prepend('/usr/local/lib/hermes-agent')
     async def check():
         import hashlib
         from pathlib import Path
@@ -402,16 +444,32 @@ def test_pinned_clarify_tool_dispatches_to_the_run_bound_waiter(registry):
         if not tool_path.is_file():
             pytest.skip('Pinned native runtime is provisioned only in hosted native tests')
         assert hashlib.sha256(tool_path.read_bytes()).hexdigest()==NATIVE_DEPENDENCIES[tool_path]
-        spec=importlib.util.spec_from_file_location('pinned_clarify_tool',tool_path)
-        tool=importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(tool)
+        # v1.0.8 clarify_tool registers itself at import; the fixture fakes the
+        # ``tools`` package, so provide only the registry seam it imports.
+        reg = ModuleType('tools.registry')
+        reg.registry = SimpleNamespace(register=lambda **kw: None)
+        reg.tool_error = lambda message: json.dumps({'error': message})
+        sys.modules['tools'].registry = reg
+        sys.modules['tools.registry'] = reg
+        try:
+            spec=importlib.util.spec_from_file_location('pinned_clarify_tool',tool_path)
+            tool=importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(tool)
+        finally:
+            sys.modules.pop('tools.registry', None)
+        # Warm the tool's lazy imports so the 1s event wait measures dispatch only.
+        import agent.redact, approval.human_input_hooks  # noqa: F401
+        # v1.0.8 wraps the callback in human-input lifecycle hooks whose first
+        # dispatch performs one-time plugin/observer discovery; do it off the clock.
+        with approval.human_input_hooks.human_input_request('clarify', prompt='warm') as warm:
+            warm.outcome = 'warm'
         a=adapter()
         agent=SimpleNamespace(steer=lambda text: True,clear_interrupt=lambda: True,
                               run_conversation=lambda: {})
         attach(a,agent)
         result={}
         worker=threading.Thread(target=lambda: result.update(value=tool.clarify_tool(
-            'Which plan?', ['Keep current','Change it'], multi_select=True,
+            [{'question':'Which plan?','choices':['Keep current','Change it'],'multi_select':True}],
             callback=agent.clarify_callback)))
         worker.start()
         event=await asyncio.wait_for(a._run_streams['r'].get(),timeout=1)
@@ -422,9 +480,9 @@ def test_pinned_clarify_tool_dispatches_to_the_run_bound_waiter(registry):
         assert response.status==200
         await asyncio.to_thread(worker.join,1)
         assert not worker.is_alive()
-        assert json.loads(result['value'])=={
+        assert json.loads(result['value'])=={'outcome':'submitted','responses':[{
             'question':'Which plan?','choices_offered':['Keep current','Change it'],
-            'user_response':['Keep current','A new plan']}
+            'status':'answered','user_response':['Keep current','A new plan']}]}
     asyncio.run(check())
 
 
@@ -647,6 +705,7 @@ a._active_run_agents = {}
 a._stopping_run_ids = set()
 a._run_approval_sessions = {'r': 'r'}
 a._active_run_tasks = {}
+a._run_idempotency_ids = set()  # v1.0.8 _initialize_run_state field; no durable store here
 loop = asyncio.new_event_loop()
 q = a._run_streams['r'] = asyncio.Queue()
 cb = a._make_run_event_callback('r', loop)
@@ -664,7 +723,17 @@ if scenario.startswith('approval_timeout:'):
     approval.human_wait_window = lambda key: nullcontext()
     approval._fire_approval_hook = lambda *args, **kwargs: None
     approval.is_interrupted = lambda: False
+    # v1.0.8: tools.approval forwards to approval.gate; the wait loop reads its
+    # timer/hooks from approval.context and approval.gateway_wait.
+    from approval import context as approval_context, gateway_wait
+    approval_context._get_approval_timeout = lambda: 0
+    approval_context._fire_approval_hook = lambda *args, **kwargs: None
+    gateway_wait.human_wait_window = lambda key: nullcontext()
+    gateway_wait.is_interrupted = lambda: False
     a._check_auth = lambda request: None
+    # v1.0.8 GET /v1/runs authenticates via _check_run_auth + run ownership.
+    a._check_run_auth = lambda request, permission=None: None
+    a._request_owns_run = lambda request, run_id: True
     async def read_body(request):
         return request.body, None
     a._read_json_body = read_body

@@ -54,6 +54,9 @@ with tempfile.TemporaryDirectory(prefix='hermes-native-startup-') as d:
                 from types import SimpleNamespace
                 from tools import approval
                 adapter=holder['adapter'];adapter._set_run_status('fixture-approval','waiting_for_approval')
+                # v1.0.8 refuses ownerless run state (#93689): stamp the fixture with this key's scope.
+                from aiohttp.test_utils import make_mocked_request
+                adapter._run_owners['fixture-approval']=adapter._run_idempotency_scope(make_mocked_request('GET','/',headers=headers))
                 adapter._run_approval_sessions['fixture-approval']='isolated-approval-session'
                 with approval._lock:
                     approval._gateway_queues['isolated-approval-session']=[SimpleNamespace(data={'request_id':'approval-key','command':'PRIVATE SYNTHETIC SENTINEL'})]

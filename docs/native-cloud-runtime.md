@@ -20,8 +20,8 @@ uses the existing managed `deploy.test_workspace.run_suite` lifecycle.
    repository/workspace execution, or an existing/symlinked runtime target before
    setup-python or any privileged mutation.
 2. Public upstream revision, lockfile bytes, patch bytes, patch targets, and all
-   four installed/staged source hashes must match their reviewed pins.
-3. Native provisioning uses Python 3.11 and locked public dependencies; test homes,
+   patched installed/staged source hashes must match their reviewed pins.
+3. Native provisioning uses Python 3.14 and locked public dependencies; test homes,
    caches, and evidence remain isolated on the disposable runner.
 4. All eligible manifest-listed native tests are run unchanged through the managed
    harness; the four private-operator tests remain excluded from hosted native
@@ -39,7 +39,7 @@ set now include the native job.
 
 The native job starts with the provisioner's non-mutating hosted-runner preflight,
 then prepares project test dependencies under Python 3.12 and the pinned public
-patched Hermes runtime under Python 3.11. It exports the provisioner's runner-local
+patched Hermes runtime under Python 3.14. It exports the provisioner's runner-local
 SQLite 3.51.3 library path to the managed test process. Checkout credentials are
 not persisted; the job runs only on disposable GitHub-hosted Ubuntu and has no
 private state, deployment credential or operator upload.
@@ -55,18 +55,18 @@ deployed bytes or live services, or authorizes activation.
 Hermes source:
 
 - Repository: <https://github.com/NousResearch/hermes-agent>
-- Commit: `8911e2e0edf750b104edbdc106d63d6cdac88524`
+- Commit: `a6a705983d77be85fa50121eb5f7768f4f6c321d`
 - `pyproject.toml` SHA-256:
-  `1f928b1560b0669291b3f7d562aa78c99ac4f927375939ca97fd3c3e7494cb91`
+  `31164e0a1e0d8b9c53b40a79f1935606100b3865e782e93c5af26c28c68a3f02`
 - `uv.lock` SHA-256:
-  `8fd868b9da8b6bc2f4aa94a845e210eccdd5e31be7a0b404f0a8527ced0fddec`
-- Pinned `uv`: `0.9.28`, matching the pinned version in upstream workflows at this
+  `9fe7bc1b3da5f96e2cb7f88eec83debf6da0a160b8c71e1e962787221e08dfe5`
+- Pinned `uv`: `0.13.5`, matching the pinned version in upstream workflows at this
   same commit. Dependencies are synchronized with `--locked`; only the `messaging`
   extra is enabled because the selected native tests import `aiohttp`. No provider
   or model-generation extras are enabled.
 - The uv bootstrap wheel is hash-pinned to the PyPI SHA-256
-  `7b8460a2b624d8ab27cb293a2c9f2393f9efc4e36e0fb886a6c2360e23fb48be`
-  for `uv-0.9.28-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`;
+  `fa8d26e08e34c29c0c4e820cf3181757086d547240b4f4d31ff1d8bd810ca946`
+  for `uv-0.13.5-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`;
   preflight requires the matching x86_64 hosted runner.
 
 The patch digests are verified before application; both pre- and postimage hashes
@@ -74,15 +74,18 @@ are checked against the public upstream tree and the installed staging directory
 
 | Patched source | `installed_sha256` | `staged_sha256` |
 | --- | --- | --- |
-| `cron/scheduler.py` | `ac0d2f0edcfaf26ffa21aa4e7478b44bb78e6f43e3072697e2849f2b1b13b7e7` | `4c75d873de809f72e865b9aab2a9f6e1c1008859b60373f9d721d0847d21e9fe` |
-| `tools/send_message_tool.py` | `5c0f0898b5a16d5c63cd083281ac5c307541ed704c46acfcfbc368b5eea1dc21` | `56ed3549db505cb38c9e000cb56ca13017f386c9080c3e5467f34cf9ab12e31c` |
-| `run_agent.py` | `a26e5264738f1c62347e63c1265e562d3cfae439dadc313db48572f3e9cc751b` | `fb58e81ac57c0f49370d72146d21250d1cfeaa0b964c9996e972954bbc343609` |
-| `gateway/platforms/api_server.py` | `2893fba247bbe1523eaaf0b90646238c3cfb4208a9a69f3f80fadbc7dd1ddbdd` | `187c92509b3769c04756f0dc800d3597ea891ea21262e8a32ceaf3972ac95300` |
+| `agent/turn_facade_lease.py` | `319a80b14eb5b4246e2c6649ba7de86f059bc701d14b26cfe714a7446c9387c3` | `2b6c320561b34bf8ac6be9ca1f6791a6f70e6536aff862fa4ec5d9944800ce95` |
+| `gateway/platforms/api_server.py` | `2d8bcf712a4abaac98f4b8779dad9c942a3a204dd284ee11592176b2a42d2b67` | `fc59cdf675235aaaadbc9bc68eb7bcad5dbd9fd009908a5c575f0d307429b479` |
+| `gateway/platforms/api_server_runs.py` | `2d354c3df231c5063ed234ec284861809df817046a72b67cd924aed480d0d940` | `7fdf0105a731dc1f69e60f11173c5ec02104b6724b90967b02b8dcafb9179627` |
+| `gateway/platforms/api_server_store.py` | `e23b76209d8af66e75d0d1d159cfd344beeac7b35b115362a09311c99cd05974` | `58d6a14bdd19c8b26665286ddbe3dd11875c061304f8db265ea6e652a80e863f` |
+| `cron/scheduler_delivery.py` | `6998285915dbd3675e06bceec6ad4cffc5c6028ef36faec1f77b234f4708a296` | `c29578d9c7aa824cc1473c0e67263f2e6f2fd8feb8f8416cdea742a77077a54b` |
+| `cron/scheduler_delivery_standalone.py` | `6f3816cc2a529b00d5fe0690dfd6bac29de1f41f64e0d5bb6e513c0b3d9cd4bc` | `d7e85abf76c08e72c7db8fffd6fd08a1ae462de1d8182daf8ea69d1257e827fa` |
+| `gateway/outbound/send.py` | `8c77018f97a1ec961f5b3db187852f74ebcf12b3be817cad64c0e572c63437a3` | `d84e3210d37f1ad50b62b0efb980e1fec816d9307da62b549c28118e8a6b36c8` |
 
 | Patch | SHA-256 |
 | --- | --- |
-| `patches/native-compat.patch` | `2add04e93a5ea74eeeb407dc9d5556bb38c1454b5c8bf307c3e8490e9b72dd32` |
-| `patches/cron-delivery.patch` | `444af4887abcea020baaf8c8cfbf4679670d38cdc2fc302a97ad5c54d68fc1ff` |
+| `patches/native-compat.patch` | `87bc43ade8025a45a3815106412a5787a2383bf23b87a1c569d8faa067cf2dd9` |
+| `patches/cron-delivery.patch` | `b1127b01d205d8f08e334c4a74bc6314c82063d7ced85ee9555d8039d6de08f8` |
 
 The runner image's Python 3.11.16 and 3.12.3 both linked SQLite 3.45.1, below the
 existing native tests' explicit 3.51.3 minimum. The runner's SQLite source host did
@@ -214,7 +217,7 @@ thresholds, retries, selectors, or classifications were weakened or altered.
 ## Failed attempts and CI status
 
 - `uv 0.8.22` could not parse this revision's `uv.lock`; the script now pins the
-  `0.9.28` version used by that revision's own workflows.
+  `0.13.5` version used by that revision's own workflows.
 - The first `uv 0.9.28` package download rejected an unknown certificate issuer.
   `UV_NATIVE_TLS=true` made uv use the runner's native certificate store; TLS
   verification remains enabled.

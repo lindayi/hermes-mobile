@@ -861,7 +861,7 @@ def test_actual_native_py311_isolated_startup_retention_and_http(tmp_path):
             c.execute('CREATE TABLE runs(id,user_id,profile,session_id,upstream_id)')
             c.execute("INSERT INTO runs VALUES('run','owner','default','session_a','run_native')")
             c.execute('CREATE TABLE session_deletions(user_id,profile,session_id)')
-        from tools import async_delegation as sdk
+        from agent.subagents import background as sdk
         from gateway.config import PlatformConfig
         from gateway.platforms.api_server import APIServerAdapter
         from backend.native_notifications import notification_adapter
@@ -873,7 +873,7 @@ def test_actual_native_py311_isolated_startup_retention_and_http(tmp_path):
         adapter._create_agent=forbidden
         async def main():
             assert await adapter.connect()
-            from tools.process_registry import process_registry
+            from terminal_backends.process_registry import process_registry
             for i in range(65):
                 evt={'type':'async_delegation','delegation_id':'d'+str(i),'session_key':'run_native',
                      'origin_session_id':'session_a','summary':'result '+str(i),'status':'completed','completed_at':time.time()}
@@ -885,7 +885,7 @@ def test_actual_native_py311_isolated_startup_retention_and_http(tmp_path):
             with sqlite3.connect(home/'state.db') as c:
                 assert c.execute('SELECT COUNT(*) FROM async_delegations').fetchone()[0] <= 50
             assert adapter._notification_outbox.record('async:d0')['result']=={'full':{'i':0,'children':['one','two']}}
-            from tools.process_registry import ProcessSession
+            from terminal_backends.process_registry import ProcessSession
             process=ProcessSession(id='proc_fixture',command='synthetic; never executed',task_id='session_a',
                 session_key='run_native',started_at=17.5,notify_on_complete=True,output_buffer='exact SDK tail',exit_code=0,exited=True)
             process_registry._running[process.id]=process

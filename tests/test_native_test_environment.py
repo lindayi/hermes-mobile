@@ -22,12 +22,15 @@ from scripts.prepare_native_test_runtime import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM_REVISION = '8911e2e0edf750b104edbdc106d63d6cdac88524'
+UPSTREAM_REVISION = 'a6a705983d77be85fa50121eb5f7768f4f6c321d'
 EXPECTED_TARGETS = {
-    'cron/scheduler.py',
+    'agent/turn_facade_lease.py',
+    'cron/scheduler_delivery.py',
+    'cron/scheduler_delivery_standalone.py',
+    'gateway/outbound/send.py',
     'gateway/platforms/api_server.py',
-    'run_agent.py',
-    'tools/send_message_tool.py',
+    'gateway/platforms/api_server_runs.py',
+    'gateway/platforms/api_server_store.py',
 }
 
 
@@ -104,13 +107,13 @@ def test_action_preflight_rejects_symlinked_runtime_without_following_it(tmp_pat
     assert marker.read_text() == 'preserve'
 
 
-def test_runtime_spec_pins_public_sources_and_exact_four_preimages():
+def test_runtime_spec_pins_public_sources_and_exact_preimages():
     spec = load_runtime_spec(ROOT)
     assert spec['repository'] == 'https://github.com/NousResearch/hermes-agent'
     assert spec['revision'] == UPSTREAM_REVISION
-    assert spec['python_version'] == '3.11'
-    assert spec['uv_version'] == '0.9.28'
-    assert spec['uv_sha256'] == '7b8460a2b624d8ab27cb293a2c9f2393f9efc4e36e0fb886a6c2360e23fb48be'
+    assert spec['python_version'] == '3.14'
+    assert spec['uv_version'] == '0.13.5'
+    assert spec['uv_sha256'] == 'fa8d26e08e34c29c0c4e820cf3181757086d547240b4f4d31ff1d8bd810ca946'
     assert spec['extras'] == ['messaging']
     assert spec['sqlite'] == {
         'repository': 'https://github.com/sqlite/sqlite',
@@ -183,8 +186,8 @@ def test_installer_uses_private_workspace_and_runner_certificate_store(tmp_path)
 def test_uv_bootstrap_uses_private_hash_locked_requirement(tmp_path):
     requirements = _write_uv_requirements(tmp_path, load_runtime_spec(ROOT))
     assert requirements.read_text() == (
-        'uv==0.9.28 --hash=sha256:'
-        '7b8460a2b624d8ab27cb293a2c9f2393f9efc4e36e0fb886a6c2360e23fb48be\n'
+        'uv==0.13.5 --hash=sha256:'
+        'fa8d26e08e34c29c0c4e820cf3181757086d547240b4f4d31ff1d8bd810ca946\n'
     )
     assert requirements.stat().st_mode & 0o077 == 0
 

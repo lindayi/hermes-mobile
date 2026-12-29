@@ -192,6 +192,7 @@ def fixture(tmp_path):
                                         _PRE_ROUTING_CONTROL_HASHES, _PREVIOUS_CONTROL_HASHES)
     (paths.source / 'backend/model_controls.py').write_text(
         '_CONTROL_HASHES = ' + repr(_CONTROL_HASHES)
+        + '\n_PRE_V108_CONTROL_HASHES = ' + repr(release.PRE_V108_CONTROL_HASHES)
         + '\n_PRE_MODEL_CONTROL_HASHES = ' + repr(release.PRE_MODEL_CONTROL_HASHES)
         + '\n_PRE_PHOTO_CONTROL_HASHES = ' + repr(release.PRE_PHOTO_CONTROL_HASHES)
         + '\n_PRE_CLARIFICATION_CONTROL_HASHES = ' + repr(_PRE_CLARIFICATION_CONTROL_HASHES)
@@ -772,8 +773,8 @@ def test_native_missing_hosted_bundle_never_falls_back_to_local_checks(tmp_path,
 
 def test_delegate_worker_contract_dependency_is_pinned():
     assert release.NATIVE_DEPENDENCIES.get(
-        Path('/usr/local/lib/hermes-agent/tools/delegate_tool.py')) == (
-        '9559ddd8d407cf8d321b8751c714a9f221dd8bd7f09cd016274c5b830940f385')
+        Path('/usr/local/lib/hermes-agent/agent/subagents/spawn.py')) == (
+        'ccd6ee9feca0eb9600b4e82512d9c9eac3dc871de29aea70e2fef76f586c8889')
 
 
 def test_worker_requires_separate_invocation(tmp_path, monkeypatch):
@@ -964,6 +965,7 @@ def test_authorized_controls_delta_allowed_but_legacy_still_protected(tmp_path, 
     monkeypatch.setattr(release, 'APPROVED_CONTROL_HASHES', approved)
     (paths.source / 'backend/model_controls.py').write_text(
         '_CONTROL_HASHES = ' + repr(approved)
+        + '\n_PRE_V108_CONTROL_HASHES = ' + repr(release.PRE_V108_CONTROL_HASHES)
         + '\n_PRE_MODEL_CONTROL_HASHES = ' + repr(release.PRE_MODEL_CONTROL_HASHES)
         + '\n_PRE_PHOTO_CONTROL_HASHES = ' + repr(release.PRE_PHOTO_CONTROL_HASHES)
         + '\n_PRE_CLARIFICATION_CONTROL_HASHES = ' + repr(release.PRE_CLARIFICATION_CONTROL_HASHES)
