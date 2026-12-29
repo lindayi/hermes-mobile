@@ -4,33 +4,35 @@ import pytest
 from test_native_session_deletion import HTTP_SETUP, probe
 
 
+SESSIONS = '/usr/local/lib/hermes-agent/persistence/sqlite/conversation/_store/sessions.py'
+SESSIONS_MODULE = 'persistence.sqlite.conversation._store.sessions'
+
+
 @pytest.mark.parametrize('drift', ['extra_delete', 'bypass_transaction', 'same_bytes_wrong_origin'])
 def test_unsupported_storage_never_advertised_or_used(tmp_path, drift):
     probe(tmp_path, HTTP_SETUP + r'''
 import hashlib, importlib.util, sys
 api = Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server.py')
 api_hash = hashlib.sha256(api.read_bytes()).hexdigest()
-source = Path('/usr/local/lib/hermes-agent/hermes_state.py').read_text()
-''' + f"drift = {drift!r}\n" + r'''
-needle = '            removed_delegate_ids.extend(_delete_delegate_children(conn, [session_id]))'
+''' + f"SESSIONS = {SESSIONS!r}\nSESSIONS_MODULE = {SESSIONS_MODULE!r}\ndrift = {drift!r}\n" + r'''
+make(); make('unrelated')
+source = Path(SESSIONS).read_text()
+needle = '        delegate_ids = _delete_delegate_children(conn, scope, media_root=media_root)\n'
 assert source.count(needle) == 1
 if drift == 'extra_delete':
     source = source.replace(needle,
-        "            conn.execute(\"DELETE FROM messages WHERE session_id='unrelated'\")\n"
-        "            conn.execute(\"DELETE FROM sessions WHERE id='unrelated'\")\n" + needle)
+        "        conn.execute(\"DELETE FROM messages WHERE session_id='unrelated'\")\n"
+        "        conn.execute(\"DELETE FROM sessions WHERE id='unrelated'\")\n" + needle)
 elif drift == 'bypass_transaction':
-    needle = '    def delete_session(\n        self,\n        session_id: str,\n        sessions_dir: Optional[Path] = None,\n        expected_delete_ids: Optional[List[str]] = None,\n    ) -> bool:'
+    needle = '    removed_ids: list[str] = []\n    expected_ids = set(expected_delete_ids)'
     assert source.count(needle) == 1
-    source = source.replace(needle, needle + '\n        return True\n', 1)
-copy = home / 'unsupported_hermes_state.py'
+    source = source.replace(needle, '    return (session_id,)\n' + needle, 1)
+copy = home / 'unsupported_sessions.py'
 copy.write_text(source)
-spec = importlib.util.spec_from_file_location('hermes_state', copy)
+spec = importlib.util.spec_from_file_location(SESSIONS_MODULE, copy)
 replacement = importlib.util.module_from_spec(spec)
-sys.modules['hermes_state'] = replacement
+sys.modules[SESSIONS_MODULE] = replacement
 spec.loader.exec_module(replacement)
-db.close()
-db = replacement.SessionDB(home / 'state.db')
-make(); make('unrelated')
 async def test():
     request = SimpleNamespace(headers=headers, match_info={}, path='/v1/capabilities')
     response = await adapter._handle_capabilities(request)
@@ -52,18 +54,17 @@ assert hashlib.sha256(api.read_bytes()).hexdigest() == api_hash
 def test_storage_digest_rechecked_before_existing_guard_mutation(tmp_path):
     probe(tmp_path, HTTP_SETUP + r'''
 import importlib.util, sys
-source = Path('/usr/local/lib/hermes-agent/hermes_state.py').read_bytes()
-copy = home / 'hermes_state.py'
+''' + f"SESSIONS = {SESSIONS!r}\nSESSIONS_MODULE = {SESSIONS_MODULE!r}\n" + r'''
+make(); make('unrelated')
+source = Path(SESSIONS).read_bytes()
+copy = home / 'sessions.py'
 copy.write_bytes(source)
-spec = importlib.util.spec_from_file_location('hermes_state', copy)
+spec = importlib.util.spec_from_file_location(SESSIONS_MODULE, copy)
 replacement = importlib.util.module_from_spec(spec)
-sys.modules['hermes_state'] = replacement
+sys.modules[SESSIONS_MODULE] = replacement
 spec.loader.exec_module(replacement)
 # Simulate an installation at a disposable path. Do not change the digest pin.
-deletion.SUPPORTED_STORAGE_PATH = copy
-db.close()
-db = replacement.SessionDB(home / 'state.db')
-make(); make('unrelated')
+deletion.SUPPORTED_STORAGE[SESSIONS_MODULE] = (copy, deletion.SUPPORTED_STORAGE[SESSIONS_MODULE][1])
 guard = DeletionGuard(db, home, quiescent=lambda: True)
 async def test():
     request = SimpleNamespace(headers=headers, match_info={}, path='/v1/capabilities')
@@ -86,7 +87,7 @@ assert guard.receipt('a'*32) is None
 
 def test_cached_unknown_storage_class_never_advertised_or_used(tmp_path):
     probe(tmp_path, HTTP_SETUP + r'''
-class UnknownStorage(SessionDB):
+class UnknownStorage(Persistence):
     pass
 db.__class__ = UnknownStorage
 adapter._session_db = db
@@ -118,7 +119,7 @@ import backend.native_session_deletion as deletion
 adapter = listener_adapter(APIServerAdapter, home, member=False, state_dir=home/'app-state')(PlatformConfig(
     enabled=True, extra={'key':'isolated-review-key-not-live-0123456789',
                          'host':'127.0.0.1', 'port':0}))
-cached = adapter._ensure_session_db()
+cached = adapter._ensure_store()
 assert cached is not db and not adapter._session_db_cache_closed
 entered_a, release_a, entered_b, release_b = [threading.Event() for _ in range(4)]
 def blocked(entered, release):
@@ -126,7 +127,7 @@ def blocked(entered, release):
 original = deletion.DeletionGuard.receipt
 def receipt(self, op):
     blocked(entered_b, release_b)
-    assert cached._conn is not None, 'native DB closed underneath admitted receipt'
+    cached.require_open()  # v1.0.8 handle: raises once closed underneath the admitted receipt
     return original(self, op)
 deletion.DeletionGuard.receipt = receipt
 request = SimpleNamespace(
@@ -151,15 +152,16 @@ async def test():
             try: await stop
             except asyncio.CancelledError: pass
         release_a.set(); await a; await asyncio.sleep(0)
-        assert not adapter._session_db_cache_closed and cached._conn is not None
+        assert not adapter._session_db_cache_closed and cached._release is not None
         assert adapter._session_deletion_workers == 1
         release_b.set()
         await asyncio.gather(*adapter._mobile_deletion_jobs)
         # No second disconnect call: cancellation must not orphan DB teardown.
-        for _ in range(100):
-            if adapter._session_db_cache_closed: break
-            await asyncio.sleep(0)
-        assert adapter._session_db_cache_closed and cached._conn is None, 'cancelled shutdown orphaned teardown'
+        # v1.0.8 closes stores on its cancellation-independent teardown thread.
+        for _ in range(200):
+            if adapter._session_db_cache_closed and cached._release is None: break
+            await asyncio.sleep(0.01)
+        assert adapter._session_db_cache_closed and cached._release is None, 'cancelled shutdown orphaned teardown'
         assert adapter._session_deletion_workers == 0
         assert not adapter._mobile_deletion_jobs
         if not cancel_shutdown: await stop

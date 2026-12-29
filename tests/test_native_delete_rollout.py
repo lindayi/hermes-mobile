@@ -9,10 +9,14 @@ from deploy import native_controls_release as release
 
 
 def test_deletion_storage_implementation_is_an_attested_dependency():
-    storage = Path('/usr/local/lib/hermes-agent/hermes_state.py')
-    supported = '70c69963f39902bad1b3ed1b943aaa1dc195b986ebd267fe1b0ce49a0c6d6723'
-    assert hashlib.sha256(storage.read_bytes()).hexdigest() == supported
-    assert release.NATIVE_DEPENDENCIES.get(storage) == supported
+    from backend import native_session_deletion as deletion
+    core = Path('/usr/local/lib/hermes-agent')
+    # v1.0.8: the destructive dependency is the persistence layer, not hermes_state.
+    assert core / 'persistence/sqlite/conversation/_store/sessions.py' in {
+        path for path, _ in deletion.SUPPORTED_STORAGE.values()}
+    for storage, supported in deletion.SUPPORTED_STORAGE.values():
+        assert hashlib.sha256(storage.read_bytes()).hexdigest() == supported
+        assert release.NATIVE_DEPENDENCIES.get(storage) == supported
 
 
 @pytest.fixture
@@ -39,6 +43,7 @@ def versions(tmp_path, monkeypatch):
     for root in roots:
         (root / 'backend/model_controls.py').write_text(
             '_CONTROL_HASHES = ' + repr(maps[1])
+            + '\n_PRE_V108_CONTROL_HASHES = ' + repr(release.PRE_V108_CONTROL_HASHES)
             + '\n_PRE_MODEL_CONTROL_HASHES = ' + repr(release.PRE_MODEL_CONTROL_HASHES)
             + '\n_PRE_PHOTO_CONTROL_HASHES = ' + repr(release.PRE_PHOTO_CONTROL_HASHES)
             + '\n_PRE_CLARIFICATION_CONTROL_HASHES = ' + repr(release.PRE_CLARIFICATION_CONTROL_HASHES)
@@ -157,6 +162,8 @@ def bound_native(versions, tmp_path, monkeypatch):
     monkeypatch.setattr(release, 'NATIVE_DEPENDENCIES', {})
     monkeypatch.setattr(release, 'NATIVE_API', installed)
     monkeypatch.setattr(release, 'INSTALLED_API', hashlib.sha256(installed.read_bytes()).hexdigest())
+    monkeypatch.setattr(release, 'PRE_V108_NATIVE_DEPENDENCIES', {})
+    monkeypatch.setattr(release, 'PRE_V108_INSTALLED_API', release.INSTALLED_API)
     proc = tmp_path / 'proc'
     for pid, root in [(123, native_root), (789, bridge_root)]:
         directory = proc / str(pid)
@@ -186,6 +193,24 @@ def bound_native(versions, tmp_path, monkeypatch):
     probe.request = request
     monkeypatch.setattr(release.time, 'sleep', lambda _: None)
     return probe, native_root, bridge_root, candidate_root, health, caps, proc
+
+
+def test_old_controls_need_v020_and_candidate_controls_need_v108(bound_native, monkeypatch):
+    probe, native_root, _, candidate_root, _, _, _ = bound_native
+    current = release.INSTALLED_API
+    monkeypatch.setattr(release, 'INSTALLED_API', '0' * 64)
+    assert release.installed_runtimes() == {'v0.20'}
+    assert probe.attest(native_root) == 123
+    with pytest.raises(RuntimeError, match='installed Hermes version'):
+        probe.attest(candidate_root)
+    monkeypatch.setattr(release, 'INSTALLED_API', current)
+    monkeypatch.setattr(release, 'PRE_V108_INSTALLED_API', '0' * 64)
+    assert release.installed_runtimes() == {'v1.0.8'}
+    with pytest.raises(RuntimeError, match='installed Hermes version'):
+        probe.attest(native_root)
+    monkeypatch.setattr(release, 'INSTALLED_API', '0' * 64)
+    with pytest.raises(RuntimeError, match='native implementation'):
+        probe.attest(native_root)
 
 
 def test_capture_attests_actual_immutable_native_root_not_bridge_root(bound_native):

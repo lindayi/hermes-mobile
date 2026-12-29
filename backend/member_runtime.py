@@ -10,7 +10,12 @@ import tempfile
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
-import yaml
+try:
+    import yaml
+    _load_yaml = yaml.safe_load
+except ModuleNotFoundError:  # Hermes >=1.0 venv ships ruamel.yaml only
+    from ruamel.yaml import YAML as _YAML
+    _load_yaml = _YAML(typ='safe', pure=True).load
 import httpx
 
 from . import profiles
@@ -108,7 +113,7 @@ def activate(config_path, member_id, runtime_path, *, transport=None):
             raise ActivationError('Canonical member profile is missing or unsafe')
         for name in ('.env', 'config.yaml'):
             private_file(home/name)
-        member_config = yaml.safe_load((home/'config.yaml').read_text()) or {}
+        member_config = _load_yaml((home/'config.yaml').read_text()) or {}
         model = member_config.get('model') or {}
         if (not isinstance(model, dict) or not isinstance(model.get('provider'), str)
                 or model['provider'].strip() in ('', 'auto')

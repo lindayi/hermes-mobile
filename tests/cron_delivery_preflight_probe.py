@@ -18,7 +18,8 @@ discover_plugins()
 import mobile_delivery
 mobile_delivery.register(PluginContext(PluginManifest(name='mobile-delivery'),get_plugin_manager()))
 from gateway.platform_registry import platform_registry
-from cron.scheduler import _preflight_check_delivery,_resolve_delivery_targets,_get_home_target_chat_id
+from cron.scheduler_preflight import _preflight_check_delivery
+from cron.scheduler_delivery import _resolve_delivery_targets,_get_home_target_chat_id
 job={'id':'a'*12,'deliver':'origin,mobile_delivery:owner',
      'origin':{'platform':'whatsapp','chat_id':'test-whatsapp-origin'}}
 if mode=='unknown':job['deliver']='origin,not_a_real_platform:owner'

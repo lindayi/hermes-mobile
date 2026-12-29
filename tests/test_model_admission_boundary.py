@@ -57,8 +57,8 @@ def test_catalog_validation_leaves_event_loop_and_binds_parallel_run_tasks(monke
                                          adapter._handle_runs(Request('model-b', 'high')))
         assert [response.status for response in responses] == [200, 200]
         agents = await asyncio.gather(*adapter.tasks)
-        assert {agent.model: agent._get_transport().build_kwargs(model=agent.model)['extra_body']['reasoning']
-                for agent in agents} == {'model-a': {'effort': 'low'}, 'model-b': {'effort': 'high'}}
+        assert {agent.model: agent._get_transport().build_kwargs(model=agent.model)['reasoning_effort']
+                for agent in agents} == {'model-a': 'low', 'model-b': 'high'}
         assert sorted((model, effort) for model, effort, _ in calls) == [('model-a', 'low'), ('model-b', 'high')]
         callback = lambda *args: None
         callback._mobile_run_id = 'unbound'

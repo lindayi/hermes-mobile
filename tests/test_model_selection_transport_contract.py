@@ -18,18 +18,28 @@ from test_model_controls import fixture
 
 
 def native_parser():
-    source = Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server.py')
-    if not source.is_file():
+    # v1.0.8 moved _request_agent_overrides to api_server_request_options.py;
+    # _clean_request_string stays in the api_server facade (imported lazily there).
+    platforms = Path('/usr/local/lib/hermes-agent/gateway/platforms')
+    sources = {'_clean_request_string': platforms / 'api_server.py',
+               '_request_agent_overrides': platforms / 'api_server_request_options.py'}
+    if not all(path.is_file() for path in sources.values()):
         pytest.skip('Installed native API contract is unavailable')
-    tree = ast.parse(source.read_text())
-    names = {'_clean_request_string', '_request_agent_overrides'}
-    functions = [node for node in tree.body
-                 if isinstance(node, ast.FunctionDef) and node.name in names]
-    assert {node.name for node in functions} == names
+    functions = []
+    for name, path in sources.items():
+        found = [node for node in ast.parse(path.read_text()).body
+                 if isinstance(node, ast.FunctionDef) and node.name == name]
+        assert len(found) == 1, (name, path)
+        node = found[0]
+        # Drop the lazy facade import; the extracted helper is supplied below.
+        node.body = [stmt for stmt in node.body if not (
+            isinstance(stmt, ast.ImportFrom) and stmt.module == 'gateway.platforms.api_server')]
+        functions.append(node)
     module = ast.Module(body=[ast.ImportFrom(module='__future__',
                       names=[ast.alias(name='annotations')], level=0), *functions], type_ignores=[])
     namespace = {}
-    exec(compile(ast.fix_missing_locations(module), str(source), 'exec'), namespace)
+    exec(compile(ast.fix_missing_locations(module), str(sources['_request_agent_overrides']),
+                 'exec'), namespace)
     return namespace['_request_agent_overrides']
 
 

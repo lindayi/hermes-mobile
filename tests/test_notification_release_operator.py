@@ -414,7 +414,7 @@ def test_check_runner_preserves_candidate_python_and_adds_provider_path(monkeypa
     op.checked_runner(['/synthetic/.venv/bin/python', '-m', 'pytest', 'tests', '-q'], check=True)
     command, kwargs = calls[0]
     assert command[:2] == ['/synthetic/.venv/bin/python', '-c']
-    assert '/usr/local/lib/hermes-agent/venv/lib/python3.11/site-packages' in command[2]
+    assert '/usr/local/lib/hermes-agent/venv/lib/python3.14/site-packages' in command[2]
     assert command[3:] == ['tests', '-q']
     assert kwargs == {'check': True}
 

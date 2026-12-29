@@ -22,8 +22,41 @@ NATIVE_API = Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server.py')
 CONFIG = Path('/home/lindayi/.local/share/hermes-mobile-live/config.json')
 PROC_ROOT = Path('/proc')
 LEGACY_LAUNCHER = 'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22'
-INSTALLED_API = '187c92509b3769c04756f0dc800d3597ea891ea21262e8a32ceaf3972ac95300'
+INSTALLED_API = 'fc59cdf675235aaaadbc9bc68eb7bcad5dbd9fd009908a5c575f0d307429b479'
 NATIVE_DEPENDENCIES = {
+    Path('/usr/local/lib/hermes-agent/agent/turn_facade_lease.py'): '2b6c320561b34bf8ac6be9ca1f6791a6f70e6536aff862fa4ec5d9944800ce95',
+    Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server_runs.py'): '7fdf0105a731dc1f69e60f11173c5ec02104b6724b90967b02b8dcafb9179627',
+    Path('/usr/local/lib/hermes-agent/gateway/platforms/api_server_store.py'): '58d6a14bdd19c8b26665286ddbe3dd11875c061304f8db265ea6e652a80e863f',
+    Path('/usr/local/lib/hermes-agent/run_agent.py'): '86370ebb23b110eaa34742baa523bd9c2fbca7f5b24627e75123486b531450d5',
+    Path('/usr/local/lib/hermes-agent/agent/conversation_loop.py'): '3ef56283c6f9d5e018c492308f5ec87c82f5216b961849904494da2756b0fb3f',
+    Path('/usr/local/lib/hermes-agent/agent/turn_context.py'): '8fdffe8baa607475762ba7cc234f1984913b8978cc77f991fdc91270d29d2c54',
+    Path('/usr/local/lib/hermes-agent/agent/turn_finalizer.py'): '247f821932578550ba9b336c9badb474bc100bac1c9637b054321f73dc126fbe',
+    Path('/usr/local/lib/hermes-agent/hermes_cli/lifecycle.py'): '7e1216e22723919920c59d9364c3a80cc77b4e7f007c739c8a28e714fc45e380',
+    Path('/usr/local/lib/hermes-agent/agent/agent_runtime_helpers.py'): '53eb2326c17cdc770a03f6eaf124db38b8e6941c9bc629dbe4f314d0bd937089',
+    Path('/usr/local/lib/hermes-agent/persistence/sqlite/authority/coordination.py'): '6033d61f5b77eabd0aa7110507a9f5f91d0a8e83987bec3364f6c9f6649c7de9',
+    Path('/usr/local/lib/hermes-agent/persistence_assembly.py'): '55da64ce5d4313934ff0037e67a32d17cb883ffaf7c95a68fa111c9dccb498e3',
+    Path('/usr/local/lib/hermes-agent/terminal_backends/process_registry.py'): 'f2eb4b794bf74b905bd90075ff4351df4cb60d5d9b2f0d0814f81306b30dc7d3',
+    Path('/usr/local/lib/hermes-agent/agent/subagents/background.py'): '82c6cbbbf7775c3f73a3b5d26dfb84aad7e9e0eaf2342614212ea35bca003fdb',
+    Path('/usr/local/lib/hermes-agent/agent/daemon_pool.py'): '1628c183e5d3d099db150feec8069af812565f4c807e154b11e9b628670c8b6c',
+    Path('/usr/local/lib/hermes-agent/hermes_scope.py'): 'f4b6dbc73668f0740d134ed461c82e86f4e316828df3a3f9e6a5ca4483223059',
+    Path('/usr/local/lib/hermes-agent/approval/gate.py'): '393b5e13010774ae0c6b537370a1d41996756d8b12412f07cf3af9e733ee541d',
+    Path('/usr/local/lib/hermes-agent/agent/subagents/spawn.py'): 'ccd6ee9feca0eb9600b4e82512d9c9eac3dc871de29aea70e2fef76f586c8889',
+    Path('/usr/local/lib/hermes-agent/agent/subagents/child_run.py'): 'da38759e4c86871281466b95afd84fc33af9dc2d81953fac2fce698f098748e0',
+    Path('/usr/local/lib/hermes-agent/tools/clarify_tool.py'): 'd8f0a9357e2b444ffd4ef4663a0d8c0e42fabc3964b0d8b30b6e760cf330df0d',
+    Path('/usr/local/lib/hermes-agent/hermes_state.py'): 'ba3dbac73838e2182d72088c8b90537bc26685e2e618d74ac756a3e5c5910715',
+    Path('/usr/local/lib/hermes-agent/tools/process_registry.py'): 'de6f6ed4276037a6882afe7a70b0e7f7a7eb159fbed67fc5ec080837f52c5be2',
+    Path('/usr/local/lib/hermes-agent/tools/daemon_pool.py'): '4204234f2a5dda806cfbcb371ebee416588df496a90f1f28e13469e72c1fd755',
+    Path('/usr/local/lib/hermes-agent/tools/approval.py'): '1366c3ead4dbb2f7489cb1381dff74c04cdf505e2c373b89710be9045cf52d56',
+    Path('/usr/local/lib/hermes-agent/persistence/sqlite/_backend.py'): '837bdd4327fa2f6b220a48c776ca800e21607ce9e47f9efc2fefbef7424ff830',
+    Path('/usr/local/lib/hermes-agent/persistence/sqlite/_holder.py'): 'd21546dc35448735a22fbfd16b291866245ce2e333f6ef02714dedb36deec6ae',
+    Path('/usr/local/lib/hermes-agent/persistence/sqlite/conversation/_store/sessions.py'): '6939a5322b5e7f133b37c09cfff20034de3758fae7a0baeff09e6ef87a232d8d',
+    Path('/usr/local/lib/hermes-agent/persistence/sqlite/conversation/_store/retirement.py'): '6d74d3ecbd938cffcbbb19da2af61b06f11a592b635c1636507147a9a919fef5',
+    Path('/usr/local/lib/hermes-agent/persistence/sqlite/conversation/_store/local.py'): 'b4bde4b8eddd3929ee20cd747132d9c5d475248938c053401ea47bbab9552f7f',
+    Path('/usr/local/lib/hermes-agent/session_retention.py'): '0914be2370bbe29ddc9bde164894c1b2ec3c9c9dbc2fc763f01d56869160e0d5',
+}
+# Installed Hermes v0.20 family: baseline capture, drain and rollback only.
+PRE_V108_INSTALLED_API = '187c92509b3769c04756f0dc800d3597ea891ea21262e8a32ceaf3972ac95300'
+PRE_V108_NATIVE_DEPENDENCIES = {
     Path('/usr/local/lib/hermes-agent/run_agent.py'): 'fb58e81ac57c0f49370d72146d21250d1cfeaa0b964c9996e972954bbc343609',
     Path('/usr/local/lib/hermes-agent/agent/conversation_loop.py'): '9904134bef009978bf95477a7ba8663421448e3e7735e0ba041ca672dfd33b45',
     Path('/usr/local/lib/hermes-agent/agent/turn_context.py'): '4a65e543a0795c341fd7598ac42a40eb2d87da6637a3521ecc3a00096eb56896',
@@ -48,9 +81,19 @@ def _full_sha(value):
 
 APPROVED_CONTROL_HASHES = {
     'backend/native_controls_service.py': 'f0b27766bb923976cc97dccacd54005989f74e026a6ecc2f167817a248ee24ab',
-    'backend/native_run_controls.py': 'dea26481acb1eea4b740ce311fa225bdc1ede8fc7936e253ae1999d9558cf013',
+    'backend/native_run_controls.py': '07157d58c5db130bca72dae2d52427495d6bf85c4e353e0df597d4916ede7394',
     'backend/native_api_service.py':
-        'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22',
+        '91e94e5b70f617b6711f4f733213034097fa6f267b261b152a181097d5b32f35',
+    'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
+    'backend/native_session_deletion.py': 'bb8b7a707ebe26ed7d34b5fc67179116608ae4d09f87d068ce8b27c1858330d1',
+    'backend/native_notifications.py': 'e14e54e598ed0a6a3032fa839e733b4c4ef5b7a3b0e75e3ae4545a9bea13b020',
+}
+
+# Exact live family on Hermes v0.20, retained for drain/rollback of the v1.0.8 upgrade.
+PRE_V108_CONTROL_HASHES = {
+    'backend/native_controls_service.py': 'f0b27766bb923976cc97dccacd54005989f74e026a6ecc2f167817a248ee24ab',
+    'backend/native_run_controls.py': 'dea26481acb1eea4b740ce311fa225bdc1ede8fc7936e253ae1999d9558cf013',
+    'backend/native_api_service.py': 'a3a28cf5d83688e69e335c816febfe11acfdd72631fff14f4203d97b81e77c22',
     'backend/native_maintenance.py': 'e79cfee2bf8d32c3f51dd3ee9247e23029376e10c5e55ea21aa373d6d72535c5',
     'backend/native_session_deletion.py': '182246c696c5f409f9d6feafedbcd10278c938ad9b3bc858804ef3d49d15e0f6',
     'backend/native_notifications.py': '230ab537cda34e2f8f497ce92a435b393a2cfc270638f1417213c6bc0a466610',
@@ -123,6 +166,7 @@ PREVIOUS_CONTROL_HASHES = {
 def _clarification_version(source_hashes):
     for family, version in (
             (APPROVED_CONTROL_HASHES, 1),
+            (PRE_V108_CONTROL_HASHES, 1),
             (PRE_MODEL_CONTROL_HASHES, 1),
             (PRE_PHOTO_CONTROL_HASHES, 1),
             (PRE_CLARIFICATION_CONTROL_HASHES, 0),
@@ -137,18 +181,39 @@ def _clarification_version(source_hashes):
 def _photo_version(source_hashes):
     # Reuse the complete-family allowlist; partial/mixed maps are never old versions.
     _clarification_version(source_hashes)
-    return int(source_hashes in (APPROVED_CONTROL_HASHES, PRE_MODEL_CONTROL_HASHES))
+    return int(source_hashes in (
+        APPROVED_CONTROL_HASHES, PRE_V108_CONTROL_HASHES, PRE_MODEL_CONTROL_HASHES))
 
 
 def _model_controls_version(source_hashes):
     _clarification_version(source_hashes)
-    return int(source_hashes == APPROVED_CONTROL_HASHES)
+    return int(source_hashes in (APPROVED_CONTROL_HASHES, PRE_V108_CONTROL_HASHES))
+
+
+def installed_runtimes():
+    """Names of the complete installed Hermes families on disk; fail closed on any other."""
+    def matches(dependencies):
+        try:
+            return all(hashlib.sha256(path.read_bytes()).hexdigest() == digest
+                       for path, digest in dependencies.items())
+        except FileNotFoundError:
+            return False
+    families = {'v1.0.8': (INSTALLED_API, NATIVE_DEPENDENCIES),
+                'v0.20': (PRE_V108_INSTALLED_API, PRE_V108_NATIVE_DEPENDENCIES)}
+    known = {name for name, (_, dependencies) in families.items() if matches(dependencies)}
+    if not known:
+        raise RuntimeError('Unknown installed native dependency')
+    api = hashlib.sha256(NATIVE_API.read_bytes()).hexdigest()
+    known = {name for name in known if families[name][0] == api}
+    if not known:
+        raise RuntimeError('Unknown installed native implementation')
+    return known
 
 
 def attested_controls(root):
     """Runtime/rollback approval accepts only one complete known source set."""
     from backend.model_controls import (
-        _CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES,
+        _CONTROL_HASHES, _PRE_V108_CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES,
         _PRE_CLARIFICATION_CONTROL_HASHES, _PRE_ROUTING_CONTROL_HASHES, _PREVIOUS_CONTROL_HASHES,
         _TIMEOUT_BASELINE_CONTROL_HASHES, _control_source_hashes)
     actual = _control_source_hashes(root)
@@ -163,6 +228,8 @@ def attested_controls(root):
                 'backend/native_controls_service.py', 'backend/native_run_controls.py',
                 'backend/native_api_service.py', 'backend/native_maintenance.py'}
             or _CONTROL_HASHES != APPROVED_CONTROL_HASHES
+            or _PRE_V108_CONTROL_HASHES != PRE_V108_CONTROL_HASHES
+            or set(PRE_V108_CONTROL_HASHES) != set(APPROVED_CONTROL_HASHES)
             or _PRE_MODEL_CONTROL_HASHES != PRE_MODEL_CONTROL_HASHES
             or _PRE_PHOTO_CONTROL_HASHES != PRE_PHOTO_CONTROL_HASHES
             or set(PRE_PHOTO_CONTROL_HASHES) != set(APPROVED_CONTROL_HASHES)
@@ -171,7 +238,7 @@ def attested_controls(root):
             or _PREVIOUS_CONTROL_HASHES != PREVIOUS_CONTROL_HASHES
             or set(TIMEOUT_BASELINE_CONTROL_HASHES) != set(APPROVED_CONTROL_HASHES)
             or _TIMEOUT_BASELINE_CONTROL_HASHES != TIMEOUT_BASELINE_CONTROL_HASHES
-            or actual not in (APPROVED_CONTROL_HASHES, PRE_MODEL_CONTROL_HASHES, PRE_PHOTO_CONTROL_HASHES, PRE_CLARIFICATION_CONTROL_HASHES,
+            or actual not in (APPROVED_CONTROL_HASHES, PRE_V108_CONTROL_HASHES, PRE_MODEL_CONTROL_HASHES, PRE_PHOTO_CONTROL_HASHES, PRE_CLARIFICATION_CONTROL_HASHES,
                               PRE_ROUTING_CONTROL_HASHES,
                               TIMEOUT_BASELINE_CONTROL_HASHES, PREVIOUS_CONTROL_HASHES)):
         raise RuntimeError('Native controls do not match approved source version')
@@ -182,6 +249,7 @@ def approved_controls(root):
     try:
         tree = ast.parse((root / 'backend/model_controls.py').read_bytes())
         for name, expected in (('_CONTROL_HASHES', APPROVED_CONTROL_HASHES),
+                               ('_PRE_V108_CONTROL_HASHES', PRE_V108_CONTROL_HASHES),
                                ('_PRE_MODEL_CONTROL_HASHES', PRE_MODEL_CONTROL_HASHES),
                                ('_PRE_PHOTO_CONTROL_HASHES', PRE_PHOTO_CONTROL_HASHES),
                                ('_PRE_CLARIFICATION_CONTROL_HASHES', PRE_CLARIFICATION_CONTROL_HASHES),
@@ -614,10 +682,7 @@ class NativeProbe:
         """OS/service manager trust; not a claim about in-memory Python bytes."""
         if self.config.read_bytes() != self.config_bytes:
             raise RuntimeError('Private native configuration changed')
-        if any(hashlib.sha256(path.read_bytes()).hexdigest() != digest for path, digest in NATIVE_DEPENDENCIES.items()):
-            raise RuntimeError('Unknown installed native dependency')
-        if hashlib.sha256(NATIVE_API.read_bytes()).hexdigest() != INSTALLED_API:
-            raise RuntimeError('Unknown installed native implementation')
+        runtimes = installed_runtimes()
         entry = 'native_api_service.py' if legacy else 'native_controls_service.py'
         launcher = root / 'backend' / entry
         if legacy:
@@ -627,7 +692,10 @@ class NativeProbe:
             from backend.model_controls import _runtime_root_allowed, _OWNER_RELEASES
             if root.parent != _OWNER_RELEASES or not _runtime_root_allowed(root):
                 raise RuntimeError('Unknown immutable native release root')
-            attested_controls(root)
+            # Never a mixture: v1.0.8 controls need v1.0.8, every older family needs v0.20.
+            needed = 'v1.0.8' if attested_controls(root) == APPROVED_CONTROL_HASHES else 'v0.20'
+            if needed not in runtimes:
+                raise RuntimeError('Native controls do not match the installed Hermes version')
         pid = self.run(['systemctl', '--user', 'show', 'hermes-mobile-api.service',
                         '--property=MainPID', '--value'], check=True, capture_output=True, text=True).stdout.strip()
         if not pid.isdigit() or int(pid) <= 0:

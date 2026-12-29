@@ -21,11 +21,17 @@ def module():
 def isolated_daemon_pool(monkeypatch):
     """Load only the dependency-free installed pool, never native registries."""
     import sys
+    # v1.0.8 pool depends only on the stdlib-only hermes_scope (contextvars carry).
+    scope_spec = importlib.util.spec_from_file_location(
+        'hermes_scope', '/usr/local/lib/hermes-agent/hermes_scope.py')
+    scope_module = importlib.util.module_from_spec(scope_spec)
+    monkeypatch.setitem(sys.modules, 'hermes_scope', scope_module)
+    scope_spec.loader.exec_module(scope_module)
     spec = importlib.util.spec_from_file_location(
-        'maintenance_test_daemon_pool', '/usr/local/lib/hermes-agent/tools/daemon_pool.py')
+        'maintenance_test_daemon_pool', '/usr/local/lib/hermes-agent/agent/daemon_pool.py')
     daemon_module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(daemon_module)
-    monkeypatch.setitem(sys.modules, 'tools.daemon_pool', daemon_module)
+    monkeypatch.setitem(sys.modules, 'agent.daemon_pool', daemon_module)
     return daemon_module.DaemonThreadPoolExecutor
 
 
@@ -475,16 +481,16 @@ def test_default_sources_never_import_native_modules(tmp_path, monkeypatch):
     import sys
     registry, delegations, path = components(tmp_path)
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
-    monkeypatch.setitem(sys.modules, 'tools.process_registry', SimpleNamespace(process_registry=registry))
-    monkeypatch.setitem(sys.modules, 'tools.async_delegation', delegations)
+    monkeypatch.setitem(sys.modules, 'terminal_backends.process_registry', SimpleNamespace(process_registry=registry))
+    monkeypatch.setitem(sys.modules, 'agent.subagents.background', delegations)
     a = module().maintenance_adapter(Base)()
     async def check():
         result = json.loads((await a._handle_health_detailed('secret')).text)['native_maintenance']
         assert result['status'] == 'ok'
-        monkeypatch.delitem(sys.modules, 'tools.process_registry')
+        monkeypatch.delitem(sys.modules, 'terminal_backends.process_registry')
         result = json.loads((await a._handle_health_detailed('secret')).text)['native_maintenance']
         assert result['status'] == 'unknown'
-        assert 'tools.process_registry' not in sys.modules
+        assert 'terminal_backends.process_registry' not in sys.modules
     asyncio.run(check())
     assert not path.exists()
 
@@ -541,12 +547,13 @@ from backend.native_maintenance import maintenance_adapter, maintenance_snapshot
 from gateway.config import PlatformConfig
 from gateway.platforms.api_server import APIServerAdapter
 adapter = maintenance_adapter(APIServerAdapter)(PlatformConfig(enabled=True, extra={'key': 'test-secret'}))
-from tools import async_delegation as delegations
-from tools.process_registry import process_registry as registry
+from agent.subagents import background as delegations
+from backend.native_notifications import _sdk_db_path
+from terminal_backends.process_registry import process_registry as registry
 from deploy.native_readiness import require_native_readiness
-assert str(delegations._db_path()).startswith(os.environ['HERMES_HOME'] + '/')
+assert str(_sdk_db_path(delegations)).startswith(os.environ['HERMES_HOME'] + '/')
 def snapshot():
-    return maintenance_snapshot(adapter, registry, delegations, delegations._db_path())
+    return maintenance_snapshot(adapter, registry, delegations, _sdk_db_path(delegations))
 def ready(evidence):
     return require_native_readiness({'pid': os.getpid(), 'native_maintenance': evidence},
         expected_pid=os.getpid(), expected_start_ticks=evidence['start_ticks'])
@@ -581,7 +588,7 @@ delegations._executor.shutdown(wait=True)
 assert adapter._maintenance_delegations.count() == 0
 queued = list(registry.completion_queue.queue)
 assert len(queued) == len(expected)
-with sqlite3.connect(delegations._db_path()) as db:
+with sqlite3.connect(_sdk_db_path(delegations)) as db:
     rows_before = db.execute('SELECT * FROM async_delegations ORDER BY delegation_id').fetchall()
     for event in queued:
         delegation_id = event['delegation_id']
@@ -603,7 +610,7 @@ assert evidence['notifications']['durable_retained'] == len(expected), evidence
 assert ready(evidence), evidence
 assert list(registry.completion_queue.queue) == queued
 assert registry.completion_queue.unfinished_tasks == len(expected)
-with sqlite3.connect(delegations._db_path()) as db:
+with sqlite3.connect(_sdk_db_path(delegations)) as db:
     assert db.execute('SELECT * FROM async_delegations ORDER BY delegation_id').fetchall() == rows_before
 print('native terminals: completed, failed, error, interrupted, timeout -> idle; all 5 notices pending and untouched')
 ''')
@@ -613,7 +620,7 @@ print('native terminals: completed, failed, error, interrupted, timeout -> idle;
 @pytest.mark.parametrize('mode', ['mixed_batch', 'single'])
 def test_installed_mixed_batch_blocks_until_abandoned_nested_child_exits(tmp_path, mode):
     output = run_installed_probe(tmp_path, 'mode = ' + repr(mode) + '\n' + r'''
-from tools import delegate_tool
+from agent.subagents import spawn as delegate_tool, child_run as _child_run
 stop, entered = threading.Event(), threading.Event()
 workers = []
 class BlockedChild:
@@ -628,7 +635,7 @@ class BlockedChild:
         return {'final_response': 'released', 'messages': []}
 # Bound only the timeout policy; installed child execution, abandonment,
 # async batch aggregation, durable persistence and publication are real.
-delegate_tool._get_child_timeout = lambda: 0.1
+_child_run._get_child_timeout = lambda: 0.1
 def batch():
     nested = delegate_tool._run_single_child(0, 'blocked fixture', child=BlockedChild())
     assert nested['status'] == 'timeout', nested
@@ -684,19 +691,23 @@ def test_isolated_installed_native_composition_health_and_78_durable_events(tmp_
     script = r'''
 import asyncio, json, os, sqlite3, sys
 from pathlib import Path
-sys.path.append('/usr/local/lib/hermes-agent/venv/lib/python3.11/site-packages')
+sys.path.append('/usr/local/lib/hermes-agent/venv/lib/python3.14/site-packages')
 sys.path.insert(0, '/usr/local/lib/hermes-agent')
 from aiohttp.test_utils import make_mocked_request
 from gateway.config import PlatformConfig
 from gateway.platforms.api_server import APIServerAdapter
-from tools.process_registry import process_registry
-from tools import async_delegation
+from terminal_backends.process_registry import process_registry
+from agent.subagents import background as async_delegation
+from backend.native_notifications import _sdk_db_path
 from backend.native_maintenance import maintenance_adapter
 from backend.native_run_controls import run_controls_adapter
 from deploy.native_readiness import require_native_readiness
-assert str(async_delegation._db_path()).startswith(os.environ['HERMES_HOME'] + '/')
+assert str(_sdk_db_path(async_delegation)).startswith(os.environ['HERMES_HOME'] + '/')
 # The native module's initialization occurs only against the fresh temporary home.
-with sqlite3.connect(async_delegation._db_path()) as db:
+# v1.0.8 creates the ledger lazily with the profile store; initialize it in the temporary home.
+from persistence_assembly import open_persistence, profile_scope
+open_persistence(profile_scope(), eager=True).close()
+with sqlite3.connect(_sdk_db_path(async_delegation)) as db:
     for i in range(78):
         evt = {'type': 'async_delegation', 'delegation_id': 'd'+str(i), 'session_key': 'foreign:'+str(i),
                'status': 'completed', 'summary': 'retained result'}
@@ -729,8 +740,10 @@ async def check():
     try:
         assert entered.wait(2)
         async_delegation._records['test-live'] = {'status': 'stalled'}
+        # v1.0.8 grows the one shared pool in place; the stalled-record worker
+        # must still be counted while the grown pool serves new work.
         new = async_delegation._get_executor(2)
-        assert new is not pool
+        assert new is pool and pool._max_workers == 2
         assert new.submit(lambda: 'resized').result(timeout=2) == 'resized'
         async_delegation._records.clear()
         busy = json.loads((await a._handle_health_detailed(request)).text)
@@ -739,13 +752,12 @@ async def check():
     finally:
         stop.set()
         running.result(timeout=2)
-        pool.shutdown(wait=True)
     idle = json.loads((await a._handle_health_detailed(request)).text)
     assert require_native_readiness(idle, expected_pid=os.getpid(), expected_start_ticks=ev['start_ticks']), idle
-    new.shutdown(wait=True)
+    pool.shutdown(wait=True)
     assert ev['notifications']['backlog'] == ev['notifications']['durable_retained'] == 78
     assert process_registry.completion_queue.qsize() == 78
-    with sqlite3.connect(async_delegation._db_path()) as db:
+    with sqlite3.connect(_sdk_db_path(async_delegation)) as db:
         assert db.execute("SELECT count(*) FROM async_delegations WHERE delivery_state='pending'").fetchone()[0] == 78
     caps = json.loads((await a._handle_capabilities(request)).text)
     assert caps['mobile_native_maintenance']['version'] == 1

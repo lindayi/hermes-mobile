@@ -93,6 +93,26 @@ def test_immediate_pre_model_controls_family_remains_photo_capable_and_rollback_
     assert release._model_controls_version(family) == 0
 
 
+def test_live_v020_family_stays_rollback_attestable_after_v108(tmp_path, monkeypatch):
+    from deploy import native_controls_release as release
+    family = controls._PRE_V108_CONTROL_HASHES
+    assert family == release.PRE_V108_CONTROL_HASHES
+    assert family['backend/native_run_controls.py'] == (
+        'dea26481acb1eea4b740ce311fa225bdc1ede8fc7936e253ae1999d9558cf013')
+    assert family != release.APPROVED_CONTROL_HASHES
+    assert (release._clarification_version(family), release._photo_version(family),
+            release._model_controls_version(family)) == (1, 1, 1)
+    hashes = {}
+    for name in family:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('v020:' + name)
+        hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(controls, '_PRE_V108_CONTROL_HASHES', hashes)
+    monkeypatch.setattr(release, 'PRE_V108_CONTROL_HASHES', hashes)
+    assert release.attested_controls(tmp_path) == hashes
+
+
 def test_pre_model_source_activates_new_family_and_rolls_back_without_mixing(tmp_path, monkeypatch):
     import pytest
     from deploy import native_controls_release as release
@@ -118,6 +138,7 @@ def test_pre_model_source_activates_new_family_and_rolls_back_without_mixing(tmp
     monkeypatch.setattr(release, 'PRE_MODEL_CONTROL_HASHES', maps['pre-model'])
     literal_maps = {
         '_CONTROL_HASHES': maps['current'],
+        '_PRE_V108_CONTROL_HASHES': controls._PRE_V108_CONTROL_HASHES,
         '_PRE_MODEL_CONTROL_HASHES': maps['pre-model'],
         '_PRE_PHOTO_CONTROL_HASHES': controls._PRE_PHOTO_CONTROL_HASHES,
         '_PRE_CLARIFICATION_CONTROL_HASHES': controls._PRE_CLARIFICATION_CONTROL_HASHES,

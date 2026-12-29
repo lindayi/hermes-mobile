@@ -1,103 +1,96 @@
---- a/cron/scheduler.py
-+++ b/cron/scheduler.py
-@@ -2850,6 +2850,7 @@
-                 route_metadata = {
-                     "direct_messages_topic_id": str(thread_id),
-                     "job_id": job["id"],
-+                    "run_id": job.get("execution_id"),
-                 }
-                 # Media metadata mirrors the text routing so attachments land in
-                 # the same DM topic instead of the General lane (#22773).
-@@ -2864,7 +2865,7 @@
-                 # anchor, so the metadata key bypasses that check and lets the
-                 # adapter route via a plain message_thread_id.
-                 route_thread_id = str(thread_id) if thread_id is not None else None
--                route_metadata = {"job_id": job["id"]}
-+                route_metadata = {"job_id": job["id"], "run_id": job.get("execution_id")}
-                 if route_thread_id:
-                     route_metadata["thread_id"] = route_thread_id
-                 media_metadata = {"thread_id": thread_id} if thread_id else None
-@@ -3123,7 +3124,7 @@
-                 delivery_errors.extend(target_errors)
-                 continue
-             # Standalone path: run the async send in a fresh event loop (safe from any thread)
--            coro = _send_to_platform(platform, pconfig, chat_id, cleaned_delivery_content, thread_id=thread_id, media_files=media_files)
-+            coro = _send_to_platform(platform, pconfig, chat_id, cleaned_delivery_content, thread_id=thread_id, media_files=media_files, metadata={"job_id": job["id"], "run_id": job.get("execution_id")})
-             try:
-                 result = asyncio.run(coro)
-             except RuntimeError as run_err:
-@@ -3152,7 +3153,7 @@
-                 try:
-                     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-                     try:
--                        future = pool.submit(asyncio.run, _send_to_platform(platform, pconfig, chat_id, cleaned_delivery_content, thread_id=thread_id, media_files=media_files))
-+                        future = pool.submit(asyncio.run, _send_to_platform(platform, pconfig, chat_id, cleaned_delivery_content, thread_id=thread_id, media_files=media_files, metadata={"job_id": job["id"], "run_id": job.get("execution_id")}))
-                         result = future.result(timeout=30)
-                     finally:
-                         pool.shutdown(wait=False)
-@@ -6240,6 +6241,9 @@
-     execution_id = job.get("execution_id")
-     if not execution_id:
-         execution_id = create_execution(job["id"], source="direct")["id"]
-+    # Carry the durable attempt identity on a run-local copy. Never persist it
-+    # into the schedule or mutate the caller: the next real run needs a new ID.
-+    job = {**job, "execution_id": execution_id}
-     delivery_attempted = False
-     delivery_error = None
-     try:
---- a/tools/send_message_tool.py
-+++ b/tools/send_message_tool.py
-@@ -836,6 +836,7 @@
-     thread_id=None,
-     media_files=None,
-     force_document=False,
-+    metadata=None,
- ):
-     """Send a message via a live gateway adapter, with a standalone fallback
-     for out-of-process callers (e.g. cron running separately from the gateway).
-@@ -863,7 +864,7 @@
-             adapter = None
-         if adapter is not None:
-             try:
--                metadata = {}
-+                metadata = dict(metadata or {})
-                 if thread_id:
-                     metadata["thread_id"] = thread_id
-                 if platform_name == "ntfy" and chat_id:
-@@ -888,6 +889,11 @@
+diff --git a/cron/scheduler_delivery.py b/cron/scheduler_delivery.py
+index 23e338dd..ef961f9e 100644
+--- a/cron/scheduler_delivery.py
++++ b/cron/scheduler_delivery.py
+@@ -1310,13 +1310,13 @@ def _live_route_metadata(t: _TargetDelivery) -> tuple[Optional[str], dict, dict]
+         route_thread_id = None
+         route_metadata = {
+             "direct_messages_topic_id": str(thread_id), "job_id": job["id"],
+-            "notify": t.notify_delivery,
++            "run_id": job.get("execution_id"), "notify": t.notify_delivery,
+         }
+         media_metadata = {"direct_messages_topic_id": str(thread_id), "notify": t.notify_delivery}
+     else:
+         # Explicit thread_id bypasses the router's private-chat reply-anchor check: cron has none (#52060).
+         route_thread_id = str(thread_id) if thread_id is not None else None
+-        route_metadata = {"job_id": job["id"], "notify": t.notify_delivery}
++        route_metadata = {"job_id": job["id"], "run_id": job.get("execution_id"), "notify": t.notify_delivery}
+         # Leave named DM topics on the target so the router can resolve and refresh them (#80483).
+         if route_thread_id and _named_dm_topic(t) is None:
+             route_metadata["thread_id"] = route_thread_id
+diff --git a/cron/scheduler_delivery_standalone.py b/cron/scheduler_delivery_standalone.py
+index f681f788..5ae59d7e 100644
+--- a/cron/scheduler_delivery_standalone.py
++++ b/cron/scheduler_delivery_standalone.py
+@@ -50,7 +50,8 @@ def _standalone_send(
+         # notify: the live lane's metadata["notify"] (cron.delivery.notify), so a brief rings either way.
+         return await asyncio.wait_for(_send_to_platform(
+             t.platform, t.pconfig, t.chat_id, content, thread_id=t.thread_id,
+-            media_files=media_files, notify=t.notify_delivery, force_document=t.force_document),
++            media_files=media_files, notify=t.notify_delivery, force_document=t.force_document,
++            metadata={"job_id": job["id"], "run_id": job.get("execution_id")}),
+             timeout=send_timeout)
  
-     if entry is not None and entry.standalone_sender_fn is not None:
+     def _warned(msg: str) -> tuple[None, str]:
+diff --git a/gateway/outbound/send.py b/gateway/outbound/send.py
+index f3450be4..ccc1adc7 100644
+--- a/gateway/outbound/send.py
++++ b/gateway/outbound/send.py
+@@ -498,7 +498,7 @@ async def _dispatch_on_gateway_loop(runner, make_coro, log_message):
+ 
+ 
+ async def _send_via_adapter(platform, pconfig, chat_id, chunk, *, thread_id=None, media_files=None,
+-                            force_document=False):
++                            force_document=False, metadata=None):
+     """Live in-process gateway adapter first, else the plugin's ``standalone_sender_fn`` (cron),
+     else an error naming both; media uses the adapter's native media APIs under the same rules."""
+     platform_name = platform.value if hasattr(platform, "value") else str(platform)
+@@ -508,7 +508,7 @@ async def _send_via_adapter(platform, pconfig, chat_id, chunk, *, thread_id=None
+         return {"error": str(e)}  # no standalone fallback: that would be the same refusal's bypass
+     if adapter is not None:
          try:
-+            # Additive opt-in: legacy standalone senders need not accept metadata.
-+            import inspect
-+            params = inspect.signature(entry.standalone_sender_fn).parameters
-+            metadata_kwargs = ({"metadata": metadata} if ("metadata" in params or
-+                any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())) else {})
-             result = await entry.standalone_sender_fn(
-                 pconfig,
-                 chat_id,
-@@ -895,6 +901,7 @@
-                 thread_id=thread_id,
-                 media_files=media_files,
-                 force_document=force_document,
-+                **metadata_kwargs,
-             )
-         except asyncio.CancelledError:
-             raise
-@@ -922,7 +929,7 @@
-     }
+-            metadata = {**({"thread_id": thread_id} if thread_id else {}),
++            metadata = {**(metadata or {}), **({"thread_id": thread_id} if thread_id else {}),
+                         **({"publish_topic": chat_id} if platform_name == "ntfy" and chat_id else {})} or None
+             if media_files:  # always a dict result, returned as-is below
+                 make_coro = lambda: _send_live_adapter_media(
+@@ -538,7 +538,7 @@ async def _send_via_adapter(platform, pconfig, chat_id, chunk, *, thread_id=None
+                           f"plugin must register a standalone_sender_fn on its PlatformEntry.")}
+     try:
+         result = await sender(pconfig, chat_id, chunk, thread_id=thread_id, media_files=media_files,
+-                              force_document=force_document)
++                              force_document=force_document, **_optional_sender_kwargs(sender, metadata=metadata))
+     except asyncio.CancelledError:
+         raise
+     except Exception as e:
+@@ -656,8 +656,9 @@ async def _send_reply_file_standalone(sender, pconfig, chat_id, message, thread_
+     return {**result, "warnings": ["Message was longer than the split cap; sent it as a file"]}, thread_id
  
  
--async def _send_to_platform(platform, pconfig, chat_id, message, thread_id=None, media_files=None, force_document=False, args=None):
-+async def _send_to_platform(platform, pconfig, chat_id, message, thread_id=None, media_files=None, force_document=False, args=None, *, metadata=None):
-     """Route a message to the appropriate platform sender.
+-def _via_adapter_route(p, pc, cid, chunk, media, tid, fd):
+-    return _send_via_adapter(p, pc, cid, chunk, thread_id=tid, media_files=media, force_document=fd)
++def _via_adapter_route(p, pc, cid, chunk, media, tid, fd, metadata=None):
++    return _send_via_adapter(p, pc, cid, chunk, thread_id=tid, media_files=media, force_document=fd,
++                             metadata=metadata)
  
-     Long messages are automatically chunked to fit within platform limits
-@@ -1309,6 +1316,7 @@
-                 thread_id=thread_id,
-                 media_files=media_files,
-                 force_document=force_document,
-+                metadata=metadata,
-             )
  
-         if isinstance(result, dict) and result.get("error"):
+ # Native-media chunked routes for built-in platforms; media rides on the final chunk, non-final
+@@ -677,7 +678,7 @@ _MEDIA_PLATFORMS_NOTE = "telegram, discord, matrix, weixin, signal, feishu, what
+ 
+ 
+ async def _send_to_platform(platform, pconfig, chat_id, message, thread_id=None, media_files=None,
+-                            force_document=False, mentions=None, args=None, notify=None):
++                            force_document=False, mentions=None, args=None, notify=None, *, metadata=None):
+     """Route to the platform sender, chunking long text with the adapters' splitter. Order matters:
+     Telegram (chunks itself), plugin standalone sends, native chunked, generic text."""
+     from gateway.config import Platform
+@@ -727,7 +728,8 @@ async def _send_to_platform(platform, pconfig, chat_id, message, thread_id=None,
+                 return {"error": f"Plugin send_message handler failed: {e}"}
+         # Plugin platform: live gateway adapter if available, else standalone_sender_fn.
+         send_one = lambda chunk, is_last: _via_adapter_route(
+-            platform, pconfig, chat_id, chunk, media_files if is_last else [], thread_id, force_document)
++            platform, pconfig, chat_id, chunk, media_files if is_last else [], thread_id, force_document,
++            metadata=metadata)
+     last_result = await _send_chunks(chunks, send_one)
+     if (warning and isinstance(last_result, dict) and last_result.get("success")
+             and not last_result.get("media_delivered")):
