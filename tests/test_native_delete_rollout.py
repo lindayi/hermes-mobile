@@ -303,6 +303,8 @@ def test_clarification_capability_is_bound_to_source_on_release_entrypoints(boun
 def degrade(health, **checks):
     states = {'gateway': 'starting', **checks}
     health['status'] = 'degraded'
+    for name in release.READINESS_CHECKS:
+        health['readiness']['checks'].setdefault(name, {'status': 'ok'})
     health['readiness']['checks'].update(
         {name: {'status': 'degraded', 'state': state} for name, state in states.items()})
 
@@ -328,14 +330,15 @@ def test_own_status_fault_does_not_block_capture_drain_or_rollback(status_fault_
     probe.verify(native_root, baseline=baseline)
 
 
-@pytest.mark.parametrize('fault', [
-    {'state_db': None}, {'gateway': 'startup_failed'}, {'gateway': 'unknown'}, None],
-    ids=['second-check', 'startup-failed', 'unknown-state', 'no-evidence'])
-def test_status_fault_baseline_still_blocks_on_any_other_fault(status_fault_baseline, fault):
+@pytest.mark.parametrize(('fault', 'missing'), [
+    ({'state_db': None}, None), ({'gateway': 'startup_failed'}, None), ({'gateway': 'unknown'}, None),
+    ({}, 'gateway'), ({}, 'state_db'), ({'unknown_check': None}, None)],
+    ids=['second-check', 'startup-failed', 'unknown-state', 'no-gateway', 'no-state-db', 'unknown-check'])
+def test_status_fault_baseline_still_blocks_on_any_other_fault(status_fault_baseline, fault, missing):
     probe, _, bridge_root, _, health, _, _ = status_fault_baseline
-    degrade(health, **(fault or {}))
-    if fault is None:
-        del health['readiness']['checks']['gateway']
+    degrade(health, **fault)
+    if missing:
+        del health['readiness']['checks'][missing]
     with pytest.raises(RuntimeError, match='not healthy'):
         probe.capture(bridge_root, False)
 
