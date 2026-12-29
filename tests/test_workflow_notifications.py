@@ -242,6 +242,40 @@ def test_default_plan_is_read_only_and_missing_export_stays_unavailable(tmp_path
     assert not (state_dir / 'workflow-notifications.sqlite').exists()
 
 
+@pytest.mark.parametrize('flags', [[], ['--apply']], ids=['plan', 'apply'])
+def test_removed_export_is_idle_after_every_event_is_acknowledged(tmp_path, capsys, flags):
+    from deploy.workflow_notifications import main
+
+    paths, state_dir, _, _, event_path, notifications = adapter_fixture(tmp_path)
+    assert main(['--apply'], paths=paths, now=NOW) == 0
+    event_path.unlink()  # The coordinator removes its export once nothing is unacknowledged.
+    state = (state_dir / 'workflow-notifications.sqlite').read_bytes()
+    capsys.readouterr()
+
+    assert main(flags, paths=paths, now=NOW) == 0
+    assert json.loads(capsys.readouterr().out) == {'status': 'idle'}
+    assert (state_dir / 'workflow-notifications.sqlite').read_bytes() == state
+    assert len(notifications.list_inbox('owner-user')) == 1
+
+
+@pytest.mark.parametrize('history', ['never-applied', 'pending', 'foreign-owner'])
+def test_removed_export_blocks_when_events_may_be_lost(tmp_path, capsys, history):
+    from deploy.workflow_notifications import main
+
+    paths, state_dir, _, _, event_path, _ = adapter_fixture(tmp_path)
+    if history != 'never-applied':
+        assert main(['--apply'], paths=paths, now=NOW) == 0
+        with sqlite3.connect(state_dir / 'workflow-notifications.sqlite') as db:
+            db.execute("UPDATE events SET status='pending',inbox_id=NULL" if history == 'pending'
+                       else "UPDATE binding SET owner_user_id='someone-else'")
+    event_path.unlink()
+    capsys.readouterr()
+
+    assert main(['--apply'], paths=paths, now=NOW) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        'status': 'blocked', 'reason': 'evidence_unavailable'}
+
+
 @pytest.mark.parametrize('database', ['auth', 'notifications'])
 def test_plan_rejects_wal_database_without_creating_sidecars(tmp_path, database):
     from deploy.workflow_notifications import process

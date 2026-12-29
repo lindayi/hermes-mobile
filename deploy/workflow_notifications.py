@@ -64,6 +64,10 @@ class Blocked(ValueError):
     """Missing, unsafe, stale, or conflicting evidence must not be guessed."""
 
 
+class NothingToReport(Blocked):
+    """The export is absent and every event it ever carried is acknowledged."""
+
+
 @dataclass(frozen=True)
 class Paths:
     config: Path = CONFIG
@@ -407,6 +411,17 @@ def _load_export(state_dir, owner, now):
     return payload, data
 
 
+def _nothing_pending(state_path, owner):
+    """The coordinator removes its export once the consumer acknowledged every event."""
+    if not os.path.lexists(state_path):
+        return False
+    _owned_private_path(state_path, max_bytes=MAX_STATE_BYTES)
+    _validate_adapter_state(state_path)
+    _check_binding(state_path, owner)
+    with closing(_open_readonly(state_path)) as db:
+        return db.execute("SELECT 1 FROM events WHERE status!='acked' LIMIT 1").fetchone() is None
+
+
 def _load(paths, now, *, allow_recovery=False):
     if now.tzinfo is None:
         raise Blocked('Timezone-aware current time is required')
@@ -432,8 +447,10 @@ def _load(paths, now, *, allow_recovery=False):
     inbox_path = state_dir / 'notifications.sqlite'
     owner = _owner(auth_path)
     _validate_notification_schema(inbox_path)
-    payload, export_bytes = _load_export(state_dir, owner, now)
     state_path = state_dir / ADAPTER_STATE_NAME
+    if not os.path.lexists(state_dir / EVENT_NAME) and _nothing_pending(state_path, owner):
+        raise NothingToReport('No unacknowledged lifecycle event is exported')
+    payload, export_bytes = _load_export(state_dir, owner, now)
     recovery = allow_recovery and os.path.lexists(str(state_path) + '-journal')
     if recovery:
         # No SQLite recovery or writes at preflight. Only an established,
@@ -961,10 +978,12 @@ def main(argv=None, *, paths=None, now=None):
     args = parser.parse_args(argv)
     try:
         result = process(paths, apply=args.apply, now=now)
+    except NothingToReport:
+        result = {'status': 'idle'}
     except Exception:
         result = {'status': 'blocked', 'reason': 'evidence_unavailable'}
     print(json.dumps(result, sort_keys=True))
-    return 0 if result['status'] in ('plan', 'applied') else 1
+    return 0 if result['status'] in ('plan', 'applied', 'idle') else 1
 
 
 if __name__ == '__main__':

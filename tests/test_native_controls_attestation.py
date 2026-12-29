@@ -113,6 +113,30 @@ def test_live_v020_family_stays_rollback_attestable_after_v108(tmp_path, monkeyp
     assert release.attested_controls(tmp_path) == hashes
 
 
+def test_first_v108_family_stays_attestable_on_v108_for_drain_and_rollback(tmp_path, monkeypatch):
+    from deploy import native_controls_release as release
+    family = controls._PRE_STATUS_CONTROL_HASHES
+    assert family == release.PRE_STATUS_CONTROL_HASHES
+    launcher = 'backend/native_controls_service.py'
+    assert family == {**release.APPROVED_CONTROL_HASHES, launcher:
+        'f0b27766bb923976cc97dccacd54005989f74e026a6ecc2f167817a248ee24ab'}
+    assert family != release.APPROVED_CONTROL_HASHES
+    assert (release._clarification_version(family), release._photo_version(family),
+            release._model_controls_version(family)) == (1, 1, 1)
+    assert release.required_runtime(family) == 'v1.0.8'
+    assert release.required_runtime(release.APPROVED_CONTROL_HASHES) == 'v1.0.8'
+    assert release.required_runtime(release.PRE_V108_CONTROL_HASHES) == 'v0.20'
+    hashes = {}
+    for name in family:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('first-v108:' + name)
+        hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(controls, '_PRE_STATUS_CONTROL_HASHES', hashes)
+    monkeypatch.setattr(release, 'PRE_STATUS_CONTROL_HASHES', hashes)
+    assert release.attested_controls(tmp_path) == hashes
+
+
 def test_pre_model_source_activates_new_family_and_rolls_back_without_mixing(tmp_path, monkeypatch):
     import pytest
     from deploy import native_controls_release as release
@@ -138,6 +162,7 @@ def test_pre_model_source_activates_new_family_and_rolls_back_without_mixing(tmp
     monkeypatch.setattr(release, 'PRE_MODEL_CONTROL_HASHES', maps['pre-model'])
     literal_maps = {
         '_CONTROL_HASHES': maps['current'],
+        '_PRE_STATUS_CONTROL_HASHES': controls._PRE_STATUS_CONTROL_HASHES,
         '_PRE_V108_CONTROL_HASHES': controls._PRE_V108_CONTROL_HASHES,
         '_PRE_MODEL_CONTROL_HASHES': maps['pre-model'],
         '_PRE_PHOTO_CONTROL_HASHES': controls._PRE_PHOTO_CONTROL_HASHES,
