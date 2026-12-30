@@ -11,7 +11,7 @@
 .photo-status{margin:4px 0}.send-state{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:6px}.message-photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.message-photos img{width:min(100%,320px);max-height:320px;object-fit:contain;border-radius:10px;background:var(--surface)}
 .expired-photo{margin:8px 0}.older-messages[aria-busy=true]{opacity:.6}
 /* A saved view looks like the fresh one that is about to replace it. */
-.saved-view button:disabled{opacity:1}.stale-view{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px max(var(--reading-gutter),env(safe-area-inset-right)) 8px max(var(--reading-gutter),env(safe-area-inset-left));padding:8px 12px;background:var(--tint);border-radius:10px;font-size:13px}.stale-view[hidden]{display:none}.stale-view p{flex:1 1 180px;margin:0}
+.messages>.stale-view{margin:8px 0}.saved-view button:disabled{opacity:1}.stale-view{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px max(var(--reading-gutter),env(safe-area-inset-right)) 8px max(var(--reading-gutter),env(safe-area-inset-left));padding:8px 12px;background:var(--tint);border-radius:10px;font-size:13px}.stale-view[hidden]{display:none}.stale-view p{flex:1 1 180px;margin:0}
 /* The frame has its full height before the picture loads, so loading moves nothing. */
 .model-image{display:block;width:fit-content;min-width:120px;max-width:100%;height:220px;margin:8px 0;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:10px;background:var(--sand)}
 .model-image img{display:block;width:auto;max-width:100%;height:100%;object-fit:contain}.model-image-note{display:inline-block}

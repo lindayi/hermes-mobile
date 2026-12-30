@@ -756,6 +756,16 @@ def create_app(settings=None, *, gateway_client=None):
         journal.require_session(user['id'],user['profile'],sid)
         result = await asyncio.to_thread(conversation_snapshot,catalog,journal,user,sid,limit,offset,latest,turn_boundary=turn_boundary)
         journal.require_session(user['id'],user['profile'],sid)
+        if latest:
+            # Compression can move a chat to a new native session. Name it, so an
+            # open chat can say where later messages are. Never switch by itself.
+            try:
+                tip=(await asyncio.to_thread(background._lineage,user,sid))[1]
+                if tip!=sid:
+                    journal.require_session(user['id'],user['profile'],tip)
+                    result['continued_in']=tip
+            except (PermissionError,ValueError,RunConflict):
+                pass
         owners = [item for item in result.get('items', []) if item.get('attachment_ids')]
         owners.extend(run for key in ('run','last_run')
                       if (run := result.get(key)) and run.get('attachment_ids'))

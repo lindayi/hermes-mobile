@@ -9,6 +9,7 @@ import {observeTurnFolds} from './turn-fold.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {messageImages,openImage} from './model-images.mjs';
 import {atBottom,keepPlace} from './reading-place.mjs';
+import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {BASE} from './api.mjs';
@@ -797,7 +798,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   // Header transport observation is independent of run recovery and never submits work.
   function watchConversation(session,version,node,refreshTitle) {
     const owner=state.user?.id;
-    let disposed=false,revision=0,offline=win.navigator.onLine===false,transport='connecting',activity='idle',timer=null,controller=null,deadline=null,refreshBackground=null;
+    let disposed=false,revision=0,offline=win.navigator.onLine===false,transport='connecting',activity='idle',timer=null,controller=null,deadline=null,refreshBackground=null,refreshMessages=null;
     let titleRevision=0,renaming=false,queuedProbe=null;
     const labels={connecting:'Connecting…',idle:'Connected · Idle',sending:'Sending',submitted:'Queued',queued:'Queued',running:'Running',waiting_for_approval:'Waiting for approval',waiting_for_clarification:'Waiting for an answer',stopping:'Stopping',stopped:'Stopped',cancelled:'Stopped',failed:'Failed',unknown:'Outcome unknown',reconnecting:'Reconnecting',disconnected:'Disconnected'};
     const active=()=>!disposed && version===routeVersion && owner===state.user?.id;
@@ -815,7 +816,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         return;
       }
       // Share this bounded watcher with receipts, even while the run stream is healthy.
-      const token=revision;controller=new win.AbortController();
+      const token=revision;controller=new win.AbortController();const {signal}=controller;
       const titleToken=titleRevision;
       deadline=win.setTimeout(()=>controller?.abort(),10000);
       const failed=error=>{if(active() && token===revision){if(error.status===401)expiredSession();else failure(token);}};
@@ -825,7 +826,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         await Promise.all([
           refreshBackground?.(controller.signal),
           !includeTitle || renaming ? null : refreshTitle(controller.signal,()=>active() && !renaming && titleToken===titleRevision),
-          backgroundOnly || stream && transport==='connected' ? null : api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&limit=1`,{signal:controller.signal}).then(data=>{if(!Array.isArray(data.items))throw new Error('Invalid conversation snapshot');snapshot(data,token);}).catch(failed)
+          backgroundOnly || stream && transport==='connected' ? null : api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&limit=1`,{signal}).then(async data=>{if(!Array.isArray(data.items))throw new Error('Invalid conversation snapshot');snapshot(data,token);await refreshMessages?.(data,signal);}).catch(failed)
         ]);
       }catch(error){failed(error);}
       finally{
@@ -837,10 +838,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const onOffline=()=>{offline=true;revision++;transport='disconnected';render();controller?.abort();};
     const onOnline=()=>{offline=false;revision++;transport='reconnecting';render();void probe();};
     const visible=()=>{if(!doc.hidden){void probe();schedule();}else{win.clearTimeout(timer);timer=null;}};
-    const focus=()=>{void probe(true);};
+    // Finishing a run refreshes receipts only. A returning reader also gets new messages.
+    const refresh=()=>{void probe(true);},focus=()=>{void probe();};
     win.addEventListener('offline',onOffline);win.addEventListener('online',onOnline);win.addEventListener('focus',focus);doc.addEventListener('visibilitychange',visible);
     render();schedule();
-    return {token:()=>revision,success,failure,run,snapshot,rename(pending){titleRevision++;renaming=pending;},background(callback,includeTitle=true){refreshBackground=callback;void probe(true,includeTitle);},refresh:focus,destroy(){disposed=true;queuedProbe=null;controller?.abort();win.clearTimeout(timer);win.clearTimeout(deadline);win.removeEventListener('offline',onOffline);win.removeEventListener('online',onOnline);win.removeEventListener('focus',focus);doc.removeEventListener('visibilitychange',visible);}};
+    return {token:()=>revision,success,failure,run,snapshot,rename(pending){titleRevision++;renaming=pending;},background(callback,includeTitle=true){refreshBackground=callback;void probe(true,includeTitle);},messages(callback){refreshMessages=callback;},refresh,destroy(){disposed=true;queuedProbe=null;controller?.abort();win.clearTimeout(timer);win.clearTimeout(deadline);win.removeEventListener('offline',onOffline);win.removeEventListener('online',onOnline);win.removeEventListener('focus',focus);doc.removeEventListener('visibilitychange',visible);}};
   }
   function releasePresenceIdentity() {releasePushIdentity?.();releasePushIdentity=null;pushIdentityKey=null;}
   async function preparePresenceIdentity(data,current) {
@@ -921,10 +923,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     view.scrollTop=view.scrollHeight;
     return {textarea,marks:()=>readingMarks(view),left:()=>view.scrollHeight-view.scrollTop,
       // Settles when the reader asks again or the connection comes back.
-      retry:error=>new Promise(resolve=>{
+      retry:(error,connection)=>new Promise(resolve=>{
         const bottom=atBottom(view),before=stopExtras,again=button('Retry opening session',()=>finish(),'secondary');
-        const finish=()=>{if(again.disabled)return;again.disabled=true;win.removeEventListener('online',finish);view.setAttribute('aria-busy','true');resolve();};
-        win.addEventListener('online',finish);stopExtras=()=>{win.removeEventListener('online',finish);before?.();};
+        const finish=()=>{if(again.disabled)return;again.disabled=true;connection?.messages(null);win.removeEventListener('online',finish);view.setAttribute('aria-busy','true');resolve();};
+        connection?.messages(finish);win.addEventListener('online',finish);stopExtras=()=>{win.removeEventListener('online',finish);before?.();};
         view.removeAttribute('aria-busy');stale.replaceChildren(h('p',{},`This view may be out of date. ${errorMessage(error)}`),again);stale.hidden=false;
         if(bottom)view.scrollTop=view.scrollHeight;
       }),
@@ -979,7 +981,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(!current())return;
         if(error.status===401){expiredSession();return;}
         connection.failure(initial);
-        if(early && transientReadFailure(error)){await early.retry(error);if(!current())return;initial=connection.token();continue;}
+        if(early && transientReadFailure(error)){await early.retry(error,connection);if(!current())return;initial=connection.token();continue;}
         // A chat that is gone, or no longer open to this account, shows nothing old.
         memory.forget(session.id);
         content.replaceChildren(header,h('p',{class:'inline-error',role:'status'},errorMessage(error)),
@@ -1020,7 +1022,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       && !win.getSelection()?.toString() && (!initialRestorePending || !initialScrollAway);
     stopDisclosureReachability=observeDisclosureReachability(messages,current);
     const folds=observeTurnFolds(messages,disclosure,current);
-    const resultIds=new Set();
+    const resultIds=new Set(),saved=trackSaved(messages);
     let reflowBackground=()=>({changed:false,tail:false});
     const reminderIds=new Set();
     function renderReminders(owner) {
@@ -1037,10 +1039,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       for(const item of items)if(item.role==='tool' && item.tool_call_id)resultIds.add(item.tool_call_id);
       const rendered=[];
       for(const item of items) {
+        saved.note(item);
         if(item.role==='assistant' && Array.isArray(item.public_commentary))for(const entry of item.public_commentary){
           if(typeof entry?.content==='string' && entry.content.trim())rendered.push(markHistoryNode(publicActivity(entry.content,undefined,Object.hasOwn(entry,'timestamp')?entry.timestamp:entry.observed_at),{...entry,role:'assistant',run_id:item.run_id,session_id:item.session_id || session.id},session.id));
         }
-        const node=renderMessage(item.role==='assistant' ? {...item,tool_calls:(item.tool_calls || []).filter(call=>!call.id || !resultIds.has(call.id))} : item);
+        const openCalls=item.role==='assistant' ? (item.tool_calls || []).filter(call=>!call.id || !resultIds.has(call.id)) : [];
+        const node=renderMessage(item.role==='assistant' ? {...item,tool_calls:openCalls} : item);
+        // The result of an open call can arrive later and then takes its place.
+        const callRows=openCalls.length?node.querySelectorAll('.tool-preview'):[];openCalls.forEach((call,i)=>{if(call.id && callRows[i])callRows[i].dataset.openCall=call.id;});
         if(node.nodeType===11 && !node.childNodes.length)continue;
         markHistoryNode(node,item,session.id);folds.saved(node,item);
         // Text that came with tool calls is a step, as it is in the live turn.
@@ -1081,7 +1087,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
         settleSavedSend(page.items);
-        const olderNodes=renderPage(page.items),earliest=turnHint.nextElementSibling;
+        const olderNodes=renderPage(page.items?.filter(item=>!saved.hasId(item.id))),earliest=turnHint.nextElementSibling;
         const seam=olderNodes.at(-1);
         if(seam?.matches?.('details.tool-activity') && earliest?.matches?.('details.tool-activity')) {
           earliest.querySelector('.tool-rows').prepend(...seam.querySelector('.tool-rows').children);
@@ -1323,8 +1329,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     const savedRun=run=>[...messages.querySelectorAll('[data-turn-start=true][data-history-id]')].some(node=>node.dataset.historyRun===run.id);
     const liveRun=run=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyRun===run.id);
+    // Turns started from this chat. Their saved messages are already on screen.
+    const ownRuns=new Map(),ran=(run,input)=>{if(run?.id && !ownRuns.has(run.id))ownRuns.set(run.id,{input:input ?? '',created_at:run.created_at});};
     // The copy on screen becomes the saved message, unless history already has it.
     const settleSent=(attempt,run)=>{
+      ran(run,attempt.input);
       const node=sentMessages.get(attempt.idempotency_key);if(!node)return false;
       if(savedRun(run)){withdrawSent(attempt);return false;}
       sentMessages.delete(attempt.idempotency_key);
@@ -2845,6 +2854,75 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     // Opening already resolved missing metadata; only the initial receipt read reuses it.
     connection.background(refreshBackground,!resolveTitle);
+    // Messages that reached this chat from WhatsApp or the CLI. The ordinary
+    // checks notice them; a page is read only when something is new.
+    const latestOf=page=>`${page.total}:${page.items?.at(-1)?.id}`;
+    let synced=latestOf(result),gap=false,continued=null;
+    const notice=(name,text,label,press)=>h('div',{class:`stale-view ${name}`,role:'status'},h('p',{},text),button(label,()=>{if(current())void action(null,press);},'secondary'));
+    const showContinued=id=>{
+      if(continued || typeof id!=='string' || !id || id===session.id)return;
+      continued=notice('continued-view','This chat continues in a newer session, because its context was compressed.','Open newer session',()=>openSession({id}));
+      keepPlace(messages,()=>jump.parentElement.after(continued));
+    };
+    // The element of a turn this chat ran itself, when a saved message is its question.
+    const ownTurn=item=>{
+      const last=id=>{
+        let end=[...messages.children].findLast(node=>node.dataset.historyRun===id && !node.matches('.notification-target')) || null;
+        // Of a saved turn only the question may carry the run, so go on to its end.
+        if(end && !end.matches('.live-message'))for(let next=end.nextElementSibling;next && next.dataset.turnStart!=='true' && !next.matches('.live-message,.delegation-result');next=next.nextElementSibling)if(next.dataset.historyId)end=next;
+        return end;
+      };
+      if(item.run_id){const node=last(item.run_id);if(node && ownRuns.has(item.run_id))ownRuns.get(item.run_id).saved=item.id;return node;}
+      for(const [id,run] of ownRuns){
+        if(run.saved!==undefined && run.saved!==item.id || run.input.trim()!==String(item.content).trim())continue;
+        const node=last(id),ended=Number(node?.querySelector(':scope > .message-body')?.dataset.historyTime);
+        if(!node || item.timestamp<run.created_at-5 || item.timestamp>ended+5)continue;
+        run.saved=item.id;return node;
+      }
+      return null;
+    };
+    const unfinished=()=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyFinal!=='true')
+      || [...sentMessages.values()].some(node=>node.dataset.sendState==='sending');
+    const addNew=groups=>{
+      messages.querySelector('.empty')?.remove();const added=new Set();
+      for(const {after,items} of groups){
+        const results=new Set(items.filter(item=>item.role==='tool').map(item=>item.tool_call_id));
+        for(const row of messages.querySelectorAll('[data-open-call]')){
+          if(!results.has(row.dataset.openCall))continue;
+          const card=row.closest('.tool-activity');row.remove();refreshToolActivity(card);
+          if(card.hidden && card!==after)card.remove();
+        }
+        const nodes=renderPage(items);
+        if(nodes[0]?.matches('details.tool-activity') && after?.matches('details.tool-activity')){
+          after.querySelector('.tool-rows').append(...nodes.shift().querySelector('.tool-rows').children);refreshToolActivity(after);
+        }
+        for(const node of nodes)added.add(node);
+        if(after)after.after(...nodes);else messages.append(...nodes);
+      }
+      approvalHistoryAnchors=null;folds.refresh({older:added});reflowBackground();renderApprovals();
+    };
+    const addOutside=async(data,signal)=>{
+      if(!current())return;
+      showContinued(data.continued_in);
+      if(gap || latestOf(data)===synced || unfinished())return;
+      const read=query=>api.request(`/sessions/${encodeURIComponent(session.id)}/messages?${query}&turn_boundary=true`,{signal});
+      const page=await read('latest=true');let {items=[],offset=0}=page,far=false;
+      for(let pages=1;offset>0 && !saved.meets(items,ownTurn) && !far;pages++){
+        const limit=Math.min(100,offset),earlier=pages<MAX_PAGES?await read(`limit=${limit}&offset=${offset-limit}`):null;
+        if(earlier?.items?.length){items=[...earlier.items,...items];offset=earlier.offset ?? offset-limit;}else far=true;
+      }
+      // A run that started meanwhile comes first. The next check looks again.
+      if(!current() || signal.aborted || unfinished())return;
+      synced=latestOf(page);gap=far;
+      if(gap){
+        keepPlace(messages,()=>messages.append(notice('history-gap','More new messages arrived than can be added here.','Reopen chat to see them',()=>openSession(session))));
+        return;
+      }
+      settleSavedSend(items);
+      const groups=saved.place(items,ownTurn);
+      if(groups.length)keepPlace(messages,()=>addNew(groups));
+    };
+    connection.messages(addOutside);showContinued(result.continued_in);
     loadTelemetry();
     content.classList.add('conversation');
     older=observeOlder(messages,{current,more:()=>oldestOffset>0,load:loadOlder,
@@ -2862,7 +2940,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(Object.hasOwn(result,'run')) {
       if(result.run) {
         messages.querySelector('.empty')?.remove();
-        approvalHistoryAnchors=null;
+        approvalHistoryAnchors=null;ran(result.run,result.run.input);
         messages.append(renderMessage({role:'user',content:result.run.input,timestamp:result.run.created_at,run_id:result.run.id,session_id:session.id,attachments:result.run.attachments}),...renderReminders(result.run));
         if(!notificationTarget && !marks)messages.scrollTop=messages.scrollHeight;
         const tracking=trackRun(result.run,messages,composerAction,result.tool_replay,{follow:shouldFollowInitialRestore,finish:finishInitialRestore});

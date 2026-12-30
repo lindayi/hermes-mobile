@@ -113,7 +113,8 @@ for(const extraRefreshes of [0,5])test(`completion queues one native title refre
   assert.equal(header.querySelector('h1').textContent,title);assert.equal(header.querySelector('h1').title,title);
   assert.equal(h.doc.querySelector('.conversation-head'),header);assert.equal(h.doc.querySelector('textarea'),textarea);assert.equal(textarea.value,'Retained draft');
   await tick();assert.equal(reads('/sessions/s1'),2);assert.equal(reads('/sessions/s1/background'),2);
-  assert.equal(h.calls.filter(c=>c.path.includes('limit=1')).length,0,'background-only refresh stays background-only');
+  // The 30 second, focus and visibility checks now also look for messages from elsewhere.
+  assert.equal(h.calls.filter(c=>c.path.includes('limit=1')).length,extraRefreshes?1:0,'finishing a run stays background-only; a returning reader checks for messages once');
   assert.equal([...h.timers.values()].filter(v=>v.delay===10000).length,0);
   assert.equal([...h.timers.values()].filter(v=>v.delay===30000).length,1,'resume one ordinary watcher timer, not a refresh loop');
  }finally{h.close();}

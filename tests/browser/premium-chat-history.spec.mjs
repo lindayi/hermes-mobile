@@ -138,6 +138,20 @@ test('a chat that fits on the screen loads nothing older by itself',{timeout:600
   await page.getByRole('button',{name:'Load older messages'}).click();await page.getByText('Do a lot of work').waitFor();assert.deepEqual(errors,[]);
 });
 
+test('messages from elsewhere join the open chat without moving the reader',{timeout:60000},async t=>{
+  const {page,state,errors,wheel,scroll,top,until,proof}=await phone(t,{rows:chat(40)}),returned=()=>page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await wheel(-900);const place=await top('Message number 34');state.rows=[...state.rows,...chat(4,41)];await returned();
+  await page.getByText('Message number 44').waitFor({state:'attached'});await page.waitForTimeout(150);
+  assert.ok(Math.abs(await top('Message number 34')-place)<=1);const jump=page.locator('.jump-latest');assert.equal(await jump.textContent(),'4 new');await proof('outside.png');
+  await jump.click();assert.ok((await scroll()).left<=1);state.rows=[...state.rows,...chat(2,45)];await returned();await page.getByText('Message number 46').waitFor();await page.waitForTimeout(100);assert.ok((await scroll()).left<=1,'a reader at the bottom follows');
+  // A turn sent from here, then one from elsewhere.
+  state.run={id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1470};await page.reload();await page.getByRole('button',{name:/History chat/}).click();await page.locator('.live-message').waitFor();await until(()=>state.events);
+  state.events.write(`id: 1\nevent: done\ndata: ${JSON.stringify({status:'completed',output:'Answer here',updated_at:1475})}\n\n`);await page.locator('.live-message[data-history-final=true]').waitFor();
+  state.run=null;state.rows=[...state.rows,{id:60,role:'user',content:'Ask here',timestamp:1470,run_id:'r'},{id:61,role:'assistant',content:'Answer here',timestamp:1475},...chat(2,71)];
+  await returned();await page.getByText('Message number 72').waitFor();assert.equal(await page.getByText('Answer here').count(),1);assert.equal(await page.getByText('Ask here').count(),1);
+  state.extra={continued_in:'other'};await returned();const bar=page.locator('.continued-view');await bar.waitFor();await page.waitForTimeout(100);assert.ok((await scroll()).left<=1);await proof('continued.png');assert.deepEqual(errors,[]);
+});
+
 test('a failed update says the view may be out of date and stays readable',{timeout:60000},async t=>{
   const {page,state,errors,open,leave,scroll,proof}=await phone(t,{rows:chat(30)});
   await leave();state.fail=503;await open();const note=page.locator('.stale-view');await note.waitFor();
