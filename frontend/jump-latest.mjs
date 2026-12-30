@@ -8,7 +8,7 @@ export function observeLatest(messages,button,icon,current=()=>true) {
   const away=()=>messages.scrollHeight-messages.scrollTop-messages.clientHeight>=NEAR;
   // A running answer is a message once it has words. The reader's own guidance and the
   // steps of a finished turn are not news.
-  const counts=node=>!node.matches('.live-message,[data-guidance-key],[data-step-folded],[data-step-open]') || node.matches('.live-message') && !!node.querySelector(':scope > .message-body')?.textContent.trim();
+  const counts=node=>!node.matches('.live-message,[data-guidance-key],[data-step-folded],[data-step-open]') || node.matches('.live-message') && [node.querySelector(':scope > .message-body')].some(body=>body?.textContent.trim() || body?.querySelector('.model-image'));
   const units=root=>[root,...root.querySelectorAll(MESSAGES)].filter(node=>node.matches?.(MESSAGES) && node.dataset.read!=='true' && counts(node));
   const unread=()=>units(messages);
   const read=root=>{for(const node of units(root))node.dataset.read='true';};

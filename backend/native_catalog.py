@@ -393,6 +393,12 @@ def _relocated_anchor(anchor, rewrites):
     return dict(anchor, message_id=rewrites.get(anchor['message_id'], anchor['message_id'])) if anchor else None
 
 
+def _visible(columns):
+    if {'active', 'compacted'} <= columns:
+        return ' AND (active=1 OR compacted=1)'
+    return ' AND active=1' if 'active' in columns else ''
+
+
 class NativeCatalog:
     def __init__(self, profiles):
         self.profiles = {name: Path(path).resolve() for name, path in profiles.items()}
@@ -486,6 +492,20 @@ class NativeCatalog:
         return {'session_id': session_id, 'canonical_session_id': canonical_session_id or session_id,
                 'message_id': message_id}
 
+    def assistant_text(self, profile, session_id, message_id):
+        """One assistant message as messages() shows it, or None. Never a summary."""
+        from contextlib import closing
+        with closing(self._connect(profile)) as c:
+            c.execute('BEGIN')
+            if not c.execute('SELECT 1 FROM sessions WHERE id=?', (session_id,)).fetchone():
+                raise KeyError(session_id)
+            columns = {row[1] for row in c.execute('PRAGMA table_info(messages)')}
+            row = c.execute("SELECT content FROM messages WHERE session_id=? AND id=? AND role='assistant'"
+                            + _visible(columns), (session_id, message_id)).fetchone()
+            if row is None or message_id in compression_ids(c, session_id, columns):
+                return None
+            return row['content']
+
     def messages(self, profile, session_id, limit=100, offset=0, latest=False, *, snapshot=None, turn_boundary=False):
         from contextlib import closing
         limit, offset = max(1, min(int(limit), 500)), max(0, int(offset))
@@ -515,7 +535,7 @@ class NativeCatalog:
             reminders = reminder_projections(c, session_id, columns, snapshot, compressions, processes, rewrites)
             process_keep = (' OR id IN (' + ','.join(str(value) for value in sorted(processes)) + ')'
                                 if processes else '')
-            visibility=' AND (active=1 OR compacted=1)' if {'active','compacted'}<=columns else (' AND active=1' if 'active' in columns else '')
+            visibility = _visible(columns)
             if rewrites:
                 visibility += ' AND id NOT IN (' + ','.join(str(int(value)) for value in rewrites) + ')'
             rewritten_turn = _rewritten_turn_ids(c, session_id, anchor, run, rewrites, processes, reminders)

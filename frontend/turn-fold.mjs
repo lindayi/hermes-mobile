@@ -13,7 +13,7 @@ export function workedFor(started,finished) {
 export function observeTurnFolds(messages,disclosure,current=()=>true) {
   const doc=messages.ownerDocument,win=doc.defaultView,folds=new Map(),runs=new WeakMap(),opened=new WeakSet();
   let frame=0,disposed=false;
-  const step=node=>node.matches(STEPS),text=node=>node?.textContent.trim();
+  const step=node=>node.matches(STEPS),shows=node=>node?.textContent.trim() || node?.querySelector('.model-image');
 
   function turns() {
     const found=[];let turn=null;
@@ -32,7 +32,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
   function finished({run,nodes,answer,live}) {
     const steps=nodes.filter(step);
     answer=live?answer:nodes.findLast(node=>node.matches('.assistant-message:not([data-turn-step])'));
-    if(!steps.length || run.error || run.status && !DONE.has(run.status) || !text(live?answer:answer?.querySelector('.markdown'))
+    if(!steps.length || run.error || run.status && !DONE.has(run.status) || !shows(live?answer:answer?.querySelector('.markdown'))
       || nodes.indexOf(answer)<nodes.lastIndexOf(steps.at(-1)) || steps.some(node=>node.querySelector('.tool-preview[data-status=running]')))return null;
     return {steps,answer};
   }

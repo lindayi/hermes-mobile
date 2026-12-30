@@ -1,0 +1,97 @@
+// Phone-width checks for pictures, saved views, older and outside messages.
+// Synthetic server, chats and pictures only, with the live page's image rules.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {deflateSync,crc32} from 'node:zlib';
+import {createRequire} from 'node:module';
+import {generatedAssets} from './generated-assets.mjs';
+const {chromium}=createRequire('/usr/local/lib/hermes-agent/package.json')('playwright');
+const types={html:'text/html',css:'text/css',js:'text/javascript',mjs:'text/javascript',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};
+const CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'";
+
+// Bars of one colour each, so a screenshot shows whether the whole picture is there.
+function picture(width,height) {
+  const part=(name,data)=>{const body=Buffer.concat([Buffer.from(name),data]),out=Buffer.alloc(body.length+8);out.writeUInt32BE(data.length,0);body.copy(out,4);out.writeUInt32BE(crc32(body),body.length+4);return out;};
+  const head=Buffer.alloc(13);head.writeUInt32BE(width,0);head.writeUInt32BE(height,4);head[8]=8;head[9]=2;
+  const colours=[[31,119,180],[255,127,14],[44,160,44],[214,39,40],[148,103,189]],rows=[];
+  for(let y=0;y<height;y++){const row=Buffer.alloc(1+width*3,245);row[0]=0;
+    for(let x=0;x<width;x++){const bar=Math.floor(x*5/width),inside=x*5%width>width*.15 && y>height*(.7-bar*.15);if(inside)row.set(colours[bar],1+x*3);}rows.push(row);}
+  return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),part('IHDR',head),part('IDAT',deflateSync(Buffer.concat(rows))),part('IEND',Buffer.alloc(0))]);
+}
+const chat=(count,from=1)=>Array.from({length:count},(_,i)=>({id:from+i,role:i%2?'assistant':'user',content:`Message number ${from+i}\nsecond line\nthird line`,timestamp:1000+(from+i)*10}));
+
+async function phone(t,{rows=chat(14),images={}}={}) {
+  const temporary=await mkdtemp(join(tmpdir(),'hmpch-')),state={rows,images,run:null,requests:[],hold:null,fail:null,events:null,extra:{}};let browser,id=0;
+  const assets=generatedAssets(temporary);
+  const server=createServer(async(req,res)=>{
+    const url=new URL(req.url,'http://fixture'),json=(value,status=200)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(value));
+    if(url.pathname.startsWith('/hermes/app-api/')){
+      const path=url.pathname.slice('/hermes/app-api'.length);state.requests.push(path+url.search);
+      if(path==='/auth/me')return json({user:{id:'owner',status:'ready'},csrf_token:'fixture'});
+      if(path==='/sessions')return json({items:[{id:'s',title:'History chat'},{id:'other',title:'Other chat'}],total:2});
+      if(path==='/sessions/s/messages'){
+        if(state.hold)await state.hold;
+        if(state.fail)return json({detail:'Synthetic failure'},state.fail);
+        const total=state.rows.length,limit=Number(url.searchParams.get('limit') || 100),offset=url.searchParams.get('latest')==='true'?Math.max(0,total-limit):Number(url.searchParams.get('offset') || 0);
+        return json({items:state.rows.slice(offset,offset+limit),offset,total,run:state.run,...state.extra});
+      }
+      const image=/^\/sessions\/s\/messages\/([^/]+)\/images\/(\d+)$/.exec(path);
+      if(image){const found=state.images[`${decodeURIComponent(image[1])}/${image[2]}`];return found?setTimeout(()=>res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'}).end(found),state.imageDelay || 0):json({detail:'Image not available.'},404);}
+      if(path.endsWith('/events')){state.events=res;res.writeHead(200,{'Content-Type':'text/event-stream'}).write(': connected\n\n');return;}
+      return json({items:[]});
+    }
+    try{const relative=url.pathname==='/hermes/'?'index.html':url.pathname.slice('/hermes/'.length);assert.ok(!relative.includes('..'));
+      const body=await readFile(join(assets,relative));res.writeHead(200,{'Content-Type':types[relative.split('.').pop()] || 'application/octet-stream','Content-Security-Policy':CSP}).end(body);}
+    catch{res.writeHead(404).end();}
+  });
+  t.after(async()=>{await browser?.close();server.closeAllConnections();server.close();await rm(temporary,{recursive:true,force:true});});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  browser=await chromium.launch({executablePath:process.env.HERMES_BROWSER || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage'],env:{...process.env,TMPDIR:temporary}});
+  const page=await browser.newPage({viewport:{width:390,height:780}}),errors=[],outside=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(8000);
+  page.on('request',request=>{if(!/^(http:\/\/127\.0\.0\.1|data:)/.test(request.url()))outside.push(request.url());});
+  page.on('console',message=>{if(/Content Security Policy/.test(message.text()))errors.push(message.text());});
+  await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
+  const open=async()=>{await page.getByRole('button',{name:/History chat/}).click();await page.locator('.messages').waitFor();};
+  await open();
+  const until=async check=>{for(let i=0;i<200 && !check();i++)await page.waitForTimeout(20);assert.ok(check(),String(check));};
+  if(state.run)await until(()=>state.events);
+  const messages=page.locator('.messages');
+  return {page,state,errors,outside,open,until,messages,box:page.getByRole('textbox',{name:'Message Hermes',exact:true}),
+    asked:pattern=>state.requests.filter(path=>pattern.test(path)),
+    scroll:()=>messages.evaluate(node=>({top:node.scrollTop,left:node.scrollHeight-node.scrollTop-node.clientHeight,wide:node.scrollWidth>node.clientWidth})),
+    top:text=>page.locator('.message',{hasText:text}).first().evaluate(node=>node.getBoundingClientRect().top),
+    async leave(){await page.getByRole('button',{name:'Back to chats'}).click();await page.getByRole('button',{name:/History chat/}).waitFor();},
+    async emit(name,data){await until(()=>state.events);state.events.write(`id: ${++id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`);},
+    async wheel(by){const box=await messages.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+40);await page.mouse.wheel(0,by);await page.waitForTimeout(150);},
+    proof:name=>process.env.HERMES_PROOF_DIR?page.screenshot({path:join(process.env.HERMES_PROOF_DIR,name)}):null};
+}
+
+test('a picture shows in the answer, opens full size and never moves the reader',{timeout:60000},async t=>{
+  const rows=[...chat(12),{id:13,role:'user',content:'Draw the sales chart',timestamp:1200},{id:14,role:'assistant',content:'Here is the chart.\n\nMEDIA:/home/person/reports/sales chart.png\n\nSales went up every month.',timestamp:1210}];
+  const h=await phone(t,{rows,images:{'14/0':picture(900,600)}}),{page,errors,outside,scroll,proof}=h,image=page.locator('.model-image img');
+  await page.waitForFunction(()=>document.querySelector('.model-image img')?.naturalWidth===900);
+  assert.ok((await scroll()).left<=1,'the reader is still at the bottom after it loads');assert.equal((await scroll()).wide,false);
+  const box=await image.boundingBox();assert.ok(box.x>=0 && box.x+box.width<=390 && box.height>100);
+  assert.equal(await page.locator('.messages').evaluate(node=>/reports|MEDIA:/.test(node.innerHTML)),false);await proof('image-inline.png');
+  await page.locator('.model-image').click();const view=page.getByRole('dialog'),close=page.getByRole('button',{name:'Close image'});await view.waitFor();
+  await page.waitForFunction(()=>document.querySelector('.image-view img').naturalWidth===900);await proof('image-full.png');
+  const size=await close.boundingBox(),large=await view.locator('img').boundingBox();assert.ok(size.width>=44 && size.height>=44);
+  assert.ok(large.width>box.width && large.x>=0 && large.x+large.width<=390 && large.y>=size.y+size.height && large.y+large.height<=780,JSON.stringify({large,box,size}));
+  assert.equal(await close.evaluate(node=>node===document.activeElement),true);await page.keyboard.press('Escape');assert.equal(await view.count(),0);
+  assert.equal(await page.locator('.model-image').evaluate(node=>node===document.activeElement),true);
+  await page.locator('.model-image').click();await close.click();assert.equal(await view.count(),0);assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
+});
+
+test('pictures that load late or fail above the reader move nothing',{timeout:60000},async t=>{
+  const long=Array.from({length:30},(_,i)=>`Paragraph ${i} of the answer.`).join('\n\n');
+  const rows=[...chat(6),{id:7,role:'user',content:'Draw',timestamp:1200},{id:8,role:'assistant',content:`MEDIA:/tmp/late.png\n\nMEDIA:/tmp/missing.png\n\n${long}`,timestamp:1210}];
+  const {page,state,errors,wheel,until,asked}=await phone(t,{rows,images:{'8/0':picture(300,500)}});state.imageDelay=600;
+  await wheel(-900);const line=page.getByText('Paragraph 12 of the answer.'),before=await line.evaluate(node=>node.getBoundingClientRect().top);
+  await until(()=>asked(/images\/1/).length);await page.locator('.model-image-note').waitFor({state:'attached'});await page.waitForFunction(()=>document.querySelector('.model-image img')?.naturalWidth===300);
+  assert.equal(await page.locator('.model-image-note').textContent(),'This image is not available.');
+  assert.ok(Math.abs(await line.evaluate(node=>node.getBoundingClientRect().top)-before)<=1);assert.deepEqual(errors,[]);
+});

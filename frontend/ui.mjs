@@ -7,6 +7,8 @@ import {observeDisclosureReachability} from './disclosure-reachability.mjs';
 import {observeLatest} from './jump-latest.mjs';
 import {observeTurnFolds} from './turn-fold.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
+import {messageImages,openImage} from './model-images.mjs';
+import {keepPlace} from './reading-place.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -109,7 +111,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   };
   function leaveConversation(){
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
-    currentModelSync=null;currentSends=null;closeEditor?.(false);stopExtras?.();stopExtras=null;approvalState=null;
+    currentModelSync=null;currentSends=null;closeEditor?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
     for(const [key,record] of approvalDecisionStates)if(record.owner===state.user?.id
         && !record.dispatched && !record.needsFreshAuthority && !record.rejectedUnavailable){
       record.state.pending=false;record.state.decisionStarted=false;
@@ -189,7 +191,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -1138,7 +1140,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         h('p',{class:'notification-request-input'},run.input),
         h('strong',{},run.status==='completed'?'Result':'Status'),
         run.status==='completed' && typeof run.output==='string' && run.output.trim()
-          ? renderMarkdown(doc,run.output)
+          ? answerBody(run.output,`journal:${run.id}:assistant`,session.id).body
           : h('p',{class:'notification-request-result'},run.status==='failed'
             ? 'The request failed. Review its session for details.'
             : `The request status is ${typeof run.status==='string'?run.status:'unavailable'}.`));
@@ -2846,10 +2848,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const showAnswer=text=>{
       answer=text;deltaChunks=[];heldBlank=[];snapshotText='';
       // Moved one by one: an answer can hold more blocks than a call takes arguments.
-      const rendered=renderMarkdown(doc,text);output.replaceChildren();
+      const shown=answerBody(text,`journal:${run.id}:assistant`,viewedSessionId),rendered=shown.body;output.replaceChildren();
       while(rendered.firstChild)output.append(rendered.firstChild);
       output.classList.add('markdown');
-      answerCopy?.remove();answerCopy=text.trim()?copyButton(text):null;
+      answerCopy?.remove();answerCopy=text.trim()?copyButton(shown.copy):null;
       if(answerCopy)article.querySelector(':scope > .message-author').append(answerCopy);
     };
     const pendingTools=[];
@@ -3586,6 +3588,26 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function copyButton(text) {
     return button(icon('copy'),e=>action(e.currentTarget,async()=>{if(!win.navigator.clipboard)throw new Error('Copy is unavailable in this browser. Select the text to copy it.');await win.navigator.clipboard.writeText(text);inform('Copied to clipboard.');}),'quiet message-copy',{'aria-label':'Copy message',title:'Copy message'});
   }
+  // One saved answer: its text with pictures, and what its Copy button gives.
+  // `message` is the ID under which the server can find the same text again.
+  let closeImage=null;
+  const imageNote=()=>h('span',{class:'model-image-note caption',role:'status'},'This image is not available.');
+  function answerBody(text,message,sessionId) {
+    const show=(source,label)=>{
+      if(!source)return imageNote();
+      const image=h('img',{src:source,alt:label || 'Image from Hermes',loading:'lazy',decoding:'async'});
+      const frame=h('button',{type:'button',class:'model-image','aria-label':label?`Open image: ${label}`:'Open image'},image);
+      frame.addEventListener('click',()=>{closeImage?.(false);closeImage=openImage({doc,root,h,icon,source,label,opener:frame,note:imageNote});});
+      image.addEventListener('error',()=>{
+        const messages=frame.closest('.messages'),change=()=>frame.replaceWith(imageNote());
+        if(messages)keepPlace(messages,change);else change();
+      },{once:true});
+      return frame;
+    };
+    const address=index=>message==null?null:`${BASE}app-api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(message)}/images/${index}`;
+    const images=messageImages(text,{address,show}),body=renderMarkdown(doc,text,images);
+    return {body,copy:images.copyText()};
+  }
   function renderMessage(message) {
     if(!['user','assistant','tool'].includes(message.role) || ['analysis','reasoning'].includes(message.channel))return doc.createDocumentFragment();
     if(message.role==='tool') {
@@ -3636,9 +3658,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(!text.trim() && message.role==='assistant' && tools.length)return toolActivity(tools);
     if(!text.trim() && !tools.length && !gallery)return doc.createDocumentFragment();
     if(message.role==='assistant' && message.channel==='commentary'){const progress=publicActivity(text,message.timed_chunks,Object.hasOwn(message,'timestamp')?message.timestamp:message.observed_at);if(tools.length)progress.append(toolActivity(tools));return progress;}
-    const copy=message.role==='assistant' ? copyButton(text) : null;
+    const answer=message.role==='assistant' && text.trim()?answerBody(text,message.id,message.session_id || state.session?.id || ''):null;
+    const copy=message.role==='assistant' ? copyButton(answer?.copy ?? text) : null;
     const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},message.role === 'user' ? 'You' : 'Hermes',messageTime(message.timestamp),copy),
-      text.trim()?renderMarkdown(doc,text):null,gallery,tools.length ? toolActivity(tools) : null);
+      answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,tools.length ? toolActivity(tools) : null);
     if(message.role==='user' && message.kind==='guidance' && message.run_id && message.idempotency_key){
       node.dataset.guidanceRun=message.run_id;node.dataset.guidanceKey=message.idempotency_key;
       if(message.steering_id){node.dataset.guidanceId=message.steering_id;node.id=`journal:${message.run_id}:steering:${message.steering_id}`;}
