@@ -109,6 +109,11 @@ select.model-control-button.reasoning-control{flex:0 1 24vw;width:min(24vw,120px
 .content.conversation>.messages,.content.conversation>.composer,.content.conversation>.technical-strip,.content.conversation>.approval-notice{margin-left:max(var(--reading-gutter),env(safe-area-inset-left));margin-right:max(var(--reading-gutter),env(safe-area-inset-right))}
 .content.conversation>.messages{flex:1;min-height:0}
 .content.conversation>.composer{flex:none}
+/* No height of its own: the button floats over the end of the chat, never the
+   composer. At the side it leaves the middle of a fold bar behind it reachable. */
+.jump-slot{position:relative;z-index:2;flex:none;height:0;margin:0 max(var(--reading-gutter),env(safe-area-inset-right)) 0 max(var(--reading-gutter),env(safe-area-inset-left))}
+.jump-latest{position:absolute;right:0;bottom:8px;max-width:100%;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-color:var(--border);border-radius:22px;background:var(--surface);color:var(--text);font-size:13px;white-space:nowrap;box-shadow:0 2px 10px #0003}
+.jump-latest[hidden]{display:none}.jump-latest[data-kind=approval]{border-color:var(--accent);color:var(--accent-hover)}
 @media(min-width:760px){.content.conversation{--reading-gutter:max(28px,calc((100% - 800px)/2));padding-bottom:16px}}
 .conversation-head{grid-area:auto;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));gap:4px;flex:none;min-width:0}
 .conversation-head button{width:44px;height:44px;padding:0;flex:none;font-size:20px}

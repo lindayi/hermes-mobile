@@ -76,3 +76,44 @@ test('an uncertain message says so and offers a reachable retry',{timeout:60000}
   await page.locator('.live-message .message-body',{hasText:'Yes.'}).waitFor();
   assert.equal(await page.locator('.user-message',{hasText:'Did this arrive?'}).count(),1);assert.equal(await box.inputValue(),'');assert.deepEqual(errors,[]);
 });
+
+for(const reducedMotion of ['no-preference','reduce'])test(`the jump button floats above the composer and goes to the latest message (motion: ${reducedMotion})`,{timeout:60000},async t=>{
+  const run={id:'r',session_id:'s',status:'running',input:'Go',created_at:200};
+  const {page,errors,emit,scroll,wheel,proof}=await phone(t,{snapshot:{items:history,offset:0,total:14,run},reducedMotion});
+  const jump=page.locator('.jump-latest'),layout=()=>page.evaluate(()=>['.messages','.composer','.technical-strip'].map(selector=>{const box=document.querySelector(selector)?.getBoundingClientRect();return box && [box.top,box.height];}));
+  await page.locator('.live-message').waitFor();assert.equal(await jump.isVisible(),false);
+  const before=await layout();await wheel(-900);await jump.waitFor();assert.deepEqual(await layout(),before,'nothing shifts');
+  await emit('commentary',{id:'a',text:'A new step',observed_at:201});await emit('delta',{text:'A new answer',observed_at:202});
+  const named=page.getByRole('button',{name:'Jump to latest, 2 new messages'});await named.waitFor();
+  const at=await scroll(),box=await named.boundingBox(),composer=await page.locator('.composer').boundingBox();
+  assert.ok(box.height>=44 && box.width>=44 && box.x>=0 && box.x+box.width<=390);assert.ok(box.y+box.height<=composer.y,'the composer stays clear');
+  await proof('jump.png');
+  await emit('delta',{text:' that keeps growing. '.repeat(40),observed_at:203});await page.waitForTimeout(100);assert.equal((await scroll()).top,at.top,'new text does not move the reader');
+  await named.click();await jump.waitFor({state:'hidden'});assert.ok((await scroll()).left<=1);
+  await emit('delta',{text:' And still follows. '.repeat(40),observed_at:204});await page.waitForTimeout(100);assert.ok((await scroll()).left<=1,'the reader follows again');
+  assert.deepEqual(errors,[]);
+});
+
+test('a pending approval off screen is named by the button, which goes to its decision',{timeout:60000},async t=>{
+  const run={id:'r',session_id:'s',status:'running',input:'Go',created_at:200};
+  const approval={id:'a',run_id:'r',request_id:'native-a',session_id:'s',run_session_id:'s',status:'pending',title:'Run a command',command:'echo fixture',target:'fixture',expires_at:4000000000,executable:true,choices:['once','deny']};
+  const {page,state,errors,emit,wheel,proof}=await phone(t,{snapshot:{items:history,offset:0,total:14,run}});
+  await page.locator('.live-message').waitFor();await wheel(-900);state.approvals=[approval];await emit('approval',approval);
+  const jump=page.getByRole('button',{name:'Approval needed'});await jump.waitFor();await page.waitForTimeout(100);await proof('approval-needed.png');
+  await jump.click();const approve=page.locator('.approval-card button.primary');
+  const clear=await approve.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));});
+  assert.equal(clear,true,'the decision is on screen and not covered');assert.equal(await jump.count(),0);
+  // With the card on screen the button is only about the latest message again.
+  state.approvals=[];await wheel(-900);await emit('done',{status:'completed',output:'Done.',updated_at:300});await page.waitForTimeout(300);
+  assert.match(await page.locator('.jump-latest').getAttribute('aria-label'),/^Jump to latest/);assert.deepEqual(errors,[]);
+});
+
+test('the jump button stays above the composer with the on-screen keyboard open',{timeout:60000},async t=>{
+  const {page,errors,box,scroll,wheel,proof}=await phone(t);
+  await box.click();await page.setViewportSize({width:390,height:430});await page.waitForFunction(()=>document.documentElement.dataset.keyboard==='open' || document.querySelector('[data-keyboard=open]'));
+  await wheel(-900);const jump=page.locator('.jump-latest');await jump.waitFor();
+  const button=await jump.boundingBox(),composer=await page.locator('.composer').boundingBox();
+  assert.ok(button.y+button.height<=composer.y && button.y>=0);await proof('jump-keyboard.png');
+  await jump.click();assert.ok((await scroll()).left<=1);assert.equal(await box.evaluate(node=>document.activeElement===node),true,'the keyboard stays open');
+  assert.equal(await page.locator('[data-keyboard=open]').count(),1);assert.deepEqual(errors,[]);
+});

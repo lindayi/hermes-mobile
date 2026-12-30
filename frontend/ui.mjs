@@ -4,6 +4,7 @@ import {toolDetail,toolName,toolDuration} from './tool-details.mjs';
 import {createModelControls} from './model-controls.mjs';
 import {createSessionSwipe} from './session-swipe.mjs';
 import {observeDisclosureReachability} from './disclosure-reachability.mjs';
+import {observeLatest} from './jump-latest.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {BASE} from './api.mjs';
 
@@ -187,7 +188,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -1016,7 +1017,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     let oldestOffset=result.offset ?? 0,loadingOlder=null;
     const turnHint=h('p',{class:'caption turn-continuation',hidden:!result.turn_boundary?.truncated},'This turn continues earlier. Load older messages to see the rest.');
     messages.prepend(turnHint);
-    let more,renderApprovals=()=>{},settleSavedSend=()=>{},approvalHistoryReader=null;
+    let more,latest=null,renderApprovals=()=>{},settleSavedSend=()=>{},approvalHistoryReader=null;
     const loadOlder=()=>{
       if(loadingOlder)return loadingOlder;
       if(!current() || oldestOffset<=0)return Promise.resolve(false);
@@ -1043,7 +1044,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           earliest.querySelector('.tool-rows').prepend(...seam.querySelector('.tool-rows').children);
           refreshToolActivity(earliest);olderNodes.pop();
         }
-        fragment.append(...olderNodes);
+        fragment.append(...olderNodes);latest?.read(fragment);
         turnHint.after(fragment);
         approvalHistoryAnchors=null;
         turnHint.hidden=!page.turn_boundary?.truncated;
@@ -1710,7 +1711,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const effectiveStatus=actionState.pending?'sending':actionState.uncertain?'unknown'
         :actionState.needsFreshAuthority && ['pending','sending'].includes(status)?'details_unavailable'
         :status==='pending' && approvalExpired(item)?'expired':status;
-      view.heading.textContent=labels[effectiveStatus] || 'Approval unavailable';
+      view.heading.textContent=labels[effectiveStatus] || 'Approval unavailable';card.dataset.needed=String(effectiveStatus==='pending');
       view.error.textContent=actionState.error;view.error.hidden=!actionState.error;
       view.itemError.hidden=typeof item.error!=='string' || !item.error;
       view.expires.hidden=!Number.isFinite(item.expires_at) || effectiveStatus!=='pending';
@@ -2639,7 +2640,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       technical.hidden=!summary.length && !details.length;
       technical.replaceChildren(...(technical.hidden?[]:[h('summary',{class:'technical-summary'},summary.join(' · ') || 'Session lifetime usage'),...details.map(text=>h('p',{},text))]));
     };
-    content.replaceChildren(header,approvalNotice,messages,technical,composer);
+    const jump=button('',null,'jump-latest',{hidden:true});
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),technical,composer);
+    latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);
     if(notificationTarget?.kind==='approval')focusApprovalTarget();
     stopPushPresence=watchPushPresence(session,version);
     const backgroundCards=new Map();
@@ -2782,7 +2785,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     connection.background(refreshBackground,!resolveTitle);
     loadTelemetry();
     content.classList.add('conversation');
-    const priorExtras=stopExtras;stopExtras=()=>{stopInitialRestoreWatch();priorExtras?.();};
+    const priorExtras=stopExtras;stopExtras=()=>{latest.destroy();stopInitialRestoreWatch();priorExtras?.();};
     messages.scrollTop=messages.scrollHeight;
     if(notificationTargetNode){
       notificationTargetNode.scrollIntoView?.({block:'center'});notificationTargetNode.focus();
@@ -3214,7 +3217,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
     markApprovalsBefore(Infinity);
     seeding=false;
-    if(seeded)for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);
+    if(seeded){for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);composerAction.replayed?.(article);}
     approvalState?.run(run.id,sessionId);
     const apply=current=>{
       const statusChanged=current.status && current.status!==currentStatus;
