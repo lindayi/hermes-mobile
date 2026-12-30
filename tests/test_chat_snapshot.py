@@ -78,6 +78,10 @@ def test_a_saved_message_names_the_send_it_came_from(chat, saved, prior):
         assert rows == [] and body['run']['idempotency_key'] == 'one'
         return
     assert [row.get('idempotency_key') for row in rows] == ['one']
+    # The recorded outcome and times let a reopened turn read like the live one.
+    recorded = app.state.journal.get(user['id'], run['id'])
+    assert [(row['run_status'], row['run_created_at'], row['run_updated_at']) for row in rows] == [
+        ('completed', recorded['created_at'], recorded['updated_at'])]
     assert [row.get('idempotency_key') for row in body['items'] if row['role'] == 'assistant'] == [None] * (2 + prior)
 
 

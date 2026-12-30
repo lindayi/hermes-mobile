@@ -103,6 +103,9 @@ test('a pending approval off screen is named by the button, which goes to its de
   await jump.click();const approve=page.locator('.approval-card button.primary');
   const clear=await approve.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));});
   assert.equal(clear,true,'the decision is on screen and not covered');assert.equal(await jump.count(),0);
+  // It also names a decision above a reader who is at the bottom.
+  await emit('delta',{text:'Meanwhile. '.repeat(600),observed_at:210});await wheel(9000);await jump.waitFor();assert.equal(await jump.getAttribute('data-kind'),'approval');
+  await jump.click();assert.equal(await approve.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));}),true);
   // With the card on screen the button is only about the latest message again.
   state.approvals=[];await wheel(-900);await emit('done',{status:'completed',output:'Done.',updated_at:300});await page.waitForTimeout(300);
   assert.match(await page.locator('.jump-latest').getAttribute('aria-label'),/^Jump to latest/);assert.deepEqual(errors,[]);
@@ -116,4 +119,52 @@ test('the jump button stays above the composer with the on-screen keyboard open'
   assert.ok(button.y+button.height<=composer.y && button.y>=0);await proof('jump-keyboard.png');
   await jump.click();assert.ok((await scroll()).left<=1);assert.equal(await box.evaluate(node=>document.activeElement===node),true,'the keyboard stays open');
   assert.equal(await page.locator('[data-keyboard=open]').count(),1);assert.deepEqual(errors,[]);
+});
+
+const live={id:'r',session_id:'s',status:'running',input:'Go',created_at:200};
+const steps=async(emit,count=6)=>{for(let i=0;i<count;i++){await emit('commentary',{id:`c${i}`,text:`Progress note ${i}. `.repeat(12),observed_at:201+i*2});await emit('tool',{tool:'terminal',tool_call_id:String(i),status:'completed',observed_at:202+i*2});}};
+const topOf=node=>node.getBoundingClientRect().top;
+
+test('a finished turn folds into one line that opens, stays reachable and closes in place',{timeout:60000},async t=>{
+  const {page,errors,emit,scroll,wheel,proof}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+  await page.locator('.live-message').waitFor();await steps(emit);await emit('delta',{text:'The answer',observed_at:260});
+  assert.equal(await page.locator('.turn-fold').count(),0,'a running turn is open');
+  await emit('done',{status:'completed',output:'The **answer** is ready.',updated_at:263});
+  const line=page.getByRole('button',{name:'Worked for 1m 3s'});await line.waitFor();await page.waitForTimeout(100);
+  assert.equal(await line.getAttribute('aria-expanded'),'false');assert.ok((await line.boundingBox()).height>=44);
+  assert.equal(await page.locator('.live-message .activity-summary:visible,.live-message .tool-activity:visible,.live-activity-heading:visible').count(),0);
+  const order=await page.evaluate(()=>['.turn-fold button','.live-message .message-body'].map(selector=>document.querySelector(selector).getBoundingClientRect().top));
+  assert.ok(order[0]<order[1]);assert.ok((await scroll()).left<=1,'a reader at the bottom sees the answer');await proof('fold.png');
+  const before=await line.evaluate(topOf);await line.click();assert.equal(await line.getAttribute('aria-expanded'),'true');
+  assert.equal(Math.round(await line.evaluate(topOf)),Math.round(before),'the line stays under the finger');assert.equal(await page.locator('.live-message .activity-summary:visible').count(),6);
+  await proof('fold-open.png');await wheel(500);
+  const view=await page.locator('.messages').evaluate(topOf);assert.ok(Math.abs(await line.evaluate(topOf)-view)<=1,'the open line stays reachable among its steps');
+  assert.equal(await line.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));}),true);assert.equal(await page.locator('.jump-latest').getAttribute('aria-label'),'Jump to latest','opened steps are not new messages');await proof('fold-stuck.png');
+  await line.click();assert.equal(await line.getAttribute('aria-expanded'),'false');assert.ok(await line.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.top>=b.top-1 && a.bottom<=b.bottom+1;}));
+  await line.focus();await page.keyboard.press('Enter');assert.equal(await line.getAttribute('aria-expanded'),'true','a keyboard opens it too');
+  assert.equal(await page.evaluate(()=>document.querySelector('.messages').scrollWidth>document.querySelector('.messages').clientWidth),false);assert.deepEqual(errors,[]);
+});
+
+test('finishing never folds steps under a reader or moves one who is elsewhere',{timeout:60000},async t=>{
+  for(const place of ['steps','above']){
+    const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+    await page.locator('.live-message').waitFor();await steps(emit);await page.waitForTimeout(100);
+    await wheel(place==='steps'?-400:-3000);
+    const watched=place==='steps'?page.locator('.live-message .activity-summary').nth(3):page.locator('.user-message').nth(1);
+    assert.equal(await watched.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.bottom>b.top && a.top<b.bottom;}),true,'the reader is looking here');
+    const before=await watched.evaluate(topOf);await emit('done',{status:'completed',output:'Done. '.repeat(200),updated_at:263});
+    const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});await page.waitForTimeout(100);
+    assert.equal(await line.getAttribute('aria-expanded'),String(place==='steps'),place);assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`${place}: the reader stays`);
+    assert.deepEqual(errors,[]);await page.close();
+  }
+});
+
+test('a reader already in the answer keeps their line when the steps above fold',{timeout:60000},async t=>{
+  const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+  await page.locator('.live-message').waitFor();await steps(emit,3);const text=Array.from({length:60},(_,i)=>`Line ${i} of the answer.`).join('\n\n');
+  await emit('delta',{text,observed_at:250});await page.waitForTimeout(100);await wheel(-500);
+  const output=page.locator('.live-message .message-body');assert.ok(await output.evaluate(node=>node.getBoundingClientRect().top<node.closest('.messages').getBoundingClientRect().top),'the steps are above the view');
+  await emit('done',{status:'completed',output:text,updated_at:263});const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});await page.waitForTimeout(100);
+  assert.equal(await line.getAttribute('aria-expanded'),'false');
+  assert.ok(await output.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.top<b.top && a.bottom>b.top+100;}),'still inside the answer');assert.deepEqual(errors,[]);
 });

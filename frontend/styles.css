@@ -109,6 +109,16 @@ select.model-control-button.reasoning-control{flex:0 1 24vw;width:min(24vw,120px
 .content.conversation>.messages,.content.conversation>.composer,.content.conversation>.technical-strip,.content.conversation>.approval-notice{margin-left:max(var(--reading-gutter),env(safe-area-inset-left));margin-right:max(var(--reading-gutter),env(safe-area-inset-right))}
 .content.conversation>.messages{flex:1;min-height:0}
 .content.conversation>.composer{flex:none}
+.live-activity-heading[hidden]{display:none}
+/* One line stands for a finished turn's steps. It sticks only while they are open and on screen. */
+.turn-fold{background:var(--bg);margin:0 0 8px}
+.turn-fold>button{display:flex;align-items:center;gap:7px;width:100%;padding:0;border:0;background:transparent;color:var(--muted);font-size:13px;text-align:left}
+.turn-fold>button[aria-expanded=true] .disclosure-icon{transform:rotate(90deg)}
+.turn-fold[data-stuck]{position:sticky;top:0;z-index:2;background:none;pointer-events:none}
+.turn-fold[data-stuck]>button{width:auto;max-width:46%;padding:0 12px 0 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:auto;border:1px solid var(--border);border-radius:22px;background:var(--surface);box-shadow:0 2px 10px #0003}
+.turn-fold[data-stuck]~.tool-activity[data-step-open]>summary{top:44px}
+[data-step-open],[data-step-open]>summary{scroll-margin-top:44px}
+[data-step-folded]{display:none!important}
 /* No height of its own: the button floats over the end of the chat, never the
    composer. At the side it leaves the middle of a fold bar behind it reachable. */
 .jump-slot{position:relative;z-index:2;flex:none;height:0;margin:0 max(var(--reading-gutter),env(safe-area-inset-right)) 0 max(var(--reading-gutter),env(safe-area-inset-left))}

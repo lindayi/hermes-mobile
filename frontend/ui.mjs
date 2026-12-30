@@ -5,6 +5,7 @@ import {createModelControls} from './model-controls.mjs';
 import {createSessionSwipe} from './session-swipe.mjs';
 import {observeDisclosureReachability} from './disclosure-reachability.mjs';
 import {observeLatest} from './jump-latest.mjs';
+import {observeTurnFolds} from './turn-fold.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {BASE} from './api.mjs';
 
@@ -979,6 +980,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100
       && !win.getSelection()?.toString() && (!initialRestorePending || !initialScrollAway);
     stopDisclosureReachability=observeDisclosureReachability(messages,current);
+    const folds=observeTurnFolds(messages,disclosure,current);
     const resultIds=new Set();
     let reflowBackground=()=>({changed:false,tail:false});
     const reminderIds=new Set();
@@ -1001,7 +1003,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }
         const node=renderMessage(item.role==='assistant' ? {...item,tool_calls:(item.tool_calls || []).filter(call=>!call.id || !resultIds.has(call.id))} : item);
         if(node.nodeType===11 && !node.childNodes.length)continue;
-        markHistoryNode(node,item,session.id);
+        markHistoryNode(node,item,session.id);folds.saved(node,item);
+        // Text that came with tool calls is a step, as it is in the live turn.
+        if(item.role==='assistant' && item.tool_calls?.length && node.matches?.('.assistant-message'))node.dataset.turnStep='true';
         if(item.role==='assistant' && item.source==='journal' && item.run_id && item.channel!=='commentary')
           deferPublicTail(node,item.public_tail,item.observed_at,{run_id:item.run_id,session_id:item.session_id || session.id,source:item.source});
         const previous=rendered.at(-1);
@@ -1013,7 +1017,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       return rendered;
     }
-    messages.append(...renderPage(result.items));
+    messages.append(...renderPage(result.items));folds.refresh();
     let oldestOffset=result.offset ?? 0,loadingOlder=null;
     const turnHint=h('p',{class:'caption turn-continuation',hidden:!result.turn_boundary?.truncated},'This turn continues earlier. Load older messages to see the rest.');
     messages.prepend(turnHint);
@@ -1034,7 +1038,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const previousHeight=messages.scrollHeight,previousTop=messages.scrollTop;
         const viewport=messages.getBoundingClientRect(),readerAnchor=[...messages.children].find(node=>{
           const rect=node.getBoundingClientRect();
-          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden;
+          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold');
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
         settleSavedSend(page.items);
@@ -1049,6 +1053,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         approvalHistoryAnchors=null;
         turnHint.hidden=!page.turn_boundary?.truncated;
         oldestOffset=page.offset ?? offset;
+        // Steps the reader can already see stay open when their turn completes.
+        folds.refresh({older:new Set(olderNodes)});
         reflowBackground();
         renderApprovals();
         if(!page.items?.length || oldestOffset===0)more?.remove();
@@ -2642,7 +2648,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     const jump=button('',null,'jump-latest',{hidden:true});
     content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),technical,composer);
-    latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);
+    latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
     if(notificationTarget?.kind==='approval')focusApprovalTarget();
     stopPushPresence=watchPushPresence(session,version);
     const backgroundCards=new Map();
@@ -2659,7 +2665,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const selected=selection && !selection.isCollapsed ? {anchor:selection.anchorNode,start:selection.anchorOffset,focus:selection.focusNode,end:selection.focusOffset} : null;
       // Keep row references through group splits; native history is never
       // reordered, and re-reading every growing receipt sibling is quadratic.
-      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
+      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
       const liveRuns=history.filter(node=>node.matches('.live-message'));
       // Resolve every retained prefix and split before recording anchors: a
       // later receipt can insert native text before an earlier receipt's anchor.
@@ -2709,6 +2715,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }
       }
       for(const article of messages.querySelectorAll('.live-message'))article.backgroundPlaced?.();
+      folds.refresh();
       // Moving an existing disclosure must not discard a report selection or
       // keyboard focus (insertBefore does so in browsers without moveBefore).
       if(focus?.isConnected && doc.activeElement!==focus)focus.focus({preventScroll:true});
@@ -2745,7 +2752,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const viewport=messages.getBoundingClientRect();
         // Sticky live headings do not move with transcript content and cannot
         // anchor a reader when an earlier segment changes height.
-        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]);
+        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold'));
         const anchor=candidates.find(node=>{
           if(node===backgroundOmitted || node.dataset.backgroundId && !next.has(node.dataset.backgroundId))return false;
           const rect=node.getBoundingClientRect();return rect.bottom>viewport.top && rect.top<viewport.bottom;
@@ -2785,7 +2792,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     connection.background(refreshBackground,!resolveTitle);
     loadTelemetry();
     content.classList.add('conversation');
-    const priorExtras=stopExtras;stopExtras=()=>{latest.destroy();stopInitialRestoreWatch();priorExtras?.();};
+    const priorExtras=stopExtras;stopExtras=()=>{latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
     messages.scrollTop=messages.scrollHeight;
     if(notificationTargetNode){
       notificationTargetNode.scrollIntoView?.({block:'center'});notificationTargetNode.focus();
@@ -3223,6 +3230,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const statusChanged=current.status && current.status!==currentStatus;
       if(statusChanged)clarificationRevision++;
       const terminal=finalStates.has(current.status);
+      // Finishing redraws the turn. A reader who is elsewhere keeps their place.
+      const release=terminal && !followTail()?composerAction.hold?.():null;
       if(terminal){
         const author=article.querySelector(':scope > .message-author'),prior=author.querySelector('time');
         const recorded=messageTime(current.updated_at);
@@ -3265,12 +3274,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           item.el.replaceWith(next);
         }
         for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);
+        composerAction.finished?.(article,{status:current.status,error:current.error,started:run.created_at,finished:current.updated_at},atBottom);
         disconnect();
         connection?.refresh();
         if(current.status==='unknown')inform('Outcome unknown. Check the session before submitting again; Hermes will not replay this action.',true);
         else storage.set(key(`run:${sessionId}`),null,true);
       }
-      if(atBottom)messages.scrollTop=messages.scrollHeight;
+      if(atBottom)messages.scrollTop=messages.scrollHeight;else release?.();
     };
     const reconciledClarifications=await reconcileClarifications();
     if(version!==routeVersion || state.user?.id!==clarificationOwner

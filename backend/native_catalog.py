@@ -200,13 +200,18 @@ def _completed_turn(rows, run, tool_events=(), processes=(), reminders=()):
             and last['content'] == run['output'] and expected <= results)
 
 
+def _run_facts(run):
+    """Recorded identity, outcome and times of the owned run a user message started."""
+    return {'idempotency_key': run.get('idempotency_key'), 'run_status': run.get('status'),
+            'run_created_at': run.get('created_at'), 'run_updated_at': run.get('updated_at')}
+
+
 def _journal_turn(run, events):
     """Materialize one proved, completed admission before a later native turn."""
     common = {'tool_calls': None, 'timestamp': run['created_at'], 'run_id': run['id'],
               'run_status': run['status'], 'source': 'journal', 'run_error': run['error']}
     prefix = 'journal:' + run['id'] + ':'
-    user_item = dict(common, id=prefix + 'user', role='user', content=run['input'],
-                     idempotency_key=run.get('idempotency_key'))
+    user_item = dict(common, id=prefix + 'user', role='user', content=run['input'], **_run_facts(run))
     if run.get('attachment_ids'):
         user_item['attachment_ids'] = list(run['attachment_ids'])
     items = [user_item]
@@ -566,7 +571,7 @@ class NativeCatalog:
                             'run_id': old['id'], 'run_status': old['status'], 'source': 'journal',
                             'reconciliation': 'unverified', 'run_error': old['error']}
                     if role == 'user':
-                        item['idempotency_key'] = old.get('idempotency_key')
+                        item.update(_run_facts(old))
                     if role == 'user' and old.get('attachment_ids'):
                         item['attachment_ids'] = list(old['attachment_ids'])
                     synthetic.append((position, index, item))
@@ -665,8 +670,7 @@ class NativeCatalog:
             for row in rows:
                 item = dict(row)
                 if item['id'] in native_runs:
-                    item['run_id'] = native_runs[item['id']]['id']
-                    item['idempotency_key'] = native_runs[item['id']].get('idempotency_key')
+                    item.update(_run_facts(native_runs[item['id']]), run_id=native_runs[item['id']]['id'])
                 if item['id'] in native_attachments:
                     run_id, attachment_ids = native_attachments[item['id']]
                     item['run_id'] = run_id
