@@ -802,7 +802,8 @@ test('conversation presence heartbeats only while focused and revokes on leave',
  assert.deepEqual(presence().map(c=>c.body.sequence),presence().map((_,i)=>i+1));
  await page.evaluate(()=>app.destroy());await page.waitForTimeout(50);assert.equal(presence().at(-1).body.visible,false);
  const final=presence().length;await page.evaluate(()=>{dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});await page.clock.fastForward(60000);await page.waitForTimeout(50);assert.equal(presence().length,final);
- assert.ok(calls.every(c=>c.method!=='POST' || c.p==='/push/presence'),'presence never submits, navigates, or changes history');
+ assert.ok(calls.every(c=>c.method!=='POST' || ['/push/presence','/push/subscriptions'].includes(c.p)),'presence never submits, navigates, or changes history');
+ assert.equal(calls.filter(c=>c.p==='/push/subscriptions').length,1,'opening Settings confirms the registration once; presence adds none');
 }));
 async function pushWorker({page,context,sw}) {
  await page.evaluate(async sw=>{await navigator.serviceWorker.register('./'+sw,{scope:'/hermes/'});await navigator.serviceWorker.ready;},sw);
@@ -2630,7 +2631,9 @@ test('device preferences expose independent explicitly saved controls without pe
  assert.deepEqual(control.preferences,{revision:7,enabled:false,categories:Object.fromEntries(Object.keys(labels).map(k=>[k,false])),hide_details:true});
  assert.equal(await page.evaluate(()=>fixturePush.prompts),0);
  assert.ok(calls.filter(c=>c.method==='PUT').every(c=>c.csrf==='fixture-csrf' && Object.keys(c.body.categories).length===5));
- assert.ok(calls.every(c=>!['/push/subscriptions','/push/test'].includes(c.p)));
+ // Settings confirms the existing registration once before it claims delivery; preference saves never repeat it.
+ assert.deepEqual(calls.filter(c=>c.p==='/push/subscriptions').map(c=>c.method),['POST']);
+ assert.ok(calls.every(c=>c.p!=='/push/test'));
  assert.equal(await page.getByRole('switch').count(),1);assert.equal(await page.getByRole('checkbox').count(),0);
  assert.equal(await page.getByRole('button',{name:'Send test notification',exact:true}).isDisabled(),true);
 }));

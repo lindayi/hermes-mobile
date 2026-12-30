@@ -274,9 +274,39 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();attempts.clear();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
     content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
+  // A push registration belongs to one sign-in. This record lives for one page
+  // start: Settings may claim delivery only for an endpoint the server accepted.
+  let pushRegistration={endpoint:null,failed:false,carried:null,renewal:null};
+  const pushSupported=()=>!!(win.Notification && win.PushManager && win.navigator.serviceWorker);
+  const pushEndpoint=subscription=>subscription?.endpoint ?? subscription?.toJSON().endpoint;
+  async function pushReady() {
+    let timer;
+    try{return await Promise.race([win.navigator.serviceWorker.ready,new Promise((_,reject)=>{timer=win.setTimeout(()=>reject(new Error('Notification setup is not ready. Reload online and try again.')),10000);})]);}
+    finally{win.clearTimeout(timer);}
+  }
+  async function registerPush(record,subscription) {
+    try {
+      const result=await api.request('/push/subscriptions',{method:'POST',body:subscription.toJSON()});
+      record.endpoint=pushEndpoint(subscription);record.failed=false;record.carried=result?.preferences || null;
+    }catch(error){record.endpoint=null;record.failed=true;throw error;}
+  }
+  function renewPush() {
+    const record=pushRegistration={endpoint:null,failed:false,carried:null,renewal:null},owner=state.user.id;
+    const current=()=>!destroyed && record===pushRegistration && owner===state.user?.id && win.Notification.permission==='granted';
+    if(!pushSupported() || !current())return;
+    // Never prompt and never create a subscription here. Opening the app does not wait.
+    record.renewal=(async()=>{
+      try {
+        const subscription=await (await pushReady()).pushManager.getSubscription();
+        if(!subscription || !current())return;
+        const preferences=await api.request('/push/preferences');
+        if(preferences?.enabled===true && current())await registerPush(record,subscription);
+      }catch{} // Settings reports the unconfirmed registration.
+    })();
+  }
   function notificationSettings(version) {
-    const owner=state.user?.id,current=()=>!destroyed && version===routeVersion && owner===state.user?.id && state.view==='settings';
-    const supported=!!(win.Notification && win.PushManager && win.navigator.serviceWorker);
+    const owner=state.user?.id,record=pushRegistration,current=()=>!destroyed && version===routeVersion && owner===state.user?.id && state.view==='settings';
+    const supported=pushSupported();
     const categories={completion:'Request completions',approval:'Approvals',attention:'Action needed or failures',scheduled:'Scheduled updates',operational:'Serious server alerts'};
     let saved,draft,subscription=null,known=false,busy=false;
     const status=h('p',{class:'caption',role:'status','aria-live':'polite'},'Loading notification preferences…');
@@ -288,16 +318,24 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const preferences=h('div',{class:'push-preferences stack',hidden:true},h('h3',{},'Notification preferences'),h('p',{class:'caption'},'These settings affect push on this device only. Inbox and WhatsApp are unchanged when a category is turned off.'),h('p',{class:'caption'},'Informative previews may expose sensitive content on your lock screen. Hide notification details replaces both title and preview with generic text.'),controls,saveButton);
     const testButton=button('Send test notification',()=>void testNotification(),'quiet',{disabled:true});
     const section=h('section',{class:'card stack notification-settings'},h('h2',{},'Notifications'),h('p',{class:'caption'},'On iPhone or iPad, open Share → Add to Home Screen, then launch Hermes from its icon. Notifications are best effort; your inbox keeps the result.'),masterPanel,preferences,status,retry,h('p',{class:'caption'},'Changes apply to notifications not yet sent. Already sent or displayed previews cannot be recalled.'),testButton);
-    const effective=()=>known && saved?.enabled===true && supported && win.Notification.permission==='granted' && Boolean(subscription);
+    const registered=()=>Boolean(subscription) && record.endpoint===pushEndpoint(subscription);
+    const effective=()=>known && saved?.enabled===true && supported && win.Notification.permission==='granted' && registered();
     const dirty=()=>Boolean(saved && draft && (draft.hide_details!==saved.hide_details || Object.keys(categories).some(name=>draft.categories[name]!==saved.categories[name])));
     function validate(value) {
       if(!value || !Number.isSafeInteger(value.revision) || value.revision<0 || typeof value.enabled!=='boolean' || typeof value.hide_details!=='boolean' || !value.categories || Object.keys(categories).some(name=>typeof value.categories[name]!=='boolean'))throw new Error('Invalid preferences');
       return {revision:value.revision,enabled:value.enabled,categories:Object.fromEntries(Object.keys(categories).map(name=>[name,value.categories[name]])),hide_details:value.hide_details};
     }
-    async function registration() {
-      let timer;
-      try{return await Promise.race([win.navigator.serviceWorker.ready,new Promise((_,reject)=>{timer=win.setTimeout(()=>reject(new Error('Notification setup is not ready. Reload online and try again.')),10000);})]);}
-      finally{win.clearTimeout(timer);}
+    function accept(result) {
+      // Preserve local edits, not stale values the user never changed.
+      if(draft.hide_details===saved.hide_details)draft.hide_details=result.hide_details;
+      for(const name of Object.keys(categories))if(draft.categories[name]===saved.categories[name])draft.categories[name]=result.categories[name];
+      saved=result;draft.revision=saved.revision;draft.enabled=saved.enabled;
+    }
+    function acceptCarried() {
+      // The server moved this browser's earlier choices to the new sign-in.
+      const carried=record.carried && validate(record.carried);
+      if(!carried || carried.revision<=saved.revision)return false;
+      accept(carried);return true;
     }
     function render() {
       const on=effective();
@@ -305,7 +343,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(known)master.setAttribute('aria-checked',String(on));else master.removeAttribute('aria-checked');
       master.disabled=busy || !known || !supported;
       master.textContent=!known?(saved?'Status unconfirmed':'Checking notifications…'):on?'Disable notifications':'Enable notifications';
-      deviceStatus.textContent=!supported?'Push notifications are unavailable in this browser. Your inbox still works.':`Browser permission: ${win.Notification.permission}. ${!known?(saved?'Device status is unconfirmed.':'Checking device status…'):on?'Notifications are enabled.':!saved.enabled?'Notifications are disabled.':!subscription?'This browser is not subscribed.':'Allow notifications in browser or device settings.'}`;
+      deviceStatus.textContent=!supported?'Push notifications are unavailable in this browser. Your inbox still works.':`Browser permission: ${win.Notification.permission}. ${!known?(saved?'Device status is unconfirmed.':'Checking device status…'):on?'Notifications are enabled.':!saved.enabled?'Notifications are disabled.':!subscription?'This browser is not subscribed.':win.Notification.permission!=='granted'?'Allow notifications in browser or device settings.':'This browser is not registered with Hermes. Enable notifications to try again.'}`;
       preferences.hidden=!on;saveButton.disabled=busy || !on || !dirty();testButton.disabled=busy || !on;
       if(!saved)return;
       if(!controls.childElementCount)for(const [name,label] of [...Object.entries(categories),['hide_details','Hide notification details']]) {
@@ -324,7 +362,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       try {
         const result=validate(await api.request('/push/preferences'));if(!current())return;
         saved=result;draft=structuredClone(saved);
-        if(supported){const reg=await registration();if(!current())return;subscription=await reg.pushManager.getSubscription();if(!current())return;}
+        if(supported){
+          const reg=await pushReady();if(!current())return;subscription=await reg.pushManager.getSubscription();if(!current())return;
+          await record.renewal;if(!current())return;acceptCarried();
+          if(saved.enabled && win.Notification.permission==='granted' && subscription && !registered() && !record.failed){
+            try{await registerPush(record,subscription);}catch(error){if(error.status===401)throw error;}
+            if(!current())return;acceptCarried();
+          }
+        }
         known=true;status.textContent='';
       }catch(error){
         if(!current())return;if(error.status===401){expiredSession();return;}
@@ -338,10 +383,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       try{
         const result=validate(await api.request('/push/preferences'));if(!current())return;
         if(result.revision<saved.revision)throw new Error('Stale preferences');
-        // Preserve local edits, not stale values the user never changed.
-        if(draft.hide_details===saved.hide_details)draft.hide_details=result.hide_details;
-        for(const name of Object.keys(categories))if(draft.categories[name]===saved.categories[name])draft.categories[name]=result.categories[name];
-        saved=result;draft.revision=saved.revision;draft.enabled=saved.enabled;known=true;
+        accept(result);known=true;
         status.textContent='Current notification settings checked. '+(dirty()?'Your choices are unsaved; review and Save to apply them.':'Your choices match the current settings.');
       }catch(error){
         if(!current())return;if(error.status===401){expiredSession();return;}
@@ -362,15 +404,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(kind==='master' && enabling){
           const permission=win.Notification.permission==='granted'?'granted':await win.Notification.requestPermission();if(!current())return;
           if(permission!=='granted')throw new Error('Notifications were not allowed. Enable them in browser or device settings; your inbox is still available.');
-          const reg=await registration();if(!current())return;
+          const reg=await pushReady();if(!current())return;
           let candidate=await reg.pushManager.getSubscription();if(!current())return;
           if(!candidate){
             const {public_key}=await api.request('/push/key');if(!current())return;
             if(!public_key)throw new Error('Notifications are not configured on the server.');
             candidate=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:fromBase64url(public_key)});if(!current())return;
           }
-          await api.request('/push/subscriptions',{method:'POST',body:candidate.toJSON()});if(!current())return;
+          await registerPush(record,candidate);if(!current())return;
           subscription=candidate;
+          if(acceptCarried())Object.assign(next,structuredClone(saved),{enabled:true});
         }
         putStarted=true;
         const result=validate(await api.request('/push/preferences',{method:'PUT',body:next}));if(!current())return;
@@ -380,7 +423,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         status.textContent=kind==='master'?(saved.enabled?'Notifications enabled.':'Notifications disabled.'):'Notification preferences saved.';
       }catch(error){
         if(!current())return;if(error.status===401){expiredSession();return;}
-        if(error.status===409){busy=false;await load();if(current() && known)status.textContent='Notification preferences changed elsewhere. Current settings loaded; review and try your change again.';return;}
+        if(error.status===409 && putStarted){busy=false;await load();if(current() && known)status.textContent='Notification preferences changed elsewhere. Current settings loaded; review and try your change again.';return;}
         if(putStarted && (!error.status || error.status<400)){busy=false;await reconcile();return;}
         if(kind==='preferences'){
           status.textContent='Could not save notification preferences. Your choices are kept locally; review and retry saving.';
@@ -3401,7 +3444,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       await preparePresenceIdentity(data,()=>!destroyed && version===routeVersion);
       if(destroyed || version!==routeVersion)return;
       if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();attempts.clear();}
-      state.user=data.user;shell();
+      state.user=data.user;shell();renewPush();
       const params=new URL(win.location.href).searchParams;
       const notification=params.get('notification') || params.get('inbox');
       if(notification && validNotificationId(notification)){
