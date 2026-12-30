@@ -29,6 +29,16 @@ test('fences inside lists keep code exact and do not end the list',()=>{
   assert.equal(loose.querySelector('li pre code').textContent,'code without indent');assert.equal(loose.querySelectorAll('ol>li').length,2);
 });
 
+test('fenced code keeps its tabs while tabs still indent blocks around it',()=>{
+  const code=source=>renderMarkdown(doc,source).querySelector('pre code').textContent;
+  assert.equal(code('```make\nall:\n\t@echo ok\n \t mixed\n```'),'all:\n\t@echo ok\n \t mixed');
+  assert.equal(code('- Build:\n  ```make\n  all:\n  \t@echo ok\n  ```'),'all:\n\t@echo ok');
+  assert.equal(code('- Build:\n\t```make\n\tall:\n\t\t@echo ok\n\t```'),'all:\n\t@echo ok');
+  assert.equal(code('> ```make\n> all:\n> \t@echo ok\n> ```'),'all:\n\t@echo ok');
+  assert.equal(html('- a\n\t- b\n\t\t- c'),'<ul><li>a<ul><li>b<ul><li>c</></></></></></>');
+  assert.equal(html('| a |\n\t|--|\n| 1 |'),html('| a |\n|--|\n| 1 |'));
+});
+
 test('fences close only on a matching marker and may stay open at the end',()=>{
   assert.equal(renderMarkdown(doc,'````md\n```\ninner\n```\n````').querySelector('code').textContent,'```\ninner\n```');
   assert.equal(renderMarkdown(doc,'~~~\na\n~~~\nb').querySelector('code').textContent,'a');

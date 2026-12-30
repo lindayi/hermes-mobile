@@ -183,6 +183,36 @@ def test_a_prune_that_started_earlier_cannot_delete_the_renewed_registration(loc
     assert service.flush()['sent'] == 1
 
 
+@pytest.mark.parametrize('status', [404, 410])
+def test_a_gone_answer_for_the_old_session_keeps_the_renewed_registration_and_its_notices(local, status):
+    service = local.service
+    service.subscribe('alice', 'old', subscription())
+    service.ingest('alice', 'racing', 'Done', 'Finished while signing in', category='completion')
+    answers = [status, 201]
+
+    def send(**kwargs):
+        local.sent.append(kwargs)
+        if len(local.sent) == 1:  # The browser signs in again while this send is in flight.
+            service.subscribe('alice', 'new', subscription())
+        return SimpleNamespace(status_code=answers[len(local.sent) - 1])
+
+    service.send_push = send
+    first = service.flush()
+    assert first['pruned'] == 0
+    assert holders(service) == [('alice', 'new')]
+    assert first['sent'] + service.flush()['sent'] == 1
+    assert len(local.sent) == 2
+
+
+def test_a_gone_answer_still_removes_the_registration_it_was_sent_to(local):
+    service = local.service
+    service.subscribe('alice', 'old', subscription())
+    service.ingest('alice', 'gone', 'Done', 'Finished', category='completion')
+    service.send_push = lambda **_: SimpleNamespace(status_code=410)
+    assert service.flush()['pruned'] == 1
+    assert holders(service) == []
+
+
 def test_a_notice_claimed_during_a_move_uses_the_new_sessions_privacy_choice(local):
     service = local.service
     service.subscribe('alice', 'old', subscription())

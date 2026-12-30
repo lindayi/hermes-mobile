@@ -82,6 +82,19 @@ test('streamed text never shows leading or trailing blank lines and keeps the on
   }finally{h.end();}
 });
 
+test('streaming that resumes after a running snapshot keeps the paragraph break between them',async()=>{
+  for(const [output,delta,before,after] of [['First\n\n','Second','First','First\n\nSecond'],['\n\n','\nSecond','','Second'],['First','\n\nSecond','First','First\n\nSecond']]){
+    const h=await open(running({run:{id:'r',session_id:'s',status:'running',input:'Ask',created_at:100,output}}));try{
+      assert.equal(h.output().textContent,before);
+      await h.emit('delta',{text:delta,observed_at:120});assert.equal(h.output().textContent,after);
+      await h.emit('tool',{tool:'read_file',tool_call_id:'1',status:'completed',observed_at:130});
+      // This card is rendered Markdown, so a kept break shows as separate paragraphs.
+      const card=h.doc.querySelector('.activity-summary .markdown'),blocks=[...card.children].map(node=>node.textContent);
+      assert.deepEqual(blocks.length?blocks:[card.textContent],after.split('\n\n'));
+    }finally{h.end();}
+  }
+});
+
 test('a split at a receipt keeps the exact boundary without blank edges on either side',async()=>{
   const h=await open(running());try{
     for(const [text,observed_at] of [['\n\nEARLIER',110],['\n\n',118],['\n',121],['LATER\n',130],['\n',140]])await h.emit('delta',{text,observed_at});

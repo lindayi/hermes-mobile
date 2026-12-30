@@ -553,8 +553,15 @@ class NotificationService:
                     response = getattr(exc, 'response', None)
                     error = 'transport_error'
                 if response is not None and response.status_code in (404, 410):
-                    db.execute('DELETE FROM subscriptions WHERE endpoint=?', (row['endpoint'],))
-                    result['pruned'] += 1
+                    removed = db.execute('DELETE FROM subscriptions WHERE endpoint=? AND user_id=? AND device_id=?',
+                                         (row['endpoint'], row['user_id'], row['device_id'])).rowcount
+                    result['pruned'] += removed
+                    if not removed:
+                        # A new sign-in took this browser over during the send.
+                        # Its own next pass decides whether the endpoint is gone.
+                        db.execute("UPDATE outbox SET status='policy_retry',next_attempt_at=?,last_error='registration_moved' WHERE id=?",
+                                   (self.clock(), row['id']))
+                        self._suppress_hidden_pushes(db, row['user_id'])
                     db.commit()
                     continue
                 if response is None or not 200 <= response.status_code < 300:

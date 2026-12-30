@@ -182,23 +182,31 @@ export function renderMarkdown(doc, source) {
     grid.append(head);if(body.childElementCount)grid.append(body);
     box.append(grid);return box;
   }
+  // A leading tab counts as four columns when blocks are found. Lines keep their
+  // own tabs, because fenced code must show and copy them unchanged.
+  const expand=line=>/^[ \t]*\t/.test(line)?line.replace(/^[ \t]+/,edge=>edge.replace(/\t/g,'    ')):line;
+  const outdent=(line,columns)=>{
+    let at=0,left=columns;
+    while(left>0 && (line[at]===' ' || line[at]==='\t'))left-=line[at++]==='\t'?4:1;
+    return ' '.repeat(Math.max(-left,0))+line.slice(at);
+  };
   // Only a list that starts at one may interrupt a paragraph, so "1986. A" cannot.
-  const startsBlock=(line,next,nested)=>Boolean(fence(line) || heading(line) || rule(line) || tableColumns(line,next)
+  const startsBlock=(line,next,nested)=>Boolean(fence(line) || heading(line) || rule(line) || tableColumns(line,expand(next ?? ''))
     || nested && (quote(line) || /^ *(?:[-*+]|1[.)]) +\S/.test(line)));
 
   // Reads one item and returns the next line index. A line nested by two spaces
   // belongs to the item, because answers often indent less than the standard.
   function listItem(lines,start,match,depth,item) {
-    const base=match[1].length,width=Math.min(match[0].length,base+match[2].length+4) || 1,content=[lines[start].slice(match[0].length)];
-    let i=start+1,open=fence(content[0]),blanks=0,loose=false;
+    const base=match[1].length,width=Math.min(match[0].length,base+match[2].length+4) || 1,content=[expand(lines[start]).slice(match[0].length)];
+    let i=start+1,open=fence(expand(content[0])),blanks=0,loose=false;
     for(;i<lines.length;i++) {
-      const line=lines[i],size=indent(line),inner=line.slice(Math.min(size,width));
+      const line=expand(lines[i]),size=indent(line),inner=outdent(lines[i],Math.min(size,width));
       if(open){content.push(inner);if(closes(line,open))open=null;continue;}
       if(!line.trim()){blanks++;continue;}
       const nested=size>=base+2;
       if(!nested && (blanks || LIST_ITEM.test(line) || startsBlock(line,lines[i+1],true)))break;
       if(blanks){loose=true;while(blanks){content.push('');blanks--;}}
-      content.push(inner);open=fence(inner);
+      content.push(inner);open=fence(expand(inner));
     }
     blocks(item,content,depth+1,!loose);
     return i;
@@ -206,12 +214,12 @@ export function renderMarkdown(doc, source) {
   function blocks(parent,lines,depth,tight=false) {
     const nested=depth<MAX_BLOCK_DEPTH;
     for(let i=0;i<lines.length;) {
-      const line=lines[i];let match;
+      const line=expand(lines[i]);let match;
       if(!line.trim()){i++;continue;}
       const open=fence(line);
       if(open) {
         const code=[];
-        for(i++;i<lines.length && !closes(lines[i],open);i++)code.push(lines[i].slice(Math.min(indent(lines[i]),open.indent)));
+        for(i++;i<lines.length && !closes(lines[i],open);i++)code.push(outdent(lines[i],open.indent));
         i++;parent.append(codeBlock(code.join('\n')));
       } else if((match=heading(line))) {
         let text=line.slice(match[0].length).trim(),end=text.length;
@@ -228,22 +236,22 @@ export function renderMarkdown(doc, source) {
         while(match && match[2].at(-1)===mark && !rule(lines[i])) {
           const item=element('li');list.append(item);i=listItem(lines,i,match,depth,item);
           let next=i;while(next<lines.length && !lines[next].trim())next++;
-          match=next<lines.length?LIST_ITEM.exec(lines[next]):null;
+          match=next<lines.length?LIST_ITEM.exec(expand(lines[next])):null;
           if(match && match[2].at(-1)===mark)i=next;
         }
         parent.append(list);
       } else {
-        const columns=tableColumns(line,lines[i+1]);
+        const columns=tableColumns(line,expand(lines[i+1] ?? ''));
         if(columns) {
           const rows=[line];for(i+=2;i<lines.length && lines[i].includes('|');i++)rows.push(lines[i]);
           parent.append(table(columns,rows));continue;
         }
         const text=[line.trimStart()];
-        for(i++;i<lines.length && lines[i].trim() && !startsBlock(lines[i],lines[i+1],nested);i++)text.push(lines[i].trimStart());
+        for(i++;i<lines.length && lines[i].trim() && !startsBlock(expand(lines[i]),lines[i+1],nested);i++)text.push(lines[i].trimStart());
         const node=tight?parent:element('p');inline(node,text.join('\n').trimEnd());if(!tight)parent.append(node);
       }
     }
   }
-  blocks(root,String(source ?? '').split(/\r?\n/).map(line=>/^[ \t]*\t/.test(line)?line.replace(/^[ \t]+/,edge=>edge.replace(/\t/g,'    ')):line),0);
+  blocks(root,String(source ?? '').split(/\r?\n/),0);
   return root;
 }

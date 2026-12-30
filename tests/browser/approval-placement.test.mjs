@@ -118,6 +118,20 @@ test('replaying the whole run moves an early status result back to its real step
   }finally{h.end();}
 });
 
+for(const early of [['b'],['b','a']])test(`a status read that finds ${early.join(' then ')} first still ends in request order after replay`,async()=>{
+  const h=await open();try{
+    await h.send();await h.emit('tool',tool('read_file','1'));
+    h.server.approvals=early.map(id=>approval(id));await h.emit('status',{status:'waiting_for_approval'});
+    await waitFor(()=>early.every(id=>h.card(id)),'found by the status read');
+    h.server.approvals=[approval('a'),approval('b')];
+    await h.emit('approval',approval('a'));await h.emit('approval',approval('b'));
+    await waitFor(()=>h.card('a') && h.card('b'),'both cards load');
+    assert.deepEqual(h.steps(),['tool read_file','approval a','approval b']);
+    await h.emit('tool',tool('web_search','2'));
+    assert.deepEqual(h.steps(),['tool read_file','approval a','approval b','tool web_search']);
+  }finally{h.end();}
+});
+
 test('a reader at the bottom sees the decision and a reader who scrolled away is not moved',async()=>{
   const h=await open({layout:true});try{
     await h.send();const messages=h.messages();

@@ -3024,7 +3024,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(typeof id!=='string' || !id || approvalSteps.has(id))return;
       const step=doc.createComment('approval'),card=[...article.children].find(node=>node.dataset.approvalId===id);
       approvalSteps.set(id,step);
-      let next=card?.nextElementSibling;while(next?.matches('.approval-card'))next=next.nextElementSibling;
+      // Only cards still waiting for their own event may stand in between. A
+      // recorded step, with or without its card yet, came before this one.
+      let next=card?.nextSibling;while(next?.matches?.('.approval-card') && !approvalSteps.has(next.dataset.approvalId))next=next.nextSibling;
       // Nothing happened since the card took this step, so it need not move.
       if(card && next===output && !output.textContent.trim()){card.after(step);return;}
       const follow=!seeding && followTail();
@@ -3132,7 +3134,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(finalStates.has(current.status))deferPublicTail(output,deltaChunks,current.updated_at,{run_id:run.id,session_id:sessionId});
         const text=typeof current.output==='string' ? current.output : JSON.stringify(current.output);
         if(finalStates.has(current.status))showAnswer(text);
-        else{snapshotText=text;output.textContent=text.slice(...visibleRange(text));}
+        else{
+          // Hold back the snapshot's own trailing blank lines too, so text that
+          // streams after it keeps its paragraph break.
+          snapshotText=text.trim()?text:'';
+          const [start,end]=visibleRange(snapshotText),full=snapshotText.slice(start),node=doc.createTextNode(snapshotText.slice(start,end));
+          heldBlank=node.data===full?[]:[{node,full}];output.replaceChildren(node);
+        }
         delete output.dataset.historyTime;markHistoryNode(output,{timestamp:current.updated_at,run_id:run.id,session_id:sessionId},sessionId);
       }else if(finalStates.has(current.status))showAnswer(answer ?? streamedText());
       if(current.error)inform(typeof current.error==='string' ? current.error : 'The run failed.',true);
