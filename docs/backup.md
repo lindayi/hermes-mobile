@@ -18,10 +18,10 @@ mkdir -p -m 700 "$backup_root"
 snapshot="$backup_root/snapshot-$(date -u +%Y%m%dT%H%M%SZ)"
 config=/home/lindayi/.local/share/hermes-mobile-live/config.json
 
-.venv/bin/python3.12 -m deploy.backup create --config "$config" --destination "$snapshot"
-.venv/bin/python3.12 -m deploy.backup verify --snapshot "$snapshot"
-.venv/bin/python3.12 -m deploy.backup restore --config "$config" --snapshot "$snapshot" --destination "$snapshot-inspection"
-.venv/bin/python3.12 -m deploy.backup verify --snapshot "$snapshot-inspection"
+.venv/bin/python -m deploy.backup create --config "$config" --destination "$snapshot"
+.venv/bin/python -m deploy.backup verify --snapshot "$snapshot"
+.venv/bin/python -m deploy.backup restore --config "$config" --snapshot "$snapshot" --destination "$snapshot-inspection"
+.venv/bin/python -m deploy.backup verify --snapshot "$snapshot-inspection"
 ```
 
 These commands are instructions, not a record of a live snapshot already made.
@@ -138,7 +138,7 @@ edit snapshot files during verification/restore.
 ## Tests and observed results
 
 ```bash
-.venv/bin/python3.12 -m pytest tests/test_backup.py -q --tb=short
+.venv/bin/python -m pytest tests/test_backup.py -q --tb=short
 ```
 
 51 tests passed after successive observed RED → GREEN slices. Fixtures contain
@@ -153,6 +153,6 @@ tests passed **61 tests**.
 
 The full repository suite was also attempted at an implementation checkpoint:
 403 passed, 10 failed, 41 errors, 16 subtests passed. The failures/errors were
-outside this utility, caused by missing `yaml` in the app Python 3.12 environment
+outside this utility, caused by missing `yaml` in the app Python environment
 (native delivery integration and concurrent member-runtime tests). No dependency
 was added and no other component was edited to work around that environment issue.

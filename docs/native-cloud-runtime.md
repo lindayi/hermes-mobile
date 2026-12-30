@@ -38,7 +38,7 @@ operator tests. The required hosted `source-ci` aggregate and release artifact j
 set now include the native job.
 
 The native job starts with the provisioner's non-mutating hosted-runner preflight,
-then prepares project test dependencies under Python 3.12 and the pinned public
+then prepares project test dependencies under Python 3.14 and the pinned public
 patched Hermes runtime under Python 3.14. It exports the provisioner's runner-local
 SQLite 3.51.3 library path to the managed test process. Checkout credentials are
 not persisted; the job runs only on disposable GitHub-hosted Ubuntu and has no

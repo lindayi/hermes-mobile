@@ -33,7 +33,7 @@ Current staging intentionally includes `.github`, covered separately by
    before execution. No test outcome is converted to a skip/pass.
 3. Hosted jobs install pinned dependencies without production secrets. The native
    job uses the guarded public runtime provisioner only on GitHub-hosted Ubuntu,
-   with native Python 3.11 separate from project test Python 3.12. Cache only
+   with native Python 3.11 separate from project test Python 3.14. Cache only
    package downloads, not private state. Browser workers are serial per shard;
    independent hosted shards provide parallelism instead of competing on this host.
 4. Every shard uses the existing managed test workspace lifecycle, isolated HOME,

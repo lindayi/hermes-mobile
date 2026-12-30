@@ -96,7 +96,7 @@ def test_native_job_is_confined_to_public_disposable_hosted_runtime():
     assert checkout['with']['persist-credentials'] == 'false'
     assert 'prepare_native_test_runtime.py --preflight' in steps[1]['run']
     assert steps[2]['uses'].startswith('actions/setup-python@')
-    assert steps[2]['with']['python-version'] == '3.12'
+    assert steps[2]['with']['python-version'] == '3.14'
     assert steps[3]['uses'].startswith('actions/setup-node@')
     assert steps[3]['with']['node-version'] == '22'
     assert 'pip install -r requirements.lock' in steps[4]['run']
