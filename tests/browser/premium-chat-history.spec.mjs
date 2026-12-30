@@ -107,13 +107,35 @@ test('a reopened chat is on screen at once and the update keeps the place, the d
   assert.ok(Math.abs(await top('Message number 144')-place)<=1,`moved ${await top('Message number 144')-place}`);
   assert.equal(await page.locator('.message').count(),99,'the newest hundred rows, one of them a tool');assert.equal(await page.locator('.tool-activity').getAttribute('open'),'','what the reader opened stays open');assert.equal(await box.inputValue(),'A draft');assert.equal(await box.evaluate(node=>node===document.activeElement),true);
   // The reader had an older page on screen, and that page is not in the first reply.
-  await wheel(-90000);await page.getByRole('button',{name:'Load older messages'}).click();await page.getByText('Message number 3',{exact:false}).first().waitFor({state:'attached'});
+  await wheel(-90000);await page.getByText('Message number 3',{exact:false}).first().waitFor({state:'attached'});
   await leave();release=pause();await open();await wheel(-90000);const old=await page.locator('.saved-view .message').first().evaluate(node=>({text:node.querySelector('.markdown').textContent,top:node.getBoundingClientRect().top}));
   assert.match(old.text,/Message number 1\n/);release();await saved.waitFor({state:'detached'});await page.waitForTimeout(150);
   assert.ok(Math.abs(await page.locator('.message',{hasText:/Message number 1\n/}).evaluate(node=>node.getBoundingClientRect().top)-old.top)<=1,'still at the oldest message');
   // A reader at the bottom sees what is new.
   await wheel(90000);await leave();state.rows=[...state.rows,...chat(2,157)];await open();await saved.waitFor({state:'detached'});await page.waitForTimeout(150);
   assert.ok((await scroll()).left<=1);assert.equal(await page.getByText('Message number 158').isVisible(),true);assert.deepEqual(errors,[]);
+});
+
+test('older messages load as the reader nears the top, and the line being read stays put',{timeout:60000},async t=>{
+  const {page,state,errors,wheel,scroll,asked,proof}=await phone(t,{rows:chat(260)}),older=()=>asked(/\/messages\?limit=/).length;
+  await page.waitForTimeout(300);assert.equal(older(),0,'opening loads one page');
+  let release;state.hold=new Promise(resolve=>{release=resolve;});
+  for(let i=0;i<120 && !older();i++)await wheel((await scroll()).top>1500?-600:-150);
+  assert.equal(older(),1);assert.ok((await scroll()).top>0,'before the reader reaches the end');await wheel(-120);await wheel(-120);assert.equal(older(),1,'one request at a time');
+  const line=await page.locator('.messages').evaluate(node=>{const view=node.getBoundingClientRect(),first=[...node.querySelectorAll('.message')].find(item=>item.getBoundingClientRect().bottom>view.top+80);first.id='watched';return first.getBoundingClientRect().top;});
+  await proof('older-before.png');state.hold=null;release();await page.waitForFunction(()=>document.querySelectorAll('.message').length===200);
+  assert.ok(Math.abs(await page.locator('#watched').evaluate(node=>node.getBoundingClientRect().top)-line)<=1);await proof('older-after.png');
+  for(let i=0;i<120 && await page.getByRole('button',{name:'Load older messages'}).count();i++)await wheel(-900);
+  await wheel(-90000);assert.equal(await page.locator('.message').count(),260);assert.equal(older(),2);
+  assert.deepEqual(await page.locator('.message .markdown').evaluateAll(nodes=>nodes.map(node=>Number(/number (\d+)/.exec(node.textContent)[1]))),Array.from({length:260},(_,i)=>i+1),'in order, each once');
+  assert.deepEqual(errors,[]);
+});
+
+test('a chat that fits on the screen loads nothing older by itself',{timeout:60000},async t=>{
+  const rows=[{id:1,role:'user',content:'Do a lot of work',timestamp:1000},...Array.from({length:120},(_,i)=>({id:i+2,role:'tool',name:'terminal',content:'ok',status:'completed',timestamp:1001+i})),{id:200,role:'assistant',content:'All done.',timestamp:1200}];
+  const {page,errors,asked,scroll}=await phone(t,{rows});await page.getByText('All done.').waitFor();await page.waitForTimeout(400);
+  assert.equal((await scroll()).top,0);assert.equal(asked(/\/messages\?limit=/).length,0);
+  await page.getByRole('button',{name:'Load older messages'}).click();await page.getByText('Do a lot of work').waitFor();assert.deepEqual(errors,[]);
 });
 
 test('a failed update says the view may be out of date and stays readable',{timeout:60000},async t=>{

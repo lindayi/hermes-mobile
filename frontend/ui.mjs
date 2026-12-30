@@ -9,6 +9,7 @@ import {observeTurnFolds} from './turn-fold.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {messageImages,openImage} from './model-images.mjs';
 import {atBottom,keepPlace} from './reading-place.mjs';
+import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {BASE} from './api.mjs';
 
@@ -1104,12 +1105,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }
         return Boolean(page.items?.length);
       })();
-      const pending=request.finally(()=>{if(loadingOlder===pending)loadingOlder=null;});
-      loadingOlder=pending;
+      const pending=request.finally(()=>{if(loadingOlder===pending)loadingOlder=null;more?.removeAttribute('aria-busy');});
+      loadingOlder=pending;more?.setAttribute('aria-busy','true');
       return pending;
     };
+    let older=null;const olderNote=h('p',{class:'caption older-note',role:'status'},'Older messages could not be loaded. Use the button to try again.');
     if(oldestOffset > 0){
-      more=button('Load older messages',e=>action(e.currentTarget,loadOlder),'secondary');
+      more=button('Load older messages',e=>action(e.currentTarget,async()=>{await loadOlder();if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'secondary older-messages');
       messages.prepend(more);
     }
     if (!result.items?.length) messages.append(empty('New chat',''));
@@ -2845,7 +2847,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     connection.background(refreshBackground,!resolveTitle);
     loadTelemetry();
     content.classList.add('conversation');
-    const priorExtras=stopExtras;stopExtras=()=>{latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
+    older=observeOlder(messages,{current,more:()=>oldestOffset>0,load:loadOlder,
+      failed:error=>{if(error.status===401)expiredSession();else keepPlace(messages,()=>turnHint.before(olderNote));}});
+    const priorExtras=stopExtras;stopExtras=()=>{older.destroy();latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
     messages.scrollTop=marks?messages.scrollHeight-left:messages.scrollHeight;
     if(marks){initialScrollAway=true;place();}
     if(notificationTargetNode){
