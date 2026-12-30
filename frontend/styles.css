@@ -202,6 +202,18 @@ details[open]>summary .disclosure-icon{transform:rotate(90deg)}
 .approval-card .review-payload{max-height:35dvh;overflow:auto}
 .approval-card .review-payload:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 .approval-card .actions button{flex:1 1 120px;white-space:normal}
+.message-body{font-size:15px}.message-body.markdown{white-space:normal}
+/* People press Return for a new line; written answers wrap their own source. */
+:is(.user-message,.process-history) .markdown :is(p,li){white-space:pre-line}
+.markdown h3{font-size:20px;margin-top:20px}.markdown h4{font-size:17px;font-weight:600;margin:18px 0 8px}.markdown :is(h5,h6){font-size:15px;font-weight:600;margin:16px 0 8px}
+.markdown :is(ul,ol){margin:8px 0 14px;padding-left:26px}.markdown li>:is(ul,ol){margin:4px 0}.markdown li{margin:4px 0}.markdown li>p{margin:0 0 8px}
+.markdown blockquote{margin:14px 0;padding:2px 0 2px 14px;border-left:3px solid var(--border);color:var(--muted)}.markdown blockquote>:last-child{margin-bottom:0}
+.markdown hr{margin:20px 0;border:0;border-top:1px solid var(--border)}
+.table-scroll{max-width:100%;margin:14px 0;overflow-x:auto;overscroll-behavior-x:contain}
+.table-scroll:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.table-scroll table{border-collapse:collapse;font-size:14px;line-height:1.5}
+.table-scroll :is(th,td){max-width:320px;padding:8px 12px;border:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:break-word;word-break:normal}
+.table-scroll th{background:var(--sand);font-weight:600}
 .nav-item[aria-current=page],.filter-segment[aria-pressed=true],.filter-toggle[data-active=true],.user-message a{color:var(--accent-hover)}
 h1{font-family:Georgia,"Times New Roman",serif}
 h2,h3,.brand{font-family:"Helvetica Neue",Arial,sans-serif;letter-spacing:-.015em}

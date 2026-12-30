@@ -2718,9 +2718,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     let splitTools=false;
     const commentaryIds=new Set();
     const publicText=data=>![data.channel,data.phase].some(value=>['analysis','reasoning'].includes(value)) && !['analysis','reasoning','reasoning_content'].some(key=>Object.hasOwn(data,key)) && typeof (data.text ?? data.delta)==='string' ? (data.text ?? data.delta) : '';
-    let deltaChunks=[];
+    // Streamed text stays raw until the run ends. Trailing blank lines wait out
+    // of sight in heldBlank until more text follows them.
+    let deltaChunks=[],heldBlank=[],snapshotText='',answer=null,answerCopy=null;
+    const streamedText=()=>snapshotText+deltaChunks.map(chunk=>chunk.text).join('');
     const retainPublic=(text,time,chunks)=>{if(!text.trim())return;output.before(markHistoryNode(publicActivity(text,chunks,time),{timestamp:time,run_id:run.id,session_id:sessionId},sessionId));splitTools=true;};
-    const flushPublic=()=>{if(output.textContent.trim()){retainPublic(output.textContent,output.dataset.historyTime===undefined?undefined:Number(output.dataset.historyTime),deltaChunks);output.textContent='';deltaChunks=[];delete output.dataset.historyTime;}};
+    const flushPublic=()=>{if(output.textContent.trim()){retainPublic(streamedText(),output.dataset.historyTime===undefined?undefined:Number(output.dataset.historyTime),deltaChunks);output.textContent='';deltaChunks=[];heldBlank=[];snapshotText='';delete output.dataset.historyTime;}};
+    // The finished answer reads the same as it does after reopening the chat.
+    const showAnswer=text=>{
+      answer=text;deltaChunks=[];heldBlank=[];snapshotText='';
+      output.replaceChildren(...renderMarkdown(doc,text).childNodes);output.classList.add('markdown');
+      answerCopy?.remove();answerCopy=text.trim()?copyButton(text):null;
+      if(answerCopy)article.querySelector(':scope > .message-author').append(answerCopy);
+    };
     const pendingTools=[];
     let currentStatus=run.status || 'submitted',stopPending=false;
     const stop=async()=>{
@@ -3017,8 +3027,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       let next=card?.nextElementSibling;while(next?.matches('.approval-card'))next=next.nextElementSibling;
       // Nothing happened since the card took this step, so it need not move.
       if(card && next===output && !output.textContent.trim()){card.after(step);return;}
+      const follow=!seeding && followTail();
       endStep();output.before(step);
       if(card)insertApproval(card,()=>step.after(card));
+      if(follow)messages.scrollTop=messages.scrollHeight;
     };
     article.placeApproval=(card,item)=>{
       if(card.parentNode===article)return;
@@ -3065,9 +3077,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(atBottom)messages.scrollTop=messages.scrollHeight;
     };
     const renderDelta=data=>{
-      const atBottom=!seeding && followTail();
-      if(!output.textContent && publicText(data))markHistoryNode(output,{timestamp:data.observed_at,run_id:run.id,session_id:sessionId},sessionId);
-      const text=publicText(data);if(text){const node=doc.createTextNode(text);deltaChunks.push({text,observed_at:data.observed_at,node});output.append(node);}
+      const text=publicText(data),blank=!text.trim(),first=!snapshotText && !deltaChunks.length;
+      // Blank text before the first words only separates them from earlier steps.
+      if(!text || first && blank)return;
+      const atBottom=!seeding && followTail(),[start,end]=visibleRange(text),full=first?text.slice(start):text;
+      if(first)markHistoryNode(output,{timestamp:data.observed_at,run_id:run.id,session_id:sessionId},sessionId);
+      if(!blank){for(const held of heldBlank)held.node.data=held.full;heldBlank=[];}
+      const node=doc.createTextNode(blank && heldBlank.length?'':text.slice(first?start:0,end));
+      if(node.data!==full)heldBlank.push({node,full});
+      deltaChunks.push({text,observed_at:data.observed_at,node});output.append(node);
       if(atBottom)messages.scrollTop=messages.scrollHeight;
     };
     const seeded=replay?.run_id===run.id && Array.isArray(replay.events) && Number.isSafeInteger(replay.cursor) && replay.cursor>=0;
@@ -3112,10 +3130,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       // carry stale output; committed Progress already lives outside this tail.
       if(current.output != null && (finalStates.has(current.status) || !deltaChunks.length)){
         if(finalStates.has(current.status))deferPublicTail(output,deltaChunks,current.updated_at,{run_id:run.id,session_id:sessionId});
-        deltaChunks=[];
-        output.textContent=typeof current.output==='string' ? current.output : JSON.stringify(current.output);
+        const text=typeof current.output==='string' ? current.output : JSON.stringify(current.output);
+        if(finalStates.has(current.status))showAnswer(text);
+        else{snapshotText=text;output.textContent=text.slice(...visibleRange(text));}
         delete output.dataset.historyTime;markHistoryNode(output,{timestamp:current.updated_at,run_id:run.id,session_id:sessionId},sessionId);
-      }
+      }else if(finalStates.has(current.status))showAnswer(answer ?? streamedText());
       if(current.error)inform(typeof current.error==='string' ? current.error : 'The run failed.',true);
       if(finalStates.has(current.status)) {
         article.dataset.historyFinal='true';
@@ -3380,12 +3399,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!count)return null;
       const prefix=parts.splice(0,count),text=prefix.map(chunk=>chunk.text).join('');
       if(!text.trim())return null;
-      const progress=markHistoryNode(publicActivity(text,prefix,prefix[0].observed_at),{...identity,observed_at:prefix[0].observed_at},identity.session_id);
+      const {observed_at}=prefix.find(chunk=>chunk.text.trim());
+      const progress=markHistoryNode(publicActivity(text,prefix,observed_at),{...identity,observed_at},identity.session_id);
       carrier.before(progress);return progress;
     };
   }
   function publicActivity(text,chunks,time) {
-    const card=h('details',{class:'activity-summary',open:true},h('summary',{},disclosure(),h('span',{class:'activity-title'},'Progress'),h('span',{class:'activity-preview'},text.replace(/\s+/g,' ').slice(0,120)),messageTime(time)),renderMarkdown(doc,text));
+    const card=h('details',{class:'activity-summary',open:true},h('summary',{},disclosure(),h('span',{class:'activity-title'},'Progress'),h('span',{class:'activity-preview'},text.replace(/\s+/g,' ').trim().slice(0,120)),messageTime(time)),renderMarkdown(doc,text));
     // Delta runs stay compact, retaining receipt-level boundaries for a later
     // background arrival. Only known boundaries split disclosures, never tokens.
     const trusted=Array.isArray(chunks) && chunks.length && chunks.every(chunk=>chunk?.node instanceof win.Text);
@@ -3396,7 +3416,20 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const body=h('div',{class:'markdown'});body.style.whiteSpace='pre-wrap';
       for(const chunk of parts)body.append(chunk.node);
       card.querySelector('.markdown').replaceWith(body);
-      const refresh=()=>{card.querySelector('.activity-preview').textContent=parts.map(chunk=>chunk.text).join('').replace(/\s+/g,' ').slice(0,120);
+      const visible=chunk=>chunk.text.trim();
+      // Blank lines at the edges only separated this text from its neighbours.
+      // Drop them from view and from the receipts that place other results.
+      const trimEdges=()=>{
+        const first=parts.findIndex(visible),last=parts.findLastIndex(visible);if(first<0)return;
+        for(const chunk of [...parts.slice(0,first),...parts.slice(last+1)])chunk.node.remove();
+        parts=parts.slice(first,last+1);
+        parts.forEach((chunk,i)=>{
+          const [start,end]=visibleRange(chunk.text),shown=chunk.text.slice(i===0?start:0,i===parts.length-1?end:undefined);
+          if(chunk.node.data!==shown)chunk.node.data=shown;
+        });
+      };
+      const refresh=()=>{trimEdges();
+        card.querySelector('.activity-preview').textContent=parts.map(chunk=>chunk.text).join('').replace(/\s+/g,' ').trim().slice(0,120);
         delete card.dataset.historyTime;if(Number.isFinite(parts[0]?.observed_at))card.dataset.historyTime=String(parts[0].observed_at);
         card.dataset.historyIncomplete=String(parts.some((chunk,i)=>!Number.isFinite(chunk.observed_at) || i>0 && chunk.observed_at<parts[i-1].observed_at));};
       refresh();
@@ -3404,14 +3437,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         // Missing/nonmonotonic receipts cannot prove a split. Keep native order.
         if(!Number.isFinite(time) || parts.some((chunk,i)=>!Number.isFinite(chunk.observed_at) || i && chunk.observed_at<parts[i-1].observed_at))return null;
         const index=parts.findIndex(chunk=>chunk.observed_at>time);if(index<=0)return null;
-        const laterParts=parts.splice(index),later=publicActivity(laterParts.map(chunk=>chunk.text).join(''),laterParts,laterParts[0].observed_at);
-        Object.assign(later.dataset,card.dataset);later.dataset.historyTime=String(laterParts[0].observed_at);later.open=card.open;
+        const laterParts=parts.splice(index),{observed_at}=laterParts.find(visible),later=publicActivity(laterParts.map(chunk=>chunk.text).join(''),laterParts,observed_at);
+        Object.assign(later.dataset,card.dataset);later.dataset.historyTime=String(observed_at);later.open=card.open;
         refresh();card.after(later);return later;
       };
     }
     return card;
   }
+  // The part of a text between its outer blank lines. Spaces on a line stay.
+  function visibleRange(text) {
+    const start=text.slice(0,text.length-text.trimStart().length).lastIndexOf('\n')+1;
+    const last=text.trimEnd().length,blank=text.indexOf('\n',last);
+    return [start,blank<0?text.length:blank];
+  }
   function guidanceLabel(status){return status==='accepted_unconfirmed'?'Accepted · delivery unconfirmed':status==='not_delivered'?'Not delivered':'Delivery unknown';}
+  function copyButton(text) {
+    return button(icon('copy'),e=>action(e.currentTarget,async()=>{if(!win.navigator.clipboard)throw new Error('Copy is unavailable in this browser. Select the text to copy it.');await win.navigator.clipboard.writeText(text);inform('Copied to clipboard.');}),'quiet message-copy',{'aria-label':'Copy message',title:'Copy message'});
+  }
   function renderMessage(message) {
     if(!['user','assistant','tool'].includes(message.role) || ['analysis','reasoning'].includes(message.channel))return doc.createDocumentFragment();
     if(message.role==='tool') {
@@ -3462,7 +3504,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(!text.trim() && message.role==='assistant' && tools.length)return toolActivity(tools);
     if(!text.trim() && !tools.length && !gallery)return doc.createDocumentFragment();
     if(message.role==='assistant' && message.channel==='commentary'){const progress=publicActivity(text,message.timed_chunks,Object.hasOwn(message,'timestamp')?message.timestamp:message.observed_at);if(tools.length)progress.append(toolActivity(tools));return progress;}
-    const copy=message.role==='assistant' ? button(icon('copy'),e=>action(e.currentTarget,async()=>{if(!win.navigator.clipboard)throw new Error('Copy is unavailable in this browser. Select the text to copy it.');await win.navigator.clipboard.writeText(text);inform('Copied to clipboard.');}),'quiet message-copy',{'aria-label':'Copy message',title:'Copy message'}) : null;
+    const copy=message.role==='assistant' ? copyButton(text) : null;
     const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},message.role === 'user' ? 'You' : 'Hermes',messageTime(message.timestamp),copy),
       text.trim()?renderMarkdown(doc,text):null,gallery,tools.length ? toolActivity(tools) : null);
     if(message.role==='user' && message.kind==='guidance' && message.run_id && message.idempotency_key){
