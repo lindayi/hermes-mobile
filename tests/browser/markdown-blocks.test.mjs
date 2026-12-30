@@ -68,6 +68,15 @@ test('inline emphasis nests and leaves names, sums and unfinished marks alone',(
   assert.equal(html('\\*literal\\* `a \\* b` ``c ` d``'),'<p>*literal* <code>a \\* b</> <code>c ` d</></>');
 });
 
+test('an escaped backtick leaves the rest of its run usable and never throws',()=>{
+  assert.equal(html('a \\`` b'),'<p>a `` b</>');
+  assert.equal(html('a \\``code` b'),'<p>a `<code>code</> b</>');
+  assert.equal(html('a \\```code`` b'),'<p>a `<code>code</> b</>');
+  assert.equal(html('a \\`b\\` c'),'<p>a `b` c</>');
+  assert.equal(html('`path\\` end'),'<p><code>path\\</> end</>');
+  assert.equal(html('- \\``\n\n| \\`` | b |\n|--|--|\n| c | d |').includes('``'),true);
+});
+
 test('links are http or https only, with no credentials',()=>{
   assert.equal(html('See https://a.example/x_y_(z). (http://b.example) **https://c.example**'),
     '<p>See <a href=https://a.example/x_y_(z)>https://a.example/x_y_(z)</>. (<a href=http://b.example>http://b.example</>) <strong><a href=https://c.example>https://c.example</></></>');

@@ -25,11 +25,17 @@ export function renderMarkdown(doc, source) {
     let from=0,at=0,runs=null,parens=null,close=-2;
     const literal=end=>{if(end>from)tokens.push({text:text.slice(from,end)});};
     const push=(end,token)=>{literal(at);tokens.push(token);from=at=end;};
-    // Pair equal backtick runs once, from the right.
+    // Pair equal backtick runs once, from the right. An escaped first backtick
+    // leaves a shorter run, so index that start too.
     const codeEnd=start=>{
       if(!runs){
         runs=new Map();const next=new Map(),found=[...text.matchAll(/`+/g)];
-        for(let i=found.length-1;i>=0;i--){const {index,0:run}=found[i];runs.set(index,{size:run.length,end:next.get(run.length)});next.set(run.length,index);}
+        for(let i=found.length-1;i>=0;i--){
+          const {index,0:run}=found[i],size=run.length;
+          runs.set(index,{size,end:next.get(size)});
+          if(size>1)runs.set(index+1,{size:size-1,end:next.get(size-1)});
+          next.set(size,index);
+        }
       }
       return runs.get(start);
     };
