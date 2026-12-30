@@ -52,8 +52,11 @@ test('nearing the top loads one page at a time and keeps the reading position',a
 test('a chat that was only opened, resized or moved by the app loads nothing',async()=>{
   const h=await open(130);try{
     await h.moved(100);await h.moved(0);assert.deepEqual(h.server.asked,[],'no reader has scrolled');
+    // A tap can make the app move the chat, for example to show what it opened.
+    const message=h.messages.querySelector('.message');for(const name of ['touchstart','pointerdown','click'])message.dispatchEvent(new h.win.Event(name,{bubbles:true}));
+    await h.moved(1600);await h.moved(100);assert.deepEqual(h.server.asked,[],'a tap is not scrolling');
     await h.wheel(1500);await h.wheel(1600);assert.deepEqual(h.server.asked,[],'scrolling down is not a request');
-    h.messages.dispatchEvent(new h.win.Event('pointerdown'));h.size.view=1900;await h.moved(100);assert.deepEqual(h.server.asked,[],'a taller window lowers the position by itself');
+    h.messages.dispatchEvent(new h.win.Event('wheel'));h.size.view=1900;await h.moved(100);assert.deepEqual(h.server.asked,[],'a taller window lowers the position by itself');
     assert.ok(h.button(),'the button is still there');h.button().click();await tick();assert.deepEqual(h.server.asked,[30-30]);assert.equal(h.count(),130);
   }finally{h.end();}
 });

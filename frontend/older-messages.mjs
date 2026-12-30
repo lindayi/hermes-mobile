@@ -21,18 +21,27 @@ export function observeOlder(messages,{current,more,load,failed}) {
     }catch(error){stopped=true;if(!disposed && current())failed(error);}
     finally{busy=false;last=size();}
   }
-  const touched=()=>{reader=true;};
+  // Only scrolling counts. A tap can make the app adjust the position by itself.
+  const keys=new Set(['ArrowUp','PageUp','Home',' ']);
+  const scrolls=event=>{
+    if(event.type==='pointerdown' && event.target!==messages || event.type==='keydown' && !keys.has(event.key))return;
+    reader=true;
+  },tapped=()=>{reader=false;};
   const scrolled=()=>{
     // A growing window or shrinking content can also lower the position. Only a reader does this.
     const now=size(),up=now.top<last.top && now.height>=last.height && now.view<=last.view;last=now;
     if(up && reader && !busy && now.top<near() && active())void run();
   };
-  const inputs=['wheel','touchstart','pointerdown','keydown'];
-  for(const name of inputs)messages.addEventListener(name,touched,{passive:true});
-  messages.addEventListener('scroll',scrolled,{passive:true});
+  // On the chat itself a press is a drag of its scroll bar.
+  const inputs=['wheel','touchmove','pointerdown','keydown'];
+  for(const name of inputs)messages.addEventListener(name,scrolls,{passive:true});
+  messages.addEventListener('click',tapped,true);messages.addEventListener('scroll',scrolled,{passive:true});
   return {
     // After a failure only the reader starts again, with the button.
     resume(){stopped=false;last=size();},
-    destroy(){disposed=true;for(const name of inputs)messages.removeEventListener(name,touched);messages.removeEventListener('scroll',scrolled);}
+    destroy(){
+      disposed=true;for(const name of inputs)messages.removeEventListener(name,scrolls);
+      messages.removeEventListener('click',tapped,true);messages.removeEventListener('scroll',scrolled);
+    }
   };
 }
