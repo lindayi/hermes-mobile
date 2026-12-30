@@ -317,7 +317,7 @@ class NotificationService:
         return {'endpoint': endpoint, 'keys': {'p256dh': keys['p256dh'], 'auth': keys['auth']},
                 'expirationTime': subscription.get('expirationTime')}
 
-    def subscribe(self, user_id, device_id, subscription):
+    def subscribe(self, user_id, device_id, subscription, *, _authorize=None):
         if not user_id or not device_id:
             raise ValueError('User and device required')
         valid = self._validate_subscription(subscription)
@@ -325,31 +325,39 @@ class NotificationService:
             raise ValueError('Subscription expired')
         if self.session_validator and not self.session_validator(user_id, device_id):
             raise PermissionError('Inactive or foreign device')
+        # The request may wait for the writer, so its session is checked again and
+        # held through the commit. Lock order is notification -> auth.
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
-            existing = db.execute('SELECT * FROM subscriptions WHERE endpoint=?',
-                                  (valid['endpoint'],)).fetchone()
-            if existing and existing['user_id'] != user_id:
-                raise PermissionError('Subscription belongs to another user')
-            retired_key = (self._endpoint_hash(valid['endpoint']), user_id)
-            previous = existing or db.execute(
-                'SELECT device_id FROM retired_subscriptions WHERE endpoint_hash=? AND user_id=?',
-                retired_key).fetchone()
-            carried = None
-            if previous and previous['device_id'] != device_id:
-                # Same browser, new sign-in. Its choices follow it unless this
-                # session already saved its own.
-                carried = db.execute('''INSERT INTO push_preferences
-                    SELECT user_id,?,payload FROM push_preferences WHERE user_id=? AND device_id=?
-                    ON CONFLICT(user_id,device_id) DO NOTHING''',
-                    (device_id, user_id, previous['device_id'])).rowcount
-            db.execute('DELETE FROM retired_subscriptions WHERE endpoint_hash=? AND user_id=?', retired_key)
-            db.execute('''INSERT INTO subscriptions VALUES(?,?,?,?) ON CONFLICT(endpoint)
-                DO UPDATE SET device_id=excluded.device_id,subscription=excluded.subscription''',
-                       (valid['endpoint'], user_id, device_id, json.dumps(valid)))
-            result = {'endpoint': valid['endpoint']}
-            if carried:
-                result['preferences'] = self._preferences(db, user_id, device_id)
+            with _authorize() if _authorize else nullcontext():
+                result = self._register(db, user_id, device_id, valid)
+                db.commit()
+        return result
+
+    def _register(self, db, user_id, device_id, valid):
+        existing = db.execute('SELECT * FROM subscriptions WHERE endpoint=?',
+                              (valid['endpoint'],)).fetchone()
+        if existing and existing['user_id'] != user_id:
+            raise PermissionError('Subscription belongs to another user')
+        retired_key = (self._endpoint_hash(valid['endpoint']), user_id)
+        previous = existing or db.execute(
+            'SELECT device_id FROM retired_subscriptions WHERE endpoint_hash=? AND user_id=?',
+            retired_key).fetchone()
+        carried = None
+        if previous and previous['device_id'] != device_id:
+            # Same browser, new sign-in. Its choices follow it unless this
+            # session already saved its own.
+            carried = db.execute('''INSERT INTO push_preferences
+                SELECT user_id,?,payload FROM push_preferences WHERE user_id=? AND device_id=?
+                ON CONFLICT(user_id,device_id) DO NOTHING''',
+                (device_id, user_id, previous['device_id'])).rowcount
+        db.execute('DELETE FROM retired_subscriptions WHERE endpoint_hash=? AND user_id=?', retired_key)
+        db.execute('''INSERT INTO subscriptions VALUES(?,?,?,?) ON CONFLICT(endpoint)
+            DO UPDATE SET device_id=excluded.device_id,subscription=excluded.subscription''',
+                   (valid['endpoint'], user_id, device_id, json.dumps(valid)))
+        result = {'endpoint': valid['endpoint']}
+        if carried:
+            result['preferences'] = self._preferences(db, user_id, device_id)
         return result
 
     @staticmethod
@@ -860,7 +868,8 @@ def build_notifications_router(service, auth_service):
                   user=Depends(auth_service.require_user)):
         auth_service.require_mutation(request, user)
         try:
-            return service.subscribe(user['id'], user['session_id'], subscription)
+            return service.subscribe(user['id'], user['session_id'], subscription,
+                                     _authorize=lambda: auth_service.authorized_transaction(user))
         except ValueError as exc:
             raise HTTPException(400, 'Invalid push subscription') from exc
         except PermissionError as exc:

@@ -90,6 +90,32 @@ def test_renewal_still_needs_csrf_and_a_live_session(app):
     assert app.client.post(BASE + '/push/subscriptions', json=subscription()).status_code == 401
 
 
+def test_a_session_revoked_while_it_waits_cannot_overwrite_a_newer_registration(app):
+    from fastapi.testclient import TestClient
+    from test_auth import ORIGIN
+    newer = TestClient(app.client.app, base_url=ORIGIN)
+    newer.headers['Origin'] = ORIGIN
+    newer.headers['X-CSRF-Token'] = login(newer, app.authenticator).json()['csrf_token']
+    auth_validator, raced = app.service.session_validator, []
+
+    def validator(user, device):
+        active = auth_validator(user, device)
+        if not raced:  # The older request passed its check and now waits for the writer.
+            raced.append(device)
+            assert newer.post(BASE + '/push/subscriptions', json=subscription()).status_code == 201
+            assert app.client.post(BASE + '/auth/logout').status_code < 300
+        return active
+
+    app.service.session_validator = validator
+    stale = app.client.post(BASE + '/push/subscriptions', json=subscription())
+    assert raced and stale.status_code == 401
+    [(user, device)] = holders(app.service)
+    assert (user, device != raced[0]) == (app.user, True)
+    app.service.ingest(app.user, 'after', 'Done', 'Finished', category='completion')
+    assert app.service.flush()['pruned'] == 0
+    assert len(app.sent) == 1 and holders(app.service) == [(user, device)]
+
+
 def test_new_session_takes_over_an_endpoint_the_old_session_still_holds(local):
     service = local.service
     service.subscribe('alice', 'old', subscription())
