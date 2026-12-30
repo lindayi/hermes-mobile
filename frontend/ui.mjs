@@ -2845,7 +2845,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // The finished answer reads the same as it does after reopening the chat.
     const showAnswer=text=>{
       answer=text;deltaChunks=[];heldBlank=[];snapshotText='';
-      output.replaceChildren(...renderMarkdown(doc,text).childNodes);output.classList.add('markdown');
+      // Moved one by one: an answer can hold more blocks than a call takes arguments.
+      const rendered=renderMarkdown(doc,text);output.replaceChildren();
+      while(rendered.firstChild)output.append(rendered.firstChild);
+      output.classList.add('markdown');
       answerCopy?.remove();answerCopy=text.trim()?copyButton(text):null;
       if(answerCopy)article.querySelector(':scope > .message-author').append(answerCopy);
     };
