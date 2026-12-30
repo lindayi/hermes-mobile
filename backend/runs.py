@@ -419,17 +419,35 @@ class RunJournal:
             replay.append(event)
         return replay
 
+    @staticmethod
+    def _approval_steps(connection, run_id):
+        """Where the run asked for each approval. Identity only, never the action."""
+        steps = {}
+        for row in connection.execute(
+                "SELECT id,data FROM events WHERE run_id=? AND name='approval' ORDER BY id", (run_id,)):
+            try:
+                data = json.loads(row['data'])
+            except (TypeError, ValueError):
+                continue
+            approval_id = data.get('id') if isinstance(data, dict) else None
+            if (not isinstance(approval_id, str) or not 0 < len(approval_id) <= 200
+                    or data.get('run_id', run_id) != run_id):
+                continue
+            steps.setdefault(approval_id, {'id': row['id'], 'approval_id': approval_id})
+        return list(steps.values())
+
     def snapshot_state(self, user_id, profile, session_id):
         """Owned admissions and latest tool replay share one read transaction."""
         with closing(self.connect()) as c:
             c.execute('BEGIN')
             self._require_session(c, user_id, profile, session_id)
             _, rows = self._related_runs(c, profile, session_id, user_id)
-            replay_events, event_cursor = [], 0
+            replay_events, approval_steps, event_cursor = [], [], 0
             if rows:
                 event_cursor = c.execute('SELECT COALESCE(MAX(id),0) FROM events WHERE run_id=?',
                                          (rows[-1]['id'],)).fetchone()[0]
                 replay_events = self._replay_events(c, rows[-1]['id'])
+                approval_steps = self._approval_steps(c, rows[-1]['id'])
             prior_replays = {}
             attachments_by_run = {}
             if rows and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachments'").fetchone():
@@ -461,7 +479,7 @@ class RunJournal:
             if run['id'] in prior_replays:
                 entries[-1]['replay_events'] = prior_replays[run['id']]
         return dict(entries[-1] if entries else {'run': None, 'anchor': None},
-                    prior=entries[:-1], replay_events=replay_events, event_cursor=event_cursor,
+                    prior=entries[:-1], replay_events=replay_events, approval_steps=approval_steps, event_cursor=event_cursor,
                     tool_events=[event for event in replay_events if event['name'] == 'tool'])
 
     def set_upstream(self, user_id, run_id, upstream_id):

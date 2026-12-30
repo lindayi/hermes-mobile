@@ -1384,7 +1384,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       unplacedApprovals=null,approvalHistoryNotice=null,
       approvalTargetHistoryReady=notificationTarget?.kind!=='approval',approvalTargetReaderBaseline=null,
       approvalTargetReaderMoved=false,approvalTargetFocusInProgress=false;
-    const approvalAnchor=item=>historyAnchors().get(approvalHistoryKey(item.run_id,session.id));
+    // The live answer owns the steps of its run. The user's message only stands
+    // in for a saved turn, whose steps carry no approval position.
+    const liveApprovalRun=item=>[...messages.querySelectorAll('.live-message')].findLast(node=>node.placeApproval && node.dataset.historyRun===item.run_id);
+    const approvalAnchor=item=>liveApprovalRun(item) || historyAnchors().get(approvalHistoryKey(item.run_id,session.id));
     const unplacedApprovalItems=()=>[...approvalCards.keys()].map(key=>approvalItems.get(key))
       .filter(item=>item && !approvalAnchor(item)?.isConnected);
     const showApprovalHistory=()=>{
@@ -1448,13 +1451,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       return approvalHistoryLoading;
     };
     const placeApprovalCard=(card,item)=>{
+      const live=liveApprovalRun(item);
+      if(live){live.placeApproval(card,item);showApprovalHistory();return;}
       let index=historyAnchors(),key=approvalHistoryKey(item.run_id,session.id),anchor=index.get(key);
       if(anchor && !anchor.isConnected){
         approvalHistoryAnchors=null;index=historyAnchors();anchor=index.get(key);
       }
-      if(anchor?.matches('.live-message')){
-        if(card.parentNode!==anchor || card!==anchor.lastElementChild)anchor.append(card);
-      }else if(anchor){
+      if(anchor){
         if(card.parentNode!==anchor.parentNode || card.previousElementSibling!==anchor)anchor.after(card);
       }else{
         if(!unplacedApprovals){
@@ -2707,7 +2710,6 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const sessionId=run.session_id || state.session.id;
     const atTail=()=>messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
     const followTail=()=>initialRestore.follow?.() ?? atTail();
-    approvalState?.run(run.id,sessionId);
     composerAction.attach?.(run);
     storage.set(key(`run:${sessionId}`),run.id,true);
     const status=h('span',{role:'status','aria-hidden':'true'},run.status || 'submitted');
@@ -2998,6 +3000,32 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         return null;
       }
     };
+    // An approval belongs at the step that asked for it. Its event marks that
+    // step; a card found first by a status read takes the current step.
+    const approvalSteps=new Map();
+    const insertApproval=(card,place)=>{
+      const follow=followTail(),focused=card.contains(doc.activeElement)?doc.activeElement:null;
+      place();
+      if(focused && doc.activeElement!==focused)focused.focus({preventScroll:true});
+      if(follow)messages.scrollTop=messages.scrollHeight;
+    };
+    const endStep=()=>{if(article.dataset.historyFinal!=='true')flushPublic();splitTools=true;};
+    const markApproval=id=>{
+      if(typeof id!=='string' || !id || approvalSteps.has(id))return;
+      const step=doc.createComment('approval'),card=[...article.children].find(node=>node.dataset.approvalId===id);
+      approvalSteps.set(id,step);
+      let next=card?.nextElementSibling;while(next?.matches('.approval-card'))next=next.nextElementSibling;
+      // Nothing happened since the card took this step, so it need not move.
+      if(card && next===output && !output.textContent.trim()){card.after(step);return;}
+      endStep();output.before(step);
+      if(card)insertApproval(card,()=>step.after(card));
+    };
+    article.placeApproval=(card,item)=>{
+      if(card.parentNode===article)return;
+      const step=approvalSteps.get(item.id);
+      if(step)insertApproval(card,()=>step.after(card));
+      else insertApproval(card,()=>{endStep();output.before(card);});
+    };
     article.backgroundPlaced=()=>{tools=[...article.children].filter(node=>node.matches('.tool-activity')).at(-1) || tools;splitTools=output.previousElementSibling!==tools;};
     article.prepareBackground=(time,fresh)=>{
       const crossing=Number.isFinite(time) && deltaChunks.some(chunk=>Number.isFinite(chunk.observed_at) && chunk.observed_at<=time) && deltaChunks.some(chunk=>Number.isFinite(chunk.observed_at) && chunk.observed_at>time);
@@ -3044,8 +3072,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     const seeded=replay?.run_id===run.id && Array.isArray(replay.events) && Number.isSafeInteger(replay.cursor) && replay.cursor>=0;
     const replayCursor=seeded?replay.cursor:0;
+    const steps=seeded && Array.isArray(replay.approval_steps)?replay.approval_steps.filter(step=>Number.isSafeInteger(step?.id) && step.id>0 && step.id<=replayCursor):[];
+    const markApprovalsBefore=id=>{while(steps.length && steps[0].id<id)markApproval(steps.shift().approval_id);};
     if(seeded)for(const event of replay.events){
       if(!Number.isSafeInteger(event.id) || event.id<=0 || event.id>replayCursor || !event.data || typeof event.data!=='object')continue;
+      markApprovalsBefore(event.id);
       const data={...event.data,observed_at:event.observed_at};
       if(event.name==='tool')renderTool(data);
       else if(event.name==='commentary')renderCommentary(data);
@@ -3053,8 +3084,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       else if(event.name==='steering')composerAction.receive?.(event.data,true);
       else if(event.name==='clarification')renderClarification({...event.data,observed_at:event.observed_at});
     }
+    markApprovalsBefore(Infinity);
     seeding=false;
     if(seeded)for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);
+    approvalState?.run(run.id,sessionId);
     const apply=current=>{
       const statusChanged=current.status && current.status!==currentStatus;
       if(statusChanged)clarificationRevision++;
@@ -3186,7 +3219,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     on('commentary',renderCommentary);
     on('delta',renderDelta);
     on('tool',renderTool);
-    on('approval',data=>{if(!approvalState?.event(data,run.id,sessionId))return;apply({status:'waiting_for_approval'});connection?.run('waiting_for_approval');status.textContent='Waiting for approval';if(data.id || data.request_id)void approvalState.reconcile();});
+    on('approval',data=>{
+      if(data.run_id===undefined || data.run_id===run.id)markApproval(data.id);
+      if(!approvalState?.event(data,run.id,sessionId))return;
+      apply({status:'waiting_for_approval'});connection?.run('waiting_for_approval');status.textContent='Waiting for approval';if(data.id || data.request_id)void approvalState.reconcile();
+    });
     on('clarification',data=>{
       if(data.run_id!==run.id || data.session_id!==sessionId
           || !Number.isFinite(data.updated_at))return;
