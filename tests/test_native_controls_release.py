@@ -978,7 +978,7 @@ def test_authorized_controls_delta_allowed_but_legacy_still_protected(tmp_path, 
 
 
 @pytest.fixture
-def photo_transition(tmp_path, monkeypatch):
+def photo_transition(request, tmp_path, monkeypatch):
     """Real transaction and lock bytes; synthetic process/artifact boundaries only."""
     import hashlib
     import subprocess
@@ -998,7 +998,7 @@ def photo_transition(tmp_path, monkeypatch):
     # Never consult the real systemd, /proc, installed bridge, or native Python.
     runtime = tmp_path / 'bridge-venv/bin'
     runtime.mkdir(parents=True)
-    python = runtime / 'python'
+    python = runtime / getattr(request, 'param', 'python')
     python.symlink_to(sys.executable)
     uvicorn = runtime / 'uvicorn'
     uvicorn.write_text('#!' + str(python) + '\n')
@@ -1054,6 +1054,7 @@ def photo_transition(tmp_path, monkeypatch):
     return paths, old, journal, dropin, events, args
 
 
+@pytest.mark.parametrize('photo_transition', ['python', 'python3.14'], indirect=True)
 def test_photo_lock_transition_uses_bridge_interpreter_before_admission(photo_transition):
     paths, old, journal, dropin, events, args = photo_transition
     stage = release.deploy(paths, **args)
@@ -1067,6 +1068,14 @@ def test_photo_lock_transition_uses_bridge_interpreter_before_admission(photo_tr
     assert json.loads((paths.state / 'status.json').read_text())['status'] == 'succeeded'
     with journal.connect() as db:
         assert not db.execute('SELECT 1 FROM deployment_gate').fetchall()
+
+
+@pytest.mark.parametrize('photo_transition', ['python3.99'], indirect=True)
+def test_photo_lock_transition_rejects_an_unknown_interpreter_name(photo_transition):
+    paths, old, journal, dropin, events, args = photo_transition
+    with pytest.raises(RuntimeError, match='dependency verification failed'):
+        release.deploy(paths, **args)
+    assert_photo_preflight_unchanged(photo_transition)
 
 
 def assert_photo_preflight_unchanged(photo_transition):

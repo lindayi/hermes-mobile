@@ -26,7 +26,7 @@ HERMES_TEST_PYTHON="${HERMES_TEST_PYTHON:-$PWD/.venv/bin/python}" \
   python3 scripts/test.py browser -- tests/browser/example.spec.mjs
 ```
 
-For a fresh local checkout, use Python 3.12, Node 22, and the committed locks:
+For a fresh local checkout, use Python 3.14, Node 22, and the committed locks:
 
 ```sh
 python3 -m venv .venv

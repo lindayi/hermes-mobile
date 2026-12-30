@@ -204,7 +204,7 @@ def test_copilot_setup_is_pinned_minimal_and_never_runs_tests():
     assert checkout['with']['persist-credentials'] == 'false'
     assert any(action.startswith('actions/setup-python@') for action in actions)
     assert any(action.startswith('actions/setup-node@') for action in actions)
-    assert job['steps'][1]['with']['python-version'] == '3.12'
+    assert job['steps'][1]['with']['python-version'] == '3.14'
     assert job['steps'][2]['with']['node-version'] == '22'
     assert job['steps'][2]['with']['cache-dependency-path'] == 'package-lock.json'
 

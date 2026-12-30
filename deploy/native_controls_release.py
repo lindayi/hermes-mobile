@@ -409,7 +409,7 @@ def require_bridge_photo_dependency(root, *, run):
         with BRIDGE_UVICORN.open('rb') as launcher:
             shebang = launcher.readline(4096).rstrip(b'\n')
         if (not python.is_absolute() or python.parent != BRIDGE_UVICORN.parent
-                or python.name not in ('python', 'python3', 'python3.12')
+                or python.name not in ('python', 'python3', 'python3.12', 'python3.14')
                 or command != [os.fsencode(arg) for arg in expected] + [b'']
                 or shebang != b'#!' + os.fsencode(python)
                 or proc.stat().st_uid != os.getuid()

@@ -26,7 +26,7 @@ only isolated temporary fixtures were exercised. Do not run these commands for
    alongside this service. This service is the member's only scheduler.
 
 Run commands from `/home/lindayi/projects/hermes-mobile`. App-only preparation
-uses `.venv/bin/python` (Python 3.12); actual native verification and service use
+uses `.venv/bin/python` (Python 3.14); actual native verification and service use
 `/usr/local/lib/hermes-agent/venv/bin/python` and its installed native SDK.
 `CONFIG` is the existing private mobile application JSON, not a Hermes YAML file.
 Both `MEMBER_ID` and `PROFILE` must be explicitly selected by the operator.
