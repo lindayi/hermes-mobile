@@ -1,5 +1,6 @@
 """Durable, user-owned inbox and Web Push delivery (separate private SQLite)."""
 import base64
+import hashlib
 import hmac
 import json
 import math
@@ -108,6 +109,11 @@ class NotificationService:
             db.execute('''CREATE TABLE IF NOT EXISTS push_preferences (
                 user_id TEXT NOT NULL, device_id TEXT NOT NULL, payload TEXT NOT NULL,
                 PRIMARY KEY(user_id,device_id))''')
+            # Which session last held a pruned browser endpoint, so the same
+            # user's next sign-in there keeps that browser's preferences.
+            db.execute('''CREATE TABLE IF NOT EXISTS retired_subscriptions (
+                endpoint_hash TEXT NOT NULL, user_id TEXT NOT NULL, device_id TEXT NOT NULL,
+                PRIMARY KEY(endpoint_hash,user_id))''')
             db.execute('''CREATE TABLE IF NOT EXISTS push_presence (
                 user_id TEXT NOT NULL, device_id TEXT NOT NULL, client_id TEXT NOT NULL,
                 session_id TEXT, visible INTEGER NOT NULL, sequence INTEGER NOT NULL,
@@ -323,11 +329,41 @@ class NotificationService:
             db.execute('BEGIN IMMEDIATE')
             existing = db.execute('SELECT * FROM subscriptions WHERE endpoint=?',
                                   (valid['endpoint'],)).fetchone()
-            if existing and (existing['user_id'] != user_id or existing['device_id'] != device_id):
-                raise PermissionError('Subscription belongs to another device')
-            db.execute('INSERT INTO subscriptions VALUES(?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription',
+            if existing and existing['user_id'] != user_id:
+                raise PermissionError('Subscription belongs to another user')
+            retired_key = (self._endpoint_hash(valid['endpoint']), user_id)
+            previous = existing or db.execute(
+                'SELECT device_id FROM retired_subscriptions WHERE endpoint_hash=? AND user_id=?',
+                retired_key).fetchone()
+            carried = None
+            if previous and previous['device_id'] != device_id:
+                # Same browser, new sign-in. Its choices follow it unless this
+                # session already saved its own.
+                carried = db.execute('''INSERT INTO push_preferences
+                    SELECT user_id,?,payload FROM push_preferences WHERE user_id=? AND device_id=?
+                    ON CONFLICT(user_id,device_id) DO NOTHING''',
+                    (device_id, user_id, previous['device_id'])).rowcount
+            db.execute('DELETE FROM retired_subscriptions WHERE endpoint_hash=? AND user_id=?', retired_key)
+            db.execute('''INSERT INTO subscriptions VALUES(?,?,?,?) ON CONFLICT(endpoint)
+                DO UPDATE SET device_id=excluded.device_id,subscription=excluded.subscription''',
                        (valid['endpoint'], user_id, device_id, json.dumps(valid)))
-        return {'endpoint': valid['endpoint']}
+            result = {'endpoint': valid['endpoint']}
+            if carried:
+                result['preferences'] = self._preferences(db, user_id, device_id)
+        return result
+
+    @staticmethod
+    def _endpoint_hash(endpoint):
+        return hashlib.sha256(endpoint.encode()).hexdigest()
+
+    def _prune_inactive(self, db, sub):
+        """Remove a dead session's registration unless a newer sign-in has taken it over."""
+        removed = db.execute('DELETE FROM subscriptions WHERE endpoint=? AND user_id=? AND device_id=?',
+                             (sub['endpoint'], sub['user_id'], sub['device_id'])).rowcount
+        if removed:
+            db.execute('INSERT OR REPLACE INTO retired_subscriptions VALUES(?,?,?)',
+                       (self._endpoint_hash(sub['endpoint']), sub['user_id'], sub['device_id']))
+        return removed
 
     def unsubscribe(self, user_id, device_id, endpoint):
         with self._db() as db:
@@ -434,7 +470,7 @@ class NotificationService:
                     expiration = json.loads(sub['subscription']).get('expirationTime')
                     if ((expiration is not None and expiration <= self.clock() * 1000) or
                             not self.session_validator(sub['user_id'], sub['device_id'])):
-                        result['pruned'] += db.execute('DELETE FROM subscriptions WHERE endpoint=?', (sub['endpoint'],)).rowcount
+                        result['pruned'] += self._prune_inactive(db, sub)
         if not self.vapid_private_key or not self.vapid_public_key or not self.session_validator:
             return {**result, 'status': 'unavailable', 'reason': 'Push or session validation not configured'}
         with self._db() as db:
@@ -449,13 +485,16 @@ class NotificationService:
                 # notification writer while invoking it. Re-read local policy
                 # after it returns so a read/dismiss racing validation wins.
                 if not self.session_validator(row['user_id'], row['device_id']):
-                    db.execute('DELETE FROM subscriptions WHERE endpoint=?', (row['endpoint'],))
-                    result['pruned'] += 1
+                    result['pruned'] += self._prune_inactive(db, row)
                     db.commit()
                     continue
                 # Serialize the local policy snapshot and claim with settings,
                 # reads and presence writes. Never hold a DB lock over transport.
                 db.execute('BEGIN IMMEDIATE')
+                if not db.execute('SELECT 1 FROM subscriptions WHERE endpoint=? AND user_id=? AND device_id=?',
+                                  (row['endpoint'], row['user_id'], row['device_id'])).fetchone():
+                    db.commit()
+                    continue  # A new sign-in took this browser over; its next pass sends.
                 if row['expires_at'] <= self.clock():
                     result['expired'] += db.execute('DELETE FROM outbox WHERE id=? AND expires_at<=?',
                                                     (row['id'], self.clock())).rowcount
@@ -485,7 +524,7 @@ class NotificationService:
                 guard = self.device_claim_guard
                 with guard(row['user_id'], row['device_id']) if guard else nullcontext(True) as active:
                     if not active:
-                        result['pruned'] += db.execute('DELETE FROM subscriptions WHERE endpoint=?', (row['endpoint'],)).rowcount
+                        result['pruned'] += self._prune_inactive(db, row)
                         db.commit()
                         continue
                     claimed = db.execute('''UPDATE outbox SET status='policy_sending',attempts=attempts+1,next_attempt_at=?
