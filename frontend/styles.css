@@ -8,7 +8,7 @@
 .photo-input[hidden]{display:none!important}
 .photo-tray{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.photo-preview{position:relative;width:84px;height:84px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--sand)}
 .photo-preview img{width:100%;height:100%;object-fit:cover}.photo-preview .photo-remove{position:absolute;right:2px;top:2px;min-width:44px;min-height:44px;padding:4px;background:var(--surface);font-size:11px}
-.photo-status{margin:4px 0}.message-photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.message-photos img{width:min(100%,320px);max-height:320px;object-fit:contain;border-radius:10px;background:var(--surface)}
+.photo-status{margin:4px 0}.send-state{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:6px}.message-photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.message-photos img{width:min(100%,320px);max-height:320px;object-fit:contain;border-radius:10px;background:var(--surface)}
 .expired-photo{margin:8px 0}
 .push-preferences .push-preference{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .push-preferences .push-preference input{flex:0 0 22px;width:22px;height:22px;min-height:0;margin:0;accent-color:var(--accent)}

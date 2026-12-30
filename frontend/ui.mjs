@@ -40,7 +40,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   let content, nav, routeVersion = 0, authGeneration=0, destroyed=false;
   let stream = null, cancelTracking=null, headerState=null;
   let stopDisclosureReachability=null;
-  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, stopPushPresence=null,
+  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, currentSends=null, stopPushPresence=null,
     approvalHistoryAnchors=null;
   let pushIdentity={client_id:win.crypto.randomUUID(),sequence:0},pushIdentityKey=null,releasePushIdentity=null,pushRequest=null;
   const handledApprovals=new Set(),handledApprovalDetails=new Map(),locallyExpiredApprovals=new Set(),mountedLocallyExpiredApprovals=new Set();
@@ -107,7 +107,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   };
   function leaveConversation(){
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
-    currentModelSync=null;closeEditor?.(false);stopExtras?.();stopExtras=null;approvalState=null;
+    currentModelSync=null;currentSends=null;closeEditor?.(false);stopExtras?.();stopExtras=null;approvalState=null;
     for(const [key,record] of approvalDecisionStates)if(record.owner===state.user?.id
         && !record.dispatched && !record.needsFreshAuthority && !record.rejectedUnavailable){
       record.state.pending=false;record.state.decisionStarted=false;
@@ -119,6 +119,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function disconnect(){const cancel=cancelTracking;cancelTracking=null;cancel?.();stream?.close();stream=null;}
   const drafts = new Map();
   const attempts = new Map();
+  const inFlightSends = new Set(),photoPrompt='Please describe the attached image(s), including any visible text.';
+  // Text that was not sent goes back in front of anything typed since.
+  const unsentText=(raw,typed)=>!typed.trim()?raw:!raw.trim() || typed.trim()===raw.trim()?typed:`${raw.trimEnd()}\n\n${typed}`;
   // Identity state survives route replacement; a new row is not a new operation.
   const deletions = new Map();
   const deletionKey=(owner,id)=>JSON.stringify([owner,id]);
@@ -1013,7 +1016,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     let oldestOffset=result.offset ?? 0,loadingOlder=null;
     const turnHint=h('p',{class:'caption turn-continuation',hidden:!result.turn_boundary?.truncated},'This turn continues earlier. Load older messages to see the rest.');
     messages.prepend(turnHint);
-    let more,renderApprovals=()=>{},approvalHistoryReader=null;
+    let more,renderApprovals=()=>{},settleSavedSend=()=>{},approvalHistoryReader=null;
     const loadOlder=()=>{
       if(loadingOlder)return loadingOlder;
       if(!current() || oldestOffset<=0)return Promise.resolve(false);
@@ -1033,6 +1036,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden;
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
+        settleSavedSend(page.items);
         const olderNodes=renderPage(page.items),earliest=turnHint.nextElementSibling;
         const seam=olderNodes.at(-1);
         if(seam?.matches?.('details.tool-activity') && earliest?.matches?.('details.tool-activity')) {
@@ -1168,6 +1172,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const renderPhotoSelection=()=>{
       photoTray.replaceChildren();
       selectedPhotos.forEach((photo,index)=>{
+        if(photo.sending)return;
         const remove=button('Remove',event=>{
           if(photo.removing)return;
           photo.removing=true;
@@ -1193,7 +1198,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const preview=photo.previewUrl || photo.metadata?.url;
         photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${index+1}`}):h('span',{class:'caption'},'Photo selected'),remove));
       });
-      photoTray.hidden=!selectedPhotos.length;
+      photoTray.hidden=!photoTray.childNodes.length;
     };
     photoInput.addEventListener('change',()=>{
       const files=[...(photoInput.files || [])];
@@ -1226,6 +1231,74 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       renderPhotoSelection();
     });
     const accepted=result.run || result.last_run;
+    // A message shows as soon as it is sent. Its key links the one copy on
+    // screen to the attempt journal until the server or saved history has it.
+    const sentMessages=new Map();let openedText=textarea.value.trim(),emptyChat=null;
+    const sendState=(attempt,state)=>{
+      const node=sentMessages.get(attempt.idempotency_key);if(!node)return;
+      const retry=state==='uncertain'?button('Retry',()=>{
+        const saved=attempts.get(session.id);if(!current() || saved?.idempotency_key!==attempt.idempotency_key)return;
+        if(dispatch===submit)return action(send,()=>submit(saved));
+        inform('This message can be retried when the current run has finished.');
+      },'secondary',{'aria-label':'Retry this message'}):null;
+      node.querySelector('.send-state')?.remove();node.dataset.sendState=state;
+      node.append(h('div',{class:'send-state caption',role:'status'},h('span',{},retry?'Not confirmed. This message may already have been sent.':'Sending…'),retry));
+    };
+    const showSent=(attempt,photos,state)=>{
+      let node=sentMessages.get(attempt.idempotency_key);
+      if(!node){
+        // The journal holds only the newest attempt, so only that one can be retried.
+        for(const older of sentMessages.values())older.querySelector('.send-state button')?.remove();
+        node=renderMessage({role:'user',content:attempt.input,session_id:session.id});
+        if(photos.length)node.append(h('div',{class:'message-photos','aria-label':'Attached photos'},...photos.map(photo=>{
+          const src=photo.previewUrl || photo.metadata?.url;
+          return src?h('img',{src,alt:'Attached photo'}):h('p',{class:'caption'},'Photo attached');
+        })));
+        sentMessages.set(attempt.idempotency_key,node);
+      }
+      emptyChat=messages.querySelector('.empty') || emptyChat;emptyChat?.remove();
+      if(node!==messages.lastElementChild)messages.append(node);
+      sendState(attempt,state);
+    };
+    const withdrawSent=attempt=>{
+      sentMessages.get(attempt.idempotency_key)?.remove();sentMessages.delete(attempt.idempotency_key);
+      if(emptyChat && !messages.querySelector('.message,details,.card'))messages.append(emptyChat);
+    };
+    const savedRun=run=>[...messages.querySelectorAll('[data-turn-start=true][data-history-id]')].some(node=>node.dataset.historyRun===run.id);
+    const liveRun=run=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyRun===run.id);
+    // The copy on screen becomes the saved message, unless history already has it.
+    const settleSent=(attempt,run)=>{
+      const node=sentMessages.get(attempt.idempotency_key);if(!node)return false;
+      if(savedRun(run)){withdrawSent(attempt);return false;}
+      sentMessages.delete(attempt.idempotency_key);
+      const atBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
+      const saved=renderMessage({role:'user',content:attempt.input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments});
+      const photos=saved.querySelector('.message-photos');
+      node.querySelector('.message-author').replaceWith(saved.querySelector('.message-author'));
+      node.querySelector('.send-state')?.remove();node.querySelector('.message-photos')?.remove();if(photos)node.append(photos);
+      delete node.dataset.sendState;Object.assign(node.dataset,saved.dataset);
+      node.after(...renderReminders(run));approvalHistoryAnchors=null;
+      if(atBottom)messages.scrollTop=messages.scrollHeight;
+      return true;
+    };
+    const restoreText=(raw,onlyIfEmpty=false)=>{
+      const typed=textarea.value;
+      // Text the reader found in the box and then changed is already their choice.
+      if(!raw.trim() || typed.trim() && (onlyIfEmpty || openedText===raw.trim()))return;
+      const next=unsentText(raw,typed),shift=typed.trim()?next.length-typed.length:0,start=textarea.selectionStart+shift,end=textarea.selectionEnd+shift;
+      if(next===typed)return;
+      textarea.value=next;if(shift)textarea.setSelectionRange(start,end);
+      drafts.set(session.id,next);storage.set(draftKey,next);
+    };
+    // A reply can arrive after this chat was reopened. The open view shows it.
+    currentSends={owner:state.user?.id,sessionId:session.id,
+      uncertain(attempt,raw){sendState(attempt,'uncertain');restoreText(raw,true);},
+      rejected(attempt,raw){withdrawSent(attempt);restoreText(raw);},
+      accepted(attempt,run){
+        if(!settleSent(attempt,run))return;
+        if(!draftRevision && textarea.value.trim()===attempt.input)textarea.value='';
+        if(!sentMessages.size && !liveRun(run) && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
+      }};
     const approvalNotice=h('div',{class:'approval-notice',role:'status','aria-live':'polite',hidden:true});
     const approvalCards=new Map(),approvalItems=new Map(),approvalFinals=new Map(),approvalCardViews=new Map(),approvalActionStates=new Map(),approvalDetailReads=new Map(),
       approvalDetailEpochs=new Map();
@@ -2276,12 +2349,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       pending={...pending,attachment_ids:[],legacy_text:true};
       attempts.set(session.id,pending);storage.set(key(`attempt:${session.id}`),JSON.stringify(pending));
     }
-    if(accepted?.idempotency_key && accepted.idempotency_key===pending?.idempotency_key){
+    const savedSend=(attempt,items)=>items?.some(item=>item.role==='user' && item.kind!=='guidance' && item.idempotency_key===attempt.idempotency_key);
+    const forgetSend=attempt=>{
       attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);
-      if(textarea.value.trim()===pending.input){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
-      pending=null;
+      if(textarea.value.trim()===attempt.input){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+    };
+    if(pending?.idempotency_key && (accepted?.idempotency_key===pending.idempotency_key || savedSend(pending,result.items))){
+      forgetSend(pending);pending=null;
     }
+    settleSavedSend=items=>{
+      const attempt=attempts.get(session.id);
+      if(!attempt || !sentMessages.has(attempt.idempotency_key) || !savedSend(attempt,items))return;
+      withdrawSent(attempt);forgetSend(attempt);
+      for(const photo of selectedPhotos.filter(photo=>attempt.attachment_ids?.includes(photo.metadata?.id))){releasePreview(photo);selectedPhotos.splice(selectedPhotos.indexOf(photo),1);}
+      pendingPhotoSubmission=null;renderPhotoSelection();photoStatus.hidden=true;currentModelSync?.(state.user?.id,session.id);
+    };
     if(pending?.upload_pending===true && !Array.isArray(pending.attachment_ids)){
+      if(pending.input!==photoPrompt)restoreText(pending.input);
       // Files do not survive composer teardown; only this marker proves no run dispatch.
       attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);
       pending=null;
@@ -2296,6 +2380,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       pendingPhotoSubmission={attachmentIds:[...pending.attachment_ids],photos:[...selectedPhotos]};
       renderPhotoSelection();
+    }
+    if(pending?.idempotency_key && pending.input){
+      attempts.set(session.id,pending);
+      showSent(pending,selectedPhotos,inFlightSends.has(pending.idempotency_key)?'sending':'uncertain');
     }
     let draftRevision=0;
     textarea.addEventListener('input',()=>{if(version!==routeVersion)return;draftRevision++;drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);});
@@ -2384,9 +2472,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const modelObserver=new win.MutationObserver(syncModelLock);modelObserver.observe(send,{attributes:true,attributeFilter:['disabled','data-state']});syncModelLock();
     win.addEventListener('focus',refreshSteering);
     const previousExtras=stopExtras;stopExtras=()=>{steeringRun=null;clearPhotos();win.removeEventListener('focus',refreshSteering);modelObserver.disconnect();modelControls.destroy();previousExtras?.();};
-    async function submit() {
-      if(!textarea.value.trim() && !selectedPhotos.length)return;
-      const input=textarea.value.trim() || 'Please describe the attached image(s), including any visible text.';
+    async function submit(retry=null) {
+      if(!retry && !textarea.value.trim() && !selectedPhotos.length)return;
+      const input=retry?.input || textarea.value.trim() || photoPrompt;
       let previous=attempts.get(session.id);
       try { previous ||= JSON.parse(storage.get(key(`attempt:${session.id}`))); } catch {}
       if(Array.isArray(previous?.attachment_ids)){
@@ -2407,6 +2495,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         : [...selectedPhotos];
       attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));syncModelLock();
       const owner=state.user?.id;
+      // The box empties now; the stored draft keeps the text until the outcome is known.
+      const took=!retry || textarea.value.trim()===input,raw=took?textarea.value:input===photoPrompt?'':input,submittedRevision=draftRevision;
+      if(took){if(raw.trim()){drafts.set(session.id,raw);storage.set(draftKey,raw);}textarea.value='';openedText='';}
+      const held=()=>owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key;
+      const openView=()=>owner===state.user?.id && currentSends?.owner===owner && currentSends.sessionId===session.id?currentSends:null;
+      const notSent=()=>{
+        inFlightSends.delete(attempt.idempotency_key);
+        const text=held()?raw:'',view=openView();
+        if(view)view.rejected(attempt,text);
+        else if(text.trim()){const next=unsentText(text,drafts.get(session.id) ?? '');drafts.set(session.id,next);storage.set(draftKey,next);}
+      };
+      inFlightSends.add(attempt.idempotency_key);showSent(attempt,submittedPhotos,'sending');
+      messages.scrollTop=messages.scrollHeight;
       composerAction.set('sending');connection.run('sending');const token=connection.token();
       let run,runDispatched=false;try{
         for(let index=0;index<submittedPhotos.length;index++){
@@ -2418,7 +2519,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('Photo upload response was invalid.');
           photo.metadata=metadata;
           if(!current() || !selectedPhotos.includes(photo) || photo.removing){
-            void releasePhoto(photo);
+            void releasePhoto(photo);notSent();
             if(!Array.isArray(attempt.attachment_ids) && owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
               attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
             }
@@ -2427,7 +2528,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           }
         }
         if(submittedPhotos.some(photo=>!selectedPhotos.includes(photo) || photo.removing)){
-          pendingPhotoSubmission=null;
+          pendingPhotoSubmission=null;notSent();
           if(!Array.isArray(attempt.attachment_ids) && owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
             attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
           }
@@ -2437,30 +2538,37 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           renderPhotoSelection();
           return;
         }
-        photoStatus.hidden=false;
-        photoStatus.textContent=submittedPhotos.length?'Sending message with photos…':'Sending message…';
+        // A text message says by itself that it is being sent.
+        photoStatus.hidden=!submittedPhotos.length;
+        photoStatus.textContent=submittedPhotos.length?'Sending message with photos…':'';
         const attachments=Array.isArray(attempt.attachment_ids)
           ? attempt.attachment_ids : submittedPhotos.map(photo=>photo.metadata.id);
         attempt.attachment_ids=attachments;
         delete attempt.upload_pending;
         attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));
         pendingPhotoSubmission={attachmentIds:attachments,photos:submittedPhotos};
+        for(const photo of submittedPhotos)photo.sending=true;
         renderPhotoSelection();
         const {attachment_ids: savedAttachmentIds,legacy_text: savedLegacyText,...requestAttempt}=attempt;
         runDispatched=true;
         run=await api.request('/runs',{method:'POST',body:{session_id:session.id,...requestAttempt,...(attachments.length?{attachments}:{})}});
-        connection.success(token);
+        inFlightSends.delete(attempt.idempotency_key);connection.success(token);
       }catch(error){
-        connection.failure(token);
+        connection.failure(token);for(const photo of submittedPhotos)photo.sending=false;
         // Upload errors cannot admit a run, even if the upload response was lost.
         const rejectedBeforeAdmission=!runDispatched || [400,413,422,507].includes(error.status)
           || error.status===503 && ['photos_disabled_before_admission','photos_unavailable_before_admission'].includes(error.code)
           || error.status===409 && error.code==='attachment_error';
+        // The status lines take room from the chat. A reader at the bottom keeps the bottom.
+        const followed=version===routeVersion && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
+        if(followed)(win.requestAnimationFrame || (next=>next()))(()=>{if(version===routeVersion)messages.scrollTop=messages.scrollHeight;});
         if(rejectedBeforeAdmission){
-          pendingPhotoSubmission=null;
+          pendingPhotoSubmission=null;notSent();
           if(owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
             attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
           }
+        }else{
+          inFlightSends.delete(attempt.idempotency_key);openView()?.uncertain(attempt,held()?raw:'');
         }
         if(version===routeVersion){
           photoStatus.hidden=false;
@@ -2475,19 +2583,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       photoStatus.hidden=true;photoStatus.textContent='';
       storage.set(key(`run:${session.id}`),run.id,true);
       if(attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-        if((drafts.get(session.id) ?? textarea.value).trim()===input){drafts.delete(session.id);storage.set(draftKey,null);}
-        if(textarea.value.trim()===input)textarea.value='';
+        // Only the submitted draft goes. Anything typed since then stays.
+        if(version===routeVersion?took && draftRevision===submittedRevision:(drafts.get(session.id) ?? '').trim()===input){drafts.delete(session.id);storage.set(draftKey,null);}
         attempts.delete(session.id);
         storage.set(key(`attempt:${session.id}`),null);
         syncModelLock();
       }
-      if(version!==routeVersion)return;
-      approvalHistoryAnchors=null;
-      messages.querySelector('.empty')?.remove();messages.append(renderMessage({role:'user',content:input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments}),...renderReminders(run));
+      if(version!==routeVersion){currentModelSync?.(owner,session.id);openView()?.accepted(attempt,run);return;}
+      const settled=settleSent(attempt,run);
       for(const photo of submittedPhotos){const position=selectedPhotos.indexOf(photo);if(position>=0){releasePreview(photo);selectedPhotos.splice(position,1);}}
       pendingPhotoSubmission=null;renderPhotoSelection();
-      messages.scrollTop=messages.scrollHeight;
       loadTelemetry();
+      // Saved history already shows this run and its answer.
+      if(!settled && (savedRun(run) || liveRun(run))){if(finalStates.has(run.status))storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;}
       await trackRun({...run,session_id:session.id},messages,composerAction);
     }
     const expand=button(icon('expand'),()=>{
