@@ -126,6 +126,23 @@ def test_new_session_takes_over_an_endpoint_the_old_session_still_holds(local):
     assert service.flush()['sent'] == 1
 
 
+@pytest.mark.parametrize('off', ['master', 'category'])
+def test_a_move_drops_queued_notices_the_new_session_has_turned_off(local, off):
+    service = local.service
+    service.subscribe('alice', 'old', subscription())
+    categories = service.get_preferences('alice', 'new')['categories']
+    disabled = {'enabled': False} if off == 'master' else {'categories': {**categories, 'completion': False}}
+    save(service, 'alice', 'new', **disabled)
+    service.ingest('alice', 'queued', 'Done', 'Finished before the move', category='completion')
+    service.ingest('alice', 'other', 'Approve', 'Needs a decision', category='attention')
+    service.subscribe('alice', 'new', subscription())
+    save(service, 'alice', 'new', enabled=True, categories=categories)
+    service.flush()
+    bodies = ''.join(call['data'] for call in local.sent)
+    assert 'Finished before the move' not in bodies
+    assert ('Needs a decision' in bodies) == (off == 'category')
+
+
 def test_another_users_endpoint_is_still_refused_and_left_alone(local):
     local.service.subscribe('alice', 'old', subscription())
     with pytest.raises(PermissionError):

@@ -158,16 +158,20 @@ class NotificationService:
                 prefs['revision'] += 1
                 db.execute('''INSERT INTO push_preferences VALUES(?,?,?) ON CONFLICT(user_id,device_id)
                     DO UPDATE SET payload=excluded.payload''', (user_id, device_id, json.dumps(prefs)))
-                rows = db.execute('''SELECT o.id,p.category FROM outbox o
-                    JOIN subscriptions s ON s.endpoint=o.endpoint
-                    LEFT JOIN notification_policy p ON p.inbox_id=o.inbox_id
-                    WHERE s.user_id=? AND s.device_id=? AND o.status IN ('policy_pending','policy_retry')''',
-                    (user_id, device_id)).fetchall()
-                for row in rows:
-                    if not self._category_enabled(prefs, row['category']):
-                        db.execute("UPDATE outbox SET status='suppressed',last_error='push_disabled' WHERE id=?", (row['id'],))
+                self._suppress_disabled(db, user_id, device_id, prefs)
                 db.commit()
         return prefs
+
+    def _suppress_disabled(self, db, user_id, device_id, prefs):
+        """Drop queued pushes a device has turned off, so enabling again never replays them."""
+        rows = db.execute('''SELECT o.id,p.category FROM outbox o
+            JOIN subscriptions s ON s.endpoint=o.endpoint
+            LEFT JOIN notification_policy p ON p.inbox_id=o.inbox_id
+            WHERE s.user_id=? AND s.device_id=? AND o.status IN ('policy_pending','policy_retry')''',
+            (user_id, device_id)).fetchall()
+        for row in rows:
+            if not self._category_enabled(prefs, row['category']):
+                db.execute("UPDATE outbox SET status='suppressed',last_error='push_disabled' WHERE id=?", (row['id'],))
 
     @staticmethod
     def _category_enabled(prefs, category):
@@ -355,9 +359,12 @@ class NotificationService:
         db.execute('''INSERT INTO subscriptions VALUES(?,?,?,?) ON CONFLICT(endpoint)
             DO UPDATE SET device_id=excluded.device_id,subscription=excluded.subscription''',
                    (valid['endpoint'], user_id, device_id, json.dumps(valid)))
+        prefs = self._preferences(db, user_id, device_id)
+        if previous and previous['device_id'] != device_id:
+            self._suppress_disabled(db, user_id, device_id, prefs)
         result = {'endpoint': valid['endpoint']}
         if carried:
-            result['preferences'] = self._preferences(db, user_id, device_id)
+            result['preferences'] = prefs
         return result
 
     @staticmethod
