@@ -105,3 +105,14 @@ test('a rejected message comes back in an open box',async()=>{
     assert.equal(composer.hasAttribute('data-row'),false,'the box opens for the text');
   }finally{h.end();}
 });
+
+test('no later rule drops the iPhone safe area from the chat header or the bottom tabs',async()=>{
+  const {readFile}=await import('node:fs/promises'),css=(await readFile(new URL('../../frontend/styles.css',import.meta.url),'utf8')).replace(/\/\*[\s\S]*?\*\//g,'')
+    // Phone rules only. On a wide screen the tabs are a side column.
+    .replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g,'');
+  const last=(selector,property)=>[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([,names])=>names.split(',').some(name=>name.trim()===selector))
+    .flatMap(([,,body])=>body.split(';')).map(rule=>rule.trim()).filter(rule=>property.test(rule)).at(-1);
+  assert.match(last('.conversation-head',/^padding(-top|-block)?:/),/safe-area-inset-top/);
+  assert.match(last('.conversation-head',/^(min-)?height:(?!auto)/),/safe-area-inset-top/);
+  assert.match(last('.bottom-nav',/^padding(-bottom|-block)?:/),/safe-area-inset-bottom/);
+});

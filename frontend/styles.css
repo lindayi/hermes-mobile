@@ -333,4 +333,4 @@ button{font-size:var(--m)}
 .settings-grid>.card.stack{gap:10px;align-items:flex-start;justify-items:start}.settings-grid>.card.stack>*{margin-block:0}.settings-grid .push-master{width:100%}
 /* A connection or failure word goes under the title, so it never takes the title's width. */
 .conversation-title{flex-direction:column;align-items:flex-start;justify-content:center;gap:0}.conversation-title h1{max-width:100%}.conversation-title .conversation-status{margin:0;max-width:100%;text-align:left}
-.conversation-head{height:auto;min-height:56px;padding-block:4px}
+.conversation-head{height:auto;min-height:calc(56px + env(safe-area-inset-top));padding-top:calc(4px + env(safe-area-inset-top));padding-bottom:4px}
