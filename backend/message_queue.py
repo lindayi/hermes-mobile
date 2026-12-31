@@ -69,6 +69,12 @@ class MessageQueue:
                 created_at REAL NOT NULL, updated_at REAL NOT NULL,
                 UNIQUE(user_id,request_key))''')
             c.execute('CREATE INDEX IF NOT EXISTS message_queue_order ON message_queue_items(queue_id,state,position)')
+            # Older code records a deletion without knowing about queues.
+            self._delete(c, [row['id'] for row in c.execute('''SELECT id FROM message_queues q WHERE EXISTS(
+                SELECT 1 FROM session_deletions d WHERE d.user_id=q.user_id AND d.profile=q.profile
+                AND d.session_id=q.session_id AND d.state='deleted') OR q.hold='deleting' AND EXISTS(
+                SELECT 1 FROM session_deletion_operations o WHERE o.user_id=q.user_id AND o.profile=q.profile
+                AND o.operation_id=q.hold_ref AND o.state='deleted')''')])
 
     # -- identity ---------------------------------------------------------
 
@@ -100,11 +106,12 @@ class MessageQueue:
         return same
 
     def _find(self, c, user, session_id):
+        exact = c.execute('SELECT * FROM message_queues WHERE user_id=? AND profile=? AND session_id=?',
+                          (user['id'], user['profile'], session_id)).fetchone()
+        if exact is not None:
+            return exact
         rows = c.execute('SELECT * FROM message_queues WHERE user_id=? AND profile=? ORDER BY updated_at DESC',
                          (user['id'], user['profile'])).fetchall()
-        exact = next((row for row in rows if row['session_id'] == session_id), None)
-        if exact is not None or not rows:
-            return exact
         same = self._same_chat(c, user['profile'], session_id)
         return next((row for row in rows if same(row['session_id'])), None)
 
@@ -261,18 +268,18 @@ class MessageQueue:
             self.journal._require_session(c, user['id'], user['profile'], session_id)
             existing = c.execute('SELECT * FROM message_queue_items WHERE user_id=? AND request_key=?',
                                  (user['id'], key)).fetchone()
-            queue = self._find(c, user, session_id)
             if existing is not None:
                 if existing['request_digest'] != digest:
                     raise RunConflict('Idempotency key already used for another queued message')
-                return self._view(c, user, session_id, queue)
+                return self._view(c, user, session_id, self._find(c, user, session_id))
+            self._prune(c, user, now)
+            queue = self._find(c, user, session_id)
             if queue is not None and queue['hold'] == 'deleting':
                 raise RunConflict('This chat is being deleted')
             waiting = self._items(c, queue['id']) if queue is not None else []
             if len(waiting) >= LIMIT:
                 raise RunConflict(f'The queue is full. A chat can hold {LIMIT} queued messages.')
             if queue is None:
-                self._prune(c, user, now)
                 # Starting at the clock keeps revisions rising if a pruned queue returns.
                 c.execute('INSERT INTO message_queues VALUES(?,?,?,?,?,?,?,?,?,?)',
                           (uuid.uuid4().hex, user['id'], user['profile'], session_id, int(now * 1000),
@@ -573,16 +580,23 @@ class MessageQueue:
             return
         rows = c.execute('SELECT id,session_id FROM message_queues WHERE user_id=? AND profile=?',
                          (user_id, profile)).fetchall()
-        if not rows:
-            return
+        others = {row['session_id'] for row in rows} - set(aliases)
         known = {}
-        if roots is not None:
+        if others and roots is not None:
             try:
-                known = roots({session_id} | {row['session_id'] for row in rows})
-            except ValueError as exc:
-                raise RunConflict('Queued messages could not be checked, so the chat was not deleted') from exc
+                known = roots({session_id} | others)
+            except ValueError:
+                try:
+                    known = roots({session_id})
+                except ValueError as exc:
+                    raise RunConflict('Queued messages could not be checked, so the chat was not deleted') from exc
+                for sid in others:
+                    try:
+                        known.update(roots({sid}))
+                    except ValueError:
+                        pass    # Not this chat, or its clear lineage would pass here. The receipt still counts.
         for row in rows:
-            if row['session_id'] in aliases or known and known[row['session_id']] == known[session_id]:
+            if row['session_id'] in aliases or known and known.get(row['session_id']) == known[session_id]:
                 MessageQueue._touch(c, row['id'], hold='deleting', hold_ref=operation_id, next_item=None)
 
     @staticmethod
@@ -593,8 +607,11 @@ class MessageQueue:
             c.execute("UPDATE message_queues SET hold='kept',hold_ref=NULL,revision=revision+1 "
                       "WHERE hold='deleting' AND hold_ref=?", (operation_id,))
             return
-        ids = [row['id'] for row in c.execute('SELECT * FROM message_queues WHERE user_id=? AND profile=?',
-                                              (user_id, profile))
-               if row['session_id'] in aliases or row['hold'] == 'deleting' and row['hold_ref'] == operation_id]
+        MessageQueue._delete(c, [
+            row['id'] for row in c.execute('SELECT * FROM message_queues WHERE user_id=? AND profile=?', (user_id, profile))
+            if row['session_id'] in aliases or row['hold'] == 'deleting' and row['hold_ref'] == operation_id])
+
+    @staticmethod
+    def _delete(c, ids):
         c.executemany('DELETE FROM message_queue_items WHERE queue_id=?', [(value,) for value in ids])
         c.executemany('DELETE FROM message_queues WHERE id=?', [(value,) for value in ids])

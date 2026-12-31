@@ -22,7 +22,8 @@ Each answers with the whole list: `items`, `revision`, `limit`, `paused`,
 latest in the chat. A lost race is 409 with a plain reason and changes nothing.
 With `key` the answer also has `receipt`: the key and the state of the message it
 was accepted for (`queued`, `sending`, `sent`, `removed`), or `null` if this chat
-has none. It stays available after the message started, for at least 30 days.
+has none. It stays available after the message started, for at least 30 days. Older
+receipts of the same user are removed whenever that user queues a message.
 
 ## Rules
 
@@ -56,7 +57,11 @@ has none. It stays available after the message started, for at least 30 days.
    an item. They never fail it.
 6. A disabled account never starts an item. Disabling waits while a start is being
    written, so it falls either before it or after it. Deleting a chat deletes its queue; a
-   refused deletion leaves it paused.
+   refused deletion leaves it paused. A queue with an unclear lineage does not block the
+   deletion of another chat: IDs known to belong to the chat count first, and the receipt
+   from Hermes afterwards. Only an unclear lineage of the chat itself refuses it. At each
+   start, queues of chats with a confirmed deletion go too, because older code records a
+   deletion without knowing about queues.
 7. The queue follows a chat through compression. Branches, delegates and resets
    are other chats.
 8. At most 20 items per chat. Text only. Text is never logged or pushed, and is

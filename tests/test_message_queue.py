@@ -1294,6 +1294,97 @@ async def test_deletion_of_a_compressed_chat_reaches_a_queue_under_its_other_id(
     assert bench.rows('SELECT * FROM message_queue_items') == []
 
 
+@pytest.mark.parametrize('state', ['deleted', 'prepared', 'native_unknown'])
+def test_a_chat_deleted_by_older_code_loses_its_queue_at_the_next_start(bench, state):
+    """Older code records a deletion and does not know about queues."""
+    queue, member = bench.runtime.queue, {'id': 'member', 'profile': 'default'}
+    for user, sid in ((USER, 'chat'), (USER, 'other'), (member, 'chat'), (USER, 'before-compression')):
+        queue.add(user, sid, f'private words of {user["id"]} in {sid}', f'key-{user["id"]}-{sid}')
+    with closing(bench.runtime.journal.connect()) as c, c:
+        c.execute('INSERT INTO session_deletion_operations VALUES(?,?,?,?,?,?)', ('op', 'owner', 'default', 'chat', state, 1))
+        c.execute('INSERT INTO session_deletions VALUES(?,?,?,?,?,?)', ('owner', 'default', 'chat', 'op', state, 1))
+        # Claimed by this code, then confirmed by the older one.
+        c.execute("UPDATE message_queues SET hold='deleting',hold_ref='op' WHERE session_id='before-compression'")
+    bench.boot()
+    left = [('member', 'chat'), ('owner', 'other')]
+    if state != 'deleted':
+        left += [('owner', 'before-compression'), ('owner', 'chat')]    # Not confirmed, so nothing is lost.
+    for table in ('message_queues', 'message_queue_items'):
+        rows = bench.rows(f'SELECT user_id,session_id FROM {table} ORDER BY user_id,session_id')
+        assert [(row['user_id'], row['session_id']) for row in rows] == sorted(left)
+
+
+def loop(bench, *ids):
+    """A lineage that proves nothing: every one of these came from the next."""
+    for sid, parent in zip(ids, (*ids[1:], ids[0])):
+        native_row(bench.catalog, sid, parent)
+        with closing(sqlite3.connect(bench.catalog.profiles['default'] / 'state.db')) as c, c:
+            c.execute("UPDATE sessions SET end_reason='compression' WHERE id=?", (sid,))
+
+
+def test_an_unclear_old_queue_does_not_block_deleting_another_chat(bench):
+    from backend.session_deletion import SessionDeletion
+    loop(bench, 'odd', 'odder')
+    native_row(bench.catalog, 'tip', 'chat')
+    with closing(sqlite3.connect(bench.catalog.profiles['default'] / 'state.db')) as c, c:
+        c.execute("UPDATE sessions SET end_reason='compression' WHERE id='chat'")
+    for sid in ('odd', 'odder', 'chat', 'other'):
+        bench.runtime.queue.add(USER, sid, 'words in ' + sid, 'key-' + sid)
+    claim = bench.runtime.claim_deletion(USER, 'tip')
+    held = lambda: {row['session_id']: row['hold'] for row in bench.rows('SELECT session_id,hold FROM message_queues')}
+    assert held() == {'odd': None, 'odder': None, 'chat': 'deleting', 'other': None}
+    # The receipt from Hermes names every chat it deleted, also one with an unclear lineage.
+    SessionDeletion(bench.runtime.journal)._outcome(USER, claim['operation_id'], 'deleted', ['tip', 'odder'])
+    assert held() == {'odd': None, 'other': None}
+    assert {row['session_id'] for row in bench.rows('SELECT session_id FROM message_queue_items')} == {'odd', 'other'}
+
+
+def test_a_chat_with_an_unclear_lineage_is_not_deleted_past_other_queues(bench):
+    loop(bench, 'odd', 'odder')
+    bench.runtime.queue.add(USER, 'odd', 'mine', 'key-odd')
+    assert bench.runtime.claim_deletion(USER, 'odd')['state'] == 'prepared', 'its own queue is certain'
+    with closing(bench.runtime.journal.connect()) as c, c:
+        for table in ('session_deletions', 'session_deletion_operations'):
+            c.execute(f'DELETE FROM {table}')
+    bench.runtime.queue.add(USER, 'other', 'maybe the same chat', 'key-other')
+    with pytest.raises(RunConflict, match='could not be checked'):
+        bench.runtime.claim_deletion(USER, 'odd')
+
+
+def test_old_receipts_go_from_a_queue_in_use_and_younger_ones_stay(bench):
+    import time
+    queue, day = bench.runtime.queue, 86400
+    for text, sid in (('old', 'chat'), ('young', 'chat'), ('waiting', 'chat'), ('old elsewhere', 'other')):
+        queue.add(USER, sid, text, 'key-' + text)
+    with closing(bench.runtime.journal.connect()) as c, c:
+        for text, days, state in (('old', 31, 'sent'), ('young', 29, 'removed'), ('waiting', 90, 'queued'), ('old elsewhere', 31, 'removed')):
+            c.execute('UPDATE message_queue_items SET updated_at=?,state=? WHERE request_key=?',
+                      (time.time() - days * day, state, 'key-' + text))
+        c.execute('UPDATE message_queues SET updated_at=?', (time.time() - 31 * day,))
+    assert [item['input'] for item in queue.add(USER, 'chat', 'new', 'key-new')['items']] == ['waiting', 'new']
+    assert [row['request_key'] for row in bench.rows('SELECT request_key FROM message_queue_items ORDER BY rowid')] == [
+        'key-young', 'key-waiting', 'key-new']
+    # A chat whose own queue was idle for as long gets a new one, with a higher revision.
+    before = queue.add(USER, 'other', 'again', 'key-again')
+    assert [item['input'] for item in before['items']] == ['again'] and before['revision'] > 1
+
+
+def test_a_known_chat_finds_its_queue_without_reading_the_others(bench):
+    queue, journal, connect, seen = bench.runtime.queue, bench.runtime.journal, bench.runtime.journal.connect, []
+    for number in range(3):
+        queue.add(USER, f'chat-{number}', 'words', f'key-{number}')
+    def traced():
+        c = connect()
+        c.set_trace_callback(seen.append)
+        return c
+    journal.connect = traced
+    assert len(queue.view(USER, 'chat-0')['items']) == 1
+    journal.connect = connect
+    with closing(connect()) as c:
+        plans = [row['detail'] for sql in seen if 'FROM message_queues' in sql for row in c.execute('EXPLAIN QUERY PLAN ' + sql)]
+    assert plans and all('session_id=?' in plan for plan in plans), plans
+
+
 @live
 async def test_queued_text_never_reaches_logs_or_events(bench):
     records = []
