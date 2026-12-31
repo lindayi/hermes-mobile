@@ -10,6 +10,7 @@ import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {messageImages,openImage} from './model-images.mjs';
 import {atBottom,keepPlace} from './reading-place.mjs';
 import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
+import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
@@ -48,7 +49,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   let content, nav, routeVersion = 0, authGeneration=0, destroyed=false;
   let stream = null, cancelTracking=null, headerState=null;
   let stopDisclosureReachability=null;
-  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, currentSends=null, openingSession=null, stopPushPresence=null,
+  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, currentSends=null, currentQueue=null, openingSession=null, stopPushPresence=null,
     approvalHistoryAnchors=null;
   let pushIdentity={client_id:win.crypto.randomUUID(),sequence:0},pushIdentityKey=null,releasePushIdentity=null,pushRequest=null;
   const handledApprovals=new Set(),handledApprovalDetails=new Map(),locallyExpiredApprovals=new Set(),mountedLocallyExpiredApprovals=new Set();
@@ -117,7 +118,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     dropCommands();
     keepView?.();keepView=null;
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
-    currentModelSync=null;currentSends=null;openingSession=null;closeEditor?.(false);reader?.close(false);closeDetails?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
+    currentModelSync=null;currentSends=null;currentQueue=null;openingSession=null;closeEditor?.(false);reader?.close(false);closeDetails?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
     for(const [key,record] of approvalDecisionStates)if(record.owner===state.user?.id
         && !record.dispatched && !record.needsFreshAuthority && !record.rejectedUnavailable){
       record.state.pending=false;record.state.decisionStarted=false;
@@ -331,7 +332,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
       sections.append(section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary')));
+    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`)||name.startsWith(`hermes:${state.user.id}:queue:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary')));
     content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
   // A push registration belongs to one sign-in. This record lives for one page
@@ -990,7 +991,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   async function completeDeletion(id,owner) {
     deletions.set(deletionKey(owner,id),'deleted');
     memory.forget(id);drafts.delete(id);draftOf.delete(id);attempts.delete(id);for(const record of sendsOf(id))endSend(record.attempt.idempotency_key);
-    for(const name of ['draft','attempt','run'])for(const persistent of [false,true])storage.set(`hermes:${owner}:${name}:${id}`,null,persistent);
+    for(const name of ['draft','attempt','queue','run'])for(const persistent of [false,true])storage.set(`hermes:${owner}:${name}:${id}`,null,persistent);
     for(const persistent of [false,true])storage.set(`hermes:${owner}:model-controls:${JSON.stringify([owner,id])}`,null,persistent);
     try{for(const name of Object.keys(win.sessionStorage)){const prefix=`hermes:${owner}:steer:`;if(name.startsWith(prefix) && name.slice(prefix.length,name.lastIndexOf(':'))===id)win.sessionStorage.removeItem(name);}}catch{}
     const sameTranscript=state.view==='chats' && content.classList.contains('conversation') && state.session?.id===id;
@@ -1515,6 +1516,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // Moving the box into the fresh composer drops focus, so note it first.
     const typing=early && doc.activeElement===textarea?[textarea.selectionStart,textarea.selectionEnd]:null;
     const selectedPhotos=[];
+    let photoSelectionChanged=null;
     const photoInput=h('input',{class:'photo-input',type:'file',hidden:true,multiple:true,accept:'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp','aria-label':'Add photos'});
     const addPhotos=button('',()=>photoInput.click(),'quiet icon-button',{'aria-label':'Add photos',title:'Add up to four JPEG, PNG, or WebP photos'});
     addPhotos.append(icon('plus'));
@@ -1554,6 +1556,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${index+1}`}):h('span',{class:'caption'},'Photo selected'),remove));
       });
       photoTray.hidden=!photoTray.childNodes.length;rowBox();
+      photoSelectionChanged?.();
     };
     // The photos of a message leave the box with it. What comes back goes before newer ones.
     const takePhotos=photos=>{for(const photo of photos)if(selectedPhotos.includes(photo))selectedPhotos.splice(selectedPhotos.indexOf(photo),1);renderPhotoSelection();};
@@ -2872,7 +2875,90 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       send.setAttribute('aria-label',label);send.title=status==='stopping'?'Stop requested':label;
       send.replaceChildren(icon('send'));
       if(supported)send.setAttribute('aria-describedby','steering-help');else send.removeAttribute('aria-describedby');
+      // A run that starts or ends can bring messages that another device queued.
+      const wasActive=runActive;runActive=active;
+      if(active && !wasActive)void queue?.refresh();
+      else if(finalStates.has(status))queue?.settle(wasActive);
+      offerQueue();
     }};
+    // Queue takes the place of the photo button, because photos cannot be queued and
+    // guidance cannot use them. Send stays where it is during a run. Between two
+    // queued messages Send would jump the line, so there Queue replaces it.
+    let queue=null,queueBusy=false,runActive=false,showQueued=async()=>{};
+    const queueKey=key(`queue:${session.id}`),queueOwner=state.user?.id;
+    const queueButton=button('Queue',()=>void enqueue(),'queue-message secondary',{'aria-label':'Queue message',title:'Send this message when the current run has finished',hidden:true});
+    queueButton.addEventListener('mousedown',event=>event.preventDefault()); // Keep the keyboard open.
+    // Every Queue request without a known outcome, oldest first. None is ever dropped to
+    // make room: its key is the only way to try the same message again without a copy.
+    const UNCONFIRMED=5,judged=new Set();let turn=0;
+    const queueAttempts=()=>{try{const kept=JSON.parse(storage.get(queueKey));return Array.isArray(kept)?kept:[];}catch{return [];}};
+    // This text may already be in the queue. Until that is known only Queue may repeat
+    // it, because Queue uses the same key and the server adds one key only once.
+    const unconfirmed=()=>selectedPhotos.length?null:queueAttempts().find(attempt=>attempt.input===textarea.value.trim());
+    const askAgain='Not confirmed. Your text is kept. Press Queue again; it will be added only once.';
+    const offerQueue=()=>{
+      if(version!==routeVersion)return;
+      const behind=runActive || dispatch===submit && (!!queue?.pending() || unconfirmed());
+      const offer=behind && !!(textarea.value.trim() || selectedPhotos.length),between=dispatch===submit;
+      queueButton.hidden=!offer;queueButton.disabled=queueBusy;
+      addPhotos.hidden=offer && !between;send.hidden=offer && between;
+    };
+    const queueSaid=text=>{photoStatus.hidden=!text;photoStatus.textContent=text;};
+    // The answer to one request is known. A request that was cleared has no say any
+    // more. The chat may have been opened again since.
+    const settleQueued=(sendKey,accepted)=>{
+      const kept=queueAttempts(),attempt=kept.find(item=>item.idempotency_key===sendKey);if(!attempt)return;
+      storage.set(queueKey,kept.length>1?JSON.stringify(kept.filter(item=>item!==attempt)):null);
+      const open=currentQueue?.key===queueKey?currentQueue:null;
+      if(accepted && (open?open.text():boxText(session.id)).trim()===attempt.input){open?.empty();drafts.delete(session.id);storage.set(draftKey,null);}
+      open?.settled();
+    };
+    // A reply that was lost: the list or the server's record of the key names the request.
+    const confirmQueued=view=>{
+      if(view.receipt)judged.add(view.receipt.idempotency_key);
+      if(queueBusy)return;
+      const known=[...view.items,view.sent,view.receipt?.state && view.receipt].map(item=>item?.idempotency_key);
+      for(const attempt of queueAttempts())if(known.includes(attempt.idempotency_key))settleQueued(attempt.idempotency_key,true);
+      if(view.receipt && unconfirmed()?.idempotency_key===view.receipt.idempotency_key)queueSaid(askAgain);
+    };
+    async function enqueue(){
+      if(version!==routeVersion || queueBusy)return;
+      if(selectedPhotos.length){queueSaid('Photos cannot be queued yet. Your text and photos stay here. Send them when the current run has finished.');return;}
+      const input=textarea.value.trim();if(!input)return;
+      const others=queueAttempts().filter(item=>item.input!==input);let attempt=unconfirmed();const again=!!attempt;
+      if(!attempt){
+        if(others.length>=UNCONFIRMED){queueSaid(`Message was not queued. Your text is kept. ${others.length} earlier messages are not confirmed yet. Queue one of them again, or use Clear local drafts in Settings.`);return;}
+        if(!modelControls.canSubmit()){queueSaid('Saved model choice could not be checked. Reload before queueing.');return;}
+        const selection=modelControls.selection(),shown=modelControls.shownDefault();
+        attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:{}),...(shown?{default_model:shown}:{})};
+      }
+      // The same key goes with every try of the same text, also after a reload. Without
+      // a stored key a lost reply could not be told from a new message.
+      const serialized=JSON.stringify([...others,attempt]),sendKey=attempt.idempotency_key;storage.set(queueKey,serialized);
+      if(storage.get(queueKey)!==serialized){queueSaid('Message was not queued, because this browser could not store it. Your text is kept.');return;}
+      queueBusy=true;offerQueue();
+      try{
+        await queue.add(attempt);
+        if(queueOwner===state.user?.id)settleQueued(sendKey,true);
+      }catch(error){
+        if(queueOwner!==state.user?.id)return;
+        // Only these answers come after the server has looked for an earlier try.
+        let refused=[400,404,409,413,422].includes(error.status);
+        // A refused second try says nothing about the first one. Its record does.
+        const known=refused && again?await queue.receipt(sendKey):null;
+        if(queueOwner!==state.user?.id)return;
+        if(known){settleQueued(sendKey,true);return;}
+        refused&&=known===null;
+        if(refused)settleQueued(sendKey,false);
+        if(version!==routeVersion)return;
+        if(error.status===401){expiredSession();return;}
+        if(error.status===422)void modelControls.reload(); // Show the model that a new try would use.
+        queueSaid(refused?`Message was not queued. Your text is kept. ${error.message || ''}`:askAgain);
+        if(!refused)queue.settle(true);   // Ask soon whether it arrived.
+      }finally{queueBusy=false;offerQueue();}
+    }
+    textarea.addEventListener('input',()=>offerQueue());
+    photoSelectionChanged=offerQueue;
     const modelOwner=state.user?.id;
     let lastTelemetry=null,telemetrySeq=0;
     // Newest request wins; route/account checks happen in renderTelemetry.
@@ -2902,6 +2988,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const previousExtras=stopExtras;stopExtras=()=>{steeringRun=null;clearPhotos();win.removeEventListener('focus',refreshSteering);modelObserver.disconnect();modelControls.destroy();previousExtras?.();};
     async function submit(retry=null) {
       if(!retry && !textarea.value.trim() && !selectedPhotos.length)return;
+      if(!retry && unconfirmed()){queueSaid(askAgain);return;}
       const input=retry?.input || textarea.value.trim() || photoPrompt;
       let previous=attempts.get(session.id);
       try { previous ||= JSON.parse(storage.get(key(`attempt:${session.id}`))); } catch {}
@@ -3029,7 +3116,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       root.append(overlay);textarea.focus();textarea.setSelectionRange(start,end);
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
-    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},addPhotos,modelPick,effortPick,send));
+    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},addPhotos,queueButton,modelPick,effortPick,send));
+    queue=createMessageQueue({doc,win,api,h,button,icon,root,sessionId:session.id,current,active:()=>!!steeringRun && !finalStates.has(steeringStatus) && steeringStatus!=='idle',
+      place:change=>keepPlace(messages,change),choice:async()=>{if(!await modelControls.reload() || !modelControls.canSubmit())return null;const selection=modelControls.selection(),shown=modelControls.shownDefault();return selection || shown?{selection,...(shown?{default_model:shown}:{})}:null;},
+      // First the text in the box, then each one that has no answer yet, then in turn.
+      lookup(){const open=queueAttempts(),fresh=item=>item && !judged.has(item.idempotency_key),mine=unconfirmed();return queueBusy || !open.length?null:(fresh(mine)?mine:open.find(fresh) || open.at(-1-turn++%open.length)).idempotency_key;},
+      unasked:()=>queueAttempts().some(item=>!judged.has(item.idempotency_key)),leave:()=>textarea.focus({preventScroll:true}),
+      changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
+    currentQueue={key:queueKey,text:()=>selectedPhotos.length?'':textarea.value,empty(){setBox('');},settled(){queueSaid(unconfirmed()?askAgain:'');offerQueue();}};
     const fit=foldBox(composer,textarea,()=>selectedPhotos.length>0),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
@@ -3063,7 +3157,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
     // Text has a height only in the page, so a saved draft is measured again here.
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),composer);rowBox();
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,composer);rowBox();
     if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
@@ -3305,11 +3399,32 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }catch(error){missed();throw error;}
     };
     connection.messages(addOutside);showContinued(result.continued_in);
+    // A queued message became a run on the server. Add what history has first: a
+    // reader who was away may have missed whole turns. Then follow the run itself.
+    let followed=result.run?.id ?? result.last_run?.id,following=false;
+    showQueued=async id=>{
+      if(!current() || following || id===followed || ownRuns.has(id) || unfinished())return;
+      following=true;
+      try{
+        const data=await api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&limit=1`);
+        if(!current() || unfinished())return;
+        await addOutside(data,new win.AbortController().signal);
+        if(!current() || unfinished())return;
+        const run=data.run;
+        if(!run){if(data.last_run?.id===id)followed=id;return;}
+        followed=run.id;if(savedRun(run) || liveRun(run) || ownRuns.has(run.id))return;
+        messages.querySelector('.empty')?.remove();approvalHistoryAnchors=null;ran(run,run.input);
+        keepPlace(messages,()=>messages.append(renderMessage({role:'user',content:run.input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments}),...renderReminders(run)));
+        void trackRun({...run,session_id:run.session_id || session.id},messages,composerAction,data.tool_replay);
+      }catch(error){if(current() && error.status===401)expiredSession();}
+      finally{following=false;}
+    };
+    void queue.refresh();
     loadTelemetry();
     content.classList.add('conversation');
     older=observeOlder(messages,{current,more:()=>oldestOffset>0,load:loadOlder,
       failed:error=>{if(error.status===401)expiredSession();else keepPlace(messages,()=>turnHint.before(olderNote));}});
-    const priorExtras=stopExtras;stopExtras=()=>{older.destroy();latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
+    const priorExtras=stopExtras;stopExtras=()=>{queue.destroy();older.destroy();latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
     messages.scrollTop=marks?messages.scrollHeight-left:messages.scrollHeight;
     if(marks){initialScrollAway=true;place();}
     if(notificationTargetNode){
@@ -3860,7 +3975,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           if(error.status===401)expiredSession();
           else if(error.status===404 && currentRevision){
             apply({status:'failed'});
-            inform('This run is no longer available. Check the session before sending again.',true);
+            // Only a queued message that Hermes refused leaves no run. It never was a turn.
+            const returned=run.idempotency_key?.startsWith('queue-');
+            if(returned)for(const node of [...messages.children])if(node.dataset.historyRun===run.id)node.remove();
+            inform(returned?'Hermes did not start this message. It is back in the queue.':'This run is no longer available. Check the session before sending again.',true);
           }
         }
       } finally {

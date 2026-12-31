@@ -45,6 +45,7 @@ async function fixture() {
         if(api===`/sessions/${session.id}/telemetry`)return json(res,{model:null,provider:null,context:{used_tokens:null,limit_tokens:null,source:null,observed_at:null,estimated:false},usage:{scope:'session_lifetime',input_tokens:null,output_tokens:null}});
         if(api===`/sessions/${session.id}/model-options`)return json(res,{available:false,models:[],default:null});
         if(api===`/sessions/${session.id}/background` && req.method==='GET')return json(res,{items:[]});
+        if(api===`/sessions/${session.id}/queue` && req.method==='GET')return json(res,{items:[],revision:0,limit:20,paused:null,waiting:null,sent:null});
         if(api===`/sessions/${session.id}/messages`) {
           const items = state.persisted ? [...prefix,{role:'user',content:prompt},{role:'tool',name:'terminal',status:'success',summary:'Run: isolated fixture',content:'fixture result'},{role:'assistant',content:answer}] : prefix;
           const snapshot = {items,offset:0,total:items.length,run:state.persisted ? null : state.run};

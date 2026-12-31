@@ -1,5 +1,5 @@
 """Durable app run journal. Local admission is NOT a cross-channel gateway lock."""
-from contextlib import closing
+from contextlib import ExitStack, closing
 import json
 import math
 import sqlite3
@@ -10,6 +10,13 @@ from pathlib import Path
 
 class RunConflict(ValueError):
     pass
+
+
+class RunDeferred(RunConflict):
+    """Nothing was admitted, and the same request may succeed later."""
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
 
 
 NATIVE_RUN_LOST_ERROR = 'Native run no longer exists; automatic retry is disabled'
@@ -134,7 +141,7 @@ class RunJournal:
     def _require_deletion_admission(c, user_id, profile):
         if c.execute("SELECT 1 FROM session_deletion_operations WHERE user_id=? AND profile=? AND state IN ('prepared','native_unknown')",
                      (user_id, profile)).fetchone():
-            raise RunConflict('Profile has an unresolved session deletion; reconcile before starting work')
+            raise RunDeferred('Profile has an unresolved session deletion; reconcile before starting work', 'deletion')
 
     def require_session(self, user_id, profile, session_id):
         with closing(self.connect()) as c:
@@ -203,7 +210,7 @@ class RunJournal:
             return self._expire_pending_approvals(c, user_id, profile, run_id=run_id,
                                                  approval_id=approval_id, request_id=request_id)
 
-    def claim_deletion(self, user_id, profile, session_id, *, busy_run_ids=()):
+    def claim_deletion(self, user_id, profile, session_id, *, busy_run_ids=(), conversation_roots=None):
         with closing(self.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
             if c.execute('SELECT 1 FROM deployment_gate').fetchone():
@@ -231,6 +238,9 @@ class RunJournal:
                         (run['id'],)).fetchone():
                     raise RunConflict('Session has unresolved approval work')
             operation_id = uuid.uuid4().hex
+            from .message_queue import MessageQueue
+            MessageQueue.hold_for_deletion(c, user_id, profile, session_id, aliases,
+                                           conversation_roots, operation_id)
             c.execute('INSERT INTO session_deletion_operations VALUES(?,?,?,?,?,?)',
                       (operation_id, user_id, profile, session_id, 'prepared', time.time()))
             c.executemany('INSERT INTO session_deletions VALUES(?,?,?,?,?,?)',
@@ -247,16 +257,21 @@ class RunJournal:
 
     def submit(self, user_id, profile, session_id, text, key, *, history_anchor=None, selection=None,
                conversation_roots=None, attachment_ids=(), attachment_store=None,
-               admission_guard=None):
-        with closing(self.connect()) as c, c:
+               admission_guard=None, queue_item=None, queue_guard=None):
+        # Leaves last: what queue_guard takes is held until the run is on disk.
+        with ExitStack() as held, closing(self.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
             if c.execute('SELECT 1 FROM deployment_gate').fetchone():
-                raise RunConflict('Bridge deployment in progress; retry later')
+                raise RunDeferred('Bridge deployment in progress; retry later', 'deployment')
             self._require_deletion_admission(c, user_id, profile)
             self._require_session(c, user_id, profile, session_id)
             row = c.execute('SELECT * FROM runs WHERE user_id=? AND idempotency_key=?', (user_id,key)).fetchone()
             if row:
                 self._require_session(c, user_id, row['profile'], row['session_id'])
+                if queue_item is not None:
+                    from .message_queue import MessageQueue
+                    if not MessageQueue.is_run_of(c, queue_item, row['id']):
+                        raise RunConflict('Idempotency key already used for another request')
                 if (row['profile'],row['session_id'],row['input']) != (profile,session_id,text):
                     raise RunConflict('Idempotency key already used for another request')
                 saved=c.execute('SELECT selection FROM run_selections WHERE run_id=?',(row['id'],)).fetchone()
@@ -272,12 +287,12 @@ class RunJournal:
             if attachment_ids and admission_guard is not None:
                 admission_guard(c)
             if c.execute("SELECT 1 FROM runs WHERE profile=? AND session_id=? AND status IN ('queued','running','stopping','waiting_for_approval','waiting_for_clarification','unknown')", (profile,session_id)).fetchone():
-                raise RunConflict('Session has an active or unresolved run')
+                raise RunDeferred('Session has an active or unresolved run', 'active')
             # Match the dedicated native listener's bounded capacity. Unknown
             # dispatch still consumes a slot: absence of a receipt is not proof
             # that execution never started. Idempotent replay above consumes none.
             if c.execute("SELECT COUNT(*) FROM runs WHERE profile=? AND status NOT IN ('completed','failed','cancelled')", (profile,)).fetchone()[0] >= 4:
-                raise RunConflict('Profile run capacity reached (4 active or unresolved runs)')
+                raise RunDeferred('Profile run capacity reached (4 active or unresolved runs)', 'capacity')
             # Resolve canonical/legacy aliases while holding the same writer
             # lock as admission. A per-request string check alone is not a lock
             # on the native conversation (nor may changing user bypass it).
@@ -290,7 +305,7 @@ class RunJournal:
                 for alias in aliases:
                     self._require_session(c, user_id, profile, alias)
                 if any(row['status'] not in ('completed', 'failed', 'cancelled') for row in related):
-                    raise RunConflict('Session has an active or unresolved run')
+                    raise RunDeferred('Session has an active or unresolved run', 'active')
             if conversation_roots is not None:
                 # Old anchors are immutable history boundaries, not current
                 # conversation identity. Compression can rotate after admission
@@ -303,7 +318,9 @@ class RunJournal:
                 active_ids = {sid for row in active for sid in row if sid is not None}
                 roots = conversation_roots(identities | active_ids)
                 if {roots[sid] for sid in identities} & {roots[sid] for sid in active_ids}:
-                    raise RunConflict('Session has an active or unresolved run')
+                    raise RunDeferred('Session has an active or unresolved run', 'active')
+            if queue_guard is not None:
+                queue_guard(c, held)
             rid = uuid.uuid4().hex
             now = time.time()
             c.execute('INSERT INTO runs(id,user_id,profile,session_id,input,idempotency_key,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)', (rid,user_id,profile,session_id,text,key,'queued',now,now))
@@ -318,6 +335,14 @@ class RunJournal:
             if anchor is not None:
                 c.execute('INSERT INTO run_history_anchors VALUES(?,?,?,?)',
                           (rid, anchor['session_id'], anchor['canonical_session_id'], anchor['message_id']))
+            if queue_item is not None:
+                # One commit for the run and its queue entry: a changed entry
+                # leaves no run, and a crash cannot separate the two.
+                from .message_queue import MessageQueue
+                if not MessageQueue.mark_sent(c, queue_item, rid):
+                    raise RunDeferred('Queued message changed before it started', 'active')
+                c.execute('INSERT INTO events(run_id,name,data,created_at) VALUES(?,?,?,?)',
+                          (rid, 'status', json.dumps({'status': 'queued'}), now))
             extra = {'selection':selection} if selection is not None else {}
             if attachment_ids:
                 extra['attachment_ids'] = list(attachment_ids)
@@ -612,6 +637,7 @@ class RunJournal:
 
     def recover(self):
         # Dispatch may have reached Hermes before a crash. Never retry it blindly.
+        # A queued message has no run until its request leaves, so an unsent one is not here.
         with closing(self.connect()) as c,c:
             c.execute("INSERT OR IGNORE INTO run_stop_intents SELECT id FROM runs WHERE status='stopping' OR error='Stop outcome is unresolved'")
             c.execute("UPDATE runs SET status='unknown',error='Bridge restarted; upstream outcome must be reconciled',updated_at=? WHERE status IN ('queued','running','stopping','waiting_for_approval','waiting_for_clarification')",(time.time(),))

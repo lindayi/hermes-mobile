@@ -141,10 +141,11 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
     reasoningElement.disabled = locked || reasoningElement.hidden;
     reasoningElement.value = appliedEffort && efforts.includes(appliedEffort) ? appliedEffort : '';
   }
+  // True only when this request itself brought a usable list.
   async function load() {
     try {
       const value = await api.request(`/sessions/${encodeURIComponent(sessionId)}/model-options`);
-      if (!current() || !validCatalog(value)) return;
+      if (!current() || !validCatalog(value)) return false;
       models = value.models.map(({id, provider, label, reasoning_efforts}) => ({
         id, provider, label, reasoning_efforts: [...reasoning_efforts]}));
       defaultModel = value.default
@@ -157,7 +158,8 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
       element.hidden = false;
       element.disabled = locked;
       onChange();
-    } catch { /* Unknown capabilities stay hidden, including authorization failures. */ }
+      return true;
+    } catch { return false; /* Unknown capabilities stay hidden, including authorization failures. */ }
   }
   void load();
 
@@ -218,6 +220,12 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
     return {...{model: model.id, provider: model.provider},
       ...(appliedEffort ? {reasoning_effort: appliedEffort} : {})};
   }
+  // The default on screen, while no model is chosen. A message that waits keeps it,
+  // also beside a chosen effort: it is still a message for the default model.
+  function shownDefault() {
+    if (!current() || appliedModel || !defaultModel) return null;
+    return {model: defaultModel.id, provider: defaultModel.provider};
+  }
   const canSubmit = () => current() && !pendingSaved;
   // Effective model for the next message: explicit choice, else current default.
   function effective() {
@@ -230,5 +238,5 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
   function shown() {
     return pendingSaved ? null : {model: selectedModel()?.label || 'Default', effort: appliedEffort};
   }
-  return {element, reasoningElement, selection, shown, setLocked, destroy, canSubmit, effective};
+  return {element, reasoningElement, selection, shown, shownDefault, reload: load, setLocked, destroy, canSubmit, effective};
 }

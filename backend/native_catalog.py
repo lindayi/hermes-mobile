@@ -498,6 +498,28 @@ class NativeCatalog:
         return {'session_id': session_id, 'canonical_session_id': canonical_session_id or session_id,
                 'message_id': message_id}
 
+    def newest_message(self, profile):
+        """The newest message ID of any chat. Later rows, also copies, get higher ones."""
+        from contextlib import closing
+        with closing(self._connect(profile)) as c:
+            return c.execute('SELECT COALESCE(MAX(id),0) FROM messages').fetchone()[0]
+
+    def changed_since(self, profile, session_ids, message_id):
+        """Tell whether this chat, also after a compression, has a message newer than that ID."""
+        from contextlib import closing
+        with closing(self._connect(profile)) as c:
+            changed = {row[0] for row in c.execute('SELECT DISTINCT session_id FROM messages WHERE id>?', (message_id,))}
+        if changed & set(session_ids):
+            return True
+        own = set(self.conversation_roots(profile, session_ids).values())
+        for sid in changed:
+            try:
+                if self.conversation_roots(profile, {sid})[sid] in own:
+                    return True
+            except ValueError:
+                pass    # An unclear lineage elsewhere says nothing about this chat.
+        return False
+
     def assistant_text(self, profile, session_id, message_id):
         """One assistant message as messages() shows it, or None. Never a summary."""
         from contextlib import closing

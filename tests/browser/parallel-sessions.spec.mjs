@@ -71,9 +71,10 @@ async function fixture({steering = false} = {}) {
         if (api === '/sessions' && req.method === 'GET') return json(res, {items:[...state.records.values()].map(r => ({...r.session, run:r.persisted ? null : r.run})), total:2});
         const metadata = req.method === 'GET' && sessions.find(session => api === `/sessions/${session.id}`);
         if (metadata) return json(res, metadata);
-        const match = api.match(/^\/sessions\/([^/]+)\/(messages|telemetry|model-options|background)$/);
+        const match = api.match(/^\/sessions\/([^/]+)\/(messages|telemetry|model-options|background|queue)$/);
         if (match && req.method === 'GET') {
           const r = state.records.get(match[1]); assert.ok(r, 'known synthetic session');
+          if (match[2] === 'queue') return json(res, {items:[], revision:0, limit:20, paused:null, waiting:null, sent:null});
           if (match[2] === 'telemetry') return json(res, {model:null, provider:null, context:{used_tokens:null, limit_tokens:null, source:null, observed_at:null, estimated:false}, usage:{scope:'session_lifetime', input_tokens:null, output_tokens:null}});
           if (match[2] === 'model-options') return json(res, {available:false, models:[], default:null});
           if (match[2] === 'background') return json(res, {items:[]});

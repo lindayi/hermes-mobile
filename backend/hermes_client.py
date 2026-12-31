@@ -21,6 +21,14 @@ class NativeRunRejected(IntegrationUnavailable):
     """The native handler positively rejected a request before run admission."""
 
 
+class NativeModelRejected(NativeRunRejected):
+    """As above, because the chosen model or effort is not available."""
+
+
+class NativeBusy(NativeRunRejected):
+    """As above, but only for now: the same request can be accepted later."""
+
+
 class PhotoUnavailableBeforeAdmission(IntegrationUnavailable):
     """A photo capability failure proved that no local admission occurred."""
 
@@ -55,11 +63,18 @@ class GatewayClient:
                     and response.status_code == 413):
                 raise NativeRunRejected('Run request was rejected before admission; reduce its size and resend.')
             if (method.upper() == 'POST' and urlparse(path).path == '/v1/runs'
-                    and response.status_code == 400):
+                    and response.status_code in (400, 401, 429, 503)):
                 rejection = response.json()
-                if (isinstance(rejection, dict) and isinstance(rejection.get('error'), dict)
-                        and rejection['error'].get('code') == 'model_selection_rejected'):
-                    raise NativeRunRejected('Selected reasoning is unavailable; refresh model choices and resend.')
+                error = rejection.get('error') if isinstance(rejection, dict) else None
+                code = error.get('code') if isinstance(error, dict) else None
+                if response.status_code == 400 and code == 'model_selection_rejected':
+                    raise NativeModelRejected('Selected reasoning is unavailable; refresh model choices and resend.')
+                # The installed Hermes sends these before it creates a run. Its other
+                # 503 answers can follow an accepted request, so they prove nothing.
+                if response.status_code == 429 or response.status_code == 503 and code == 'gateway_draining':
+                    raise NativeBusy('Hermes is busy and did not accept this request, so nothing was started.')
+                if response.status_code != 503:
+                    raise NativeRunRejected('Hermes did not accept this request, so nothing was started.')
             segments = urlparse(path).path.split('/')
             if (method.upper() == 'GET' and len(segments) == 4
                     and segments[:3] == ['', 'v1', 'runs'] and segments[3]
@@ -161,7 +176,9 @@ class GatewayClient:
         return reply
 
     async def start(self,session_id,text,history=None,*,model=None,provider=None,reasoning_effort=None,
-                    attachments=None,attachment_ids=None,photo_preflight=None,photo_owner=None):
+                    attachments=None,attachment_ids=None,photo_preflight=None,photo_owner=None,
+                    before_send=None):
+        """before_send runs last, once the request is built. If it raises, nothing is sent."""
         self.require_execution()
         payload=self._run_payload(session_id,text,history,model=model,provider=provider,
                                   reasoning_effort=reasoning_effort,
@@ -187,6 +204,8 @@ class GatewayClient:
                     raise NativeRunRejected(str(exc)) from None
             elif photo_preflight != binding:
                 raise NativeRunRejected('Native photo preflight no longer matches this request; no image was dispatched.')
+        if before_send is not None:
+            before_send()
         return await self.request('POST','/v1/runs',content=request.content,
                                   headers={'Content-Type':'application/json'})
 

@@ -1,6 +1,6 @@
 """Hermes Mobile ASGI assembly. Private state lives outside the public document root."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 import os
@@ -489,6 +489,17 @@ def create_app(settings=None, *, gateway_client=None):
         return bool(owner and owner['status'] == 'ready' and owner['profile'] == user['profile']
                     and owner['profile'] in catalog.profiles and binding.matches(owner))
 
+    @contextmanager
+    def queue_authority(user_id):
+        """The account row, or None once it may not start work. It cannot change while open."""
+        with auth.store.transaction() as db:
+            row=db.execute('SELECT id,role,profile,status FROM users WHERE id=?',(user_id,)).fetchone()
+            yield dict(row) if row and row['status']=='ready' else None
+
+    def queue_user(user_id):
+        with queue_authority(user_id) as user:
+            return user
+
     notifications.approval_validator=valid_approval
 
     def approval_chat_binding(user,item):
@@ -725,16 +736,21 @@ def create_app(settings=None, *, gateway_client=None):
             raise IntegrationUnavailable('Verified native session deletion is unavailable')
         return await deletion.reconcile(user,sid,runtime_for(user).gateway)
 
+    def has_model_controls(user):
+        """Whether this account can ever read and choose models. Says nothing about right now."""
+        client=runtime_for(user).gateway
+        return (user['role']=='owner' and user['profile']=='default'
+                and Path(catalog.profiles['default'])==MODEL_OWNER_HOME
+                and isinstance(client,GatewayClient)
+                and str(client.client.base_url).rstrip('/')=='http://127.0.0.1:18642')
+
     @app.get(BASE+'/sessions/{sid}/model-options')
     async def model_options(sid:str,user=Depends(ready_user)):
         journal.require_session(user['id'],user['profile'],sid)
         catalog.messages(user['profile'],sid,limit=1)
         from .model_controls import options, UNAVAILABLE, standalone_owner_verified
         client=runtime_for(user).gateway
-        if (user['role']!='owner' or user['profile']!='default'
-                or Path(catalog.profiles['default'])!=MODEL_OWNER_HOME
-                or not isinstance(client,GatewayClient)
-                or str(client.client.base_url).rstrip('/')!='http://127.0.0.1:18642'):
+        if not has_model_controls(user):
             return dict(UNAVAILABLE)
         if not await asyncio.to_thread(standalone_owner_verified):
             return dict(UNAVAILABLE)
@@ -914,6 +930,49 @@ def create_app(settings=None, *, gateway_client=None):
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from exc
 
+    for runtime in runtimes.values():
+        # Queued messages start without a request, so they need all of these.
+        runtime.model_options=model_options
+        runtime.has_model_controls=has_model_controls
+        runtime.queue_user=queue_user
+        runtime.queue_authority=queue_authority
+
+    async def queue_change(request,user,change,*,body=True):
+        auth.require_mutation(request,user)
+        runtime=runtime_for(user)
+        try:
+            value=await request.json() if body else None
+            result=change(runtime,value)
+            return await result if asyncio.iscoroutine(result) else result
+        except RunConflict:
+            raise
+        except ValueError as exc:
+            raise HTTPException(422,str(exc) if 'unavailable' in str(exc) else 'Invalid queue request') from exc
+
+    @app.get(BASE+'/sessions/{sid}/queue')
+    def queued_messages(sid:str,key:str|None=Query(None,min_length=1,max_length=128),user=Depends(ready_user)):
+        return runtime_for(user).queue_view(user,sid,key)
+
+    @app.post(BASE+'/sessions/{sid}/queue',status_code=201)
+    async def queue_message(sid:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_add(user,sid,body))
+
+    @app.post(BASE+'/sessions/{sid}/queue/resume')
+    async def resume_queue(sid:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,_:runtime.queue_resume(user,sid),body=False)
+
+    @app.patch(BASE+'/sessions/{sid}/queue/{item}')
+    async def edit_queued_message(sid:str,item:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_edit(user,sid,item,body))
+
+    @app.delete(BASE+'/sessions/{sid}/queue/{item}')
+    async def remove_queued_message(sid:str,item:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_remove(user,sid,item,body))
+
+    @app.post(BASE+'/sessions/{sid}/queue/{item}/next')
+    async def send_queued_message_next(sid:str,item:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_next(user,sid,item,body))
+
     @app.get(BASE+'/runs/{rid}')
     async def get_run(rid:str,user=Depends(ready_user)):
         run=await runtime_for(user).refresh(user,rid)
@@ -989,12 +1048,12 @@ def create_app(settings=None, *, gateway_client=None):
                 try:
                     run=runtime.get(user,rid)
                     batch=journal.events(user['id'],rid,cursor)
-                except RunConflict:
-                    return  # A deletion claim closes an already-open stream.
+                except (RunConflict,KeyError):
+                    return  # A deletion claim, or a queued message that Hermes refused, closes an already-open stream.
                 for item in batch:
                     try:
                         runtime.get(user,rid)
-                    except RunConflict:
+                    except (RunConflict,KeyError):
                         return  # Never drain a buffered pre-deletion content batch.
                     cursor=item['id']
                     data = item['data']

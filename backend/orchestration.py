@@ -6,11 +6,13 @@ import math
 import time
 import uuid
 import sqlite3
-from contextlib import closing
+import weakref
+from contextlib import closing, nullcontext
 
-from .runs import NATIVE_RUN_LOST_ERROR, RunConflict
+from .message_queue import QUEUE_KEY, MessageQueue
+from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 
-from .hermes_client import (IntegrationUnavailable, NativeRunNotFound,
+from .hermes_client import (IntegrationUnavailable, NativeBusy, NativeModelRejected, NativeRunNotFound, NativeRunRejected,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
 from .attachments import AttachmentError
 from .photo_policy import PhotoPolicyError, PhotosDisabled
@@ -46,6 +48,22 @@ class PhotosDisabledBeforeAdmission(IntegrationUnavailable):
     """New photo submission was rejected without admitting a run."""
 
 
+class ModelOptionsUnavailable(ValueError):
+    """The list of models could not be read, so a choice cannot be checked."""
+
+
+class ModelChoiceUnavailable(ValueError):
+    """The list was read and does not contain the chosen model or effort."""
+
+
+class DefaultModelChanged(ValueError):
+    """The default model is no longer the one shown when a message was queued."""
+
+
+class QueueAccountUnavailable(IntegrationUnavailable):
+    """The user of a queued message may no longer start work."""
+
+
 class Orchestrator:
     def __init__(self, journal, gateway, catalog, *, history_loader=None, attachments=None,
                  profile="default", run_timeout=3600, photos_enabled=True, photo_policy=None):
@@ -73,6 +91,16 @@ class Orchestrator:
         from .clarifications import ClarificationJournal
         self.clarifications = ClarificationJournal(journal)
         self.clarifications.recover()
+        self.queue = MessageQueue(journal, roots=lambda profile, ids: self.catalog.conversation_roots(profile, ids))
+        self._queue_task = None
+        self._queue_wake = asyncio.Event()
+        self._queue_adds = weakref.WeakValueDictionary()    # One try at a time for each request key.
+        # The app replaces this with a read of the current account row.
+        self.queue_user = lambda user_id: {'id': user_id, 'profile': self.profile}
+        # And this with one that keeps the row from changing while it is open.
+        self.queue_authority = lambda user_id: nullcontext(self.queue_user(user_id))
+        # And this with whether the account can ever choose a model.
+        self.has_model_controls = lambda user: hasattr(self, 'model_options')
         with closing(journal.connect()) as c, c:
             c.execute('''CREATE TABLE IF NOT EXISTS orchestration_approvals(
                 id TEXT PRIMARY KEY, run_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -97,13 +125,71 @@ class Orchestrator:
         busy.update(rid for rid, lock in self._control_locks.items() if lock.locked())
         busy.update(key[2] for key, lock in self._clarification_locks.items() if lock.locked())
         busy.update(rid for rid, lock in self._observation_locks.items() if lock.locked())
-        return self.journal.claim_deletion(user['id'], user['profile'], session_id, busy_run_ids=busy)
+        return self.journal.claim_deletion(user['id'], user['profile'], session_id, busy_run_ids=busy,
+            conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids))
 
-    async def submit(self, user, body):
+    @staticmethod
+    def _selection(selection):
+        if selection is None:
+            return None
+        if (not isinstance(selection,dict)
+                or not {'model','provider'} <= set(selection)
+                or set(selection) - {'model','provider','reasoning_effort'}
+                or any(not isinstance(selection.get(k),str) or not selection[k]
+                       or len(selection[k])>200 for k in ('model','provider'))
+                or ('reasoning_effort' in selection
+                    and (not isinstance(selection['reasoning_effort'],str)
+                         or len(selection['reasoning_effort'])>32))):
+            raise ValueError('Invalid model selection')
+        return dict(selection)
+
+    async def _check_selection(self, user, session_id, selection):
+        if selection is None:
+            return
+        if not hasattr(self,'model_options'):
+            raise IntegrationUnavailable('Model controls are unavailable')
+        choices=await self.model_options(session_id,user)
+        if not choices.get('available'):
+            raise ModelOptionsUnavailable('Model selection is unavailable')
+        model=next((m for m in choices.get('models',[])
+                    if m['id']==selection['model'] and m['provider']==selection['provider']),None)
+        if model is None:
+            raise ModelChoiceUnavailable('Model selection is unavailable')
+        effort=selection.get('reasoning_effort')
+        if effort is not None and effort not in model['reasoning_efforts']:
+            raise ModelChoiceUnavailable('Reasoning effort is unavailable for this model')
+
+    async def _check_default(self, user, session_id, default_model):
+        """A queued message without a chosen model still means the default the user saw."""
+        if default_model is None:
+            return
+        if not hasattr(self,'model_options'):
+            raise IntegrationUnavailable('Model controls are unavailable')
+        choices=await self.model_options(session_id,user)
+        if not choices.get('available'):
+            raise ModelOptionsUnavailable('Model selection is unavailable')
+        if choices.get('default') != default_model:
+            raise DefaultModelChanged('The default model shown here has changed and is unavailable. Check the model, then try again.')
+
+    async def _read_default(self, user, session_id):
+        """The default for a queued message that names no model. None only without model controls."""
+        if not self.has_model_controls(user):
+            return None
+        try:
+            choices=await self.model_options(session_id,user)
+        except IntegrationUnavailable:
+            choices={}
+        if not choices.get('available') or not choices.get('default'):
+            raise ModelOptionsUnavailable('The default model is unavailable for a check right now. Choose a model, or try again later.')
+        return choices['default']
+
+    async def submit(self, user, body, *, queue_item=None):
         limits = {'session_id': 200, 'input': 100000, 'idempotency_key': 128}
         if (not isinstance(body, dict) or set(body) - {'selection', 'attachments'} != set(limits)
                 or any(not isinstance(body[k], str) or not body[k].strip() or len(body[k]) > limit for k, limit in limits.items())):
             raise ValueError('Invalid run request')
+        if queue_item is None and body['idempotency_key'].startswith(QUEUE_KEY):
+            raise ValueError('Invalid run request')     # Only the queue starts its own messages.
         attachment_ids = body.get('attachments', [])
         if (not isinstance(attachment_ids, list) or len(attachment_ids) > 4
                 or any(not isinstance(value, str) or len(value) != 32
@@ -111,42 +197,24 @@ class Orchestrator:
                        for value in attachment_ids)
                 or len(set(attachment_ids)) != len(attachment_ids)):
             raise ValueError('Invalid photo attachment references')
-        selection=body.get('selection')
-        if selection is not None:
-            if (not isinstance(selection,dict)
-                    or not {'model','provider'} <= set(selection)
-                    or set(selection) - {'model','provider','reasoning_effort'}
-                    or any(not isinstance(selection.get(k),str) or not selection[k]
-                           or len(selection[k])>200 for k in ('model','provider'))
-                    or ('reasoning_effort' in selection
-                        and (not isinstance(selection['reasoning_effort'],str)
-                             or len(selection['reasoning_effort'])>32))):
-                raise ValueError('Invalid model selection')
-            selection=dict(selection)
+        selection=self._selection(body.get('selection'))
         if self._closed:
             raise IntegrationUnavailable('Orchestrator is closed')
         if user['profile'] != self.profile or self.profile not in self.catalog.profiles:
             raise IntegrationUnavailable('No gateway is bound to this profile')
         self.journal.require_session(user['id'], user['profile'], body['session_id'])
         self.gateway.require_execution()
-        existing = self._existing_submission(user, body, selection, attachment_ids)
+        # A queued message has no run yet, or it would not be here. The journal checks that.
+        existing = queue_item is None and self._existing_submission(user, body, selection, attachment_ids)
         if existing:
             return existing
         if attachment_ids and not self._photos_enabled():
             raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
-        if selection is not None:
-            if not hasattr(self,'model_options'):
-                raise IntegrationUnavailable('Model controls are unavailable')
-            choices=await self.model_options(body['session_id'],user)
-            model=next((m for m in choices.get('models',[])
-                        if m['id']==selection['model'] and m['provider']==selection['provider']),None)
-            if not choices.get('available') or model is None:
-                raise ValueError('Model selection is unavailable')
-            effort=selection.get('reasoning_effort')
-            if effort is not None and effort not in model['reasoning_efforts']:
-                raise ValueError('Reasoning effort is unavailable for this model')
+        if queue_item is None:
+            await self._check_selection(user, body['session_id'], selection)
         if self.history_loader is None:
             raise IntegrationUnavailable('Complete native history loader is required')
+        newest = self.catalog.newest_message(user['profile']) if queue_item is not None else None
         context = self.history_loader(user['profile'], body['session_id'])
         if inspect.isawaitable(context):
             context = await context
@@ -192,6 +260,8 @@ class Orchestrator:
                 if existing:
                     return existing
                 raise
+        if queue_item is not None:
+            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'], newest)
         existing = self._existing_submission(user, body, selection, attachment_ids)
         if existing:
             return existing
@@ -216,8 +286,207 @@ class Orchestrator:
                               attachment_session_id=run['session_id'], photo_preflight=photo_preflight)
             task = asyncio.create_task(self._execute(user, native_run, context['history']))
             self._tasks[task] = (dict(user), run)
-            task.add_done_callback(lambda done: self._tasks.pop(done, None))
+            task.add_done_callback(self._run_ended)
         return run
+
+    async def _start_queued(self, user, body, selection, item, canonical_id, history, newest):
+        """Start a queued message with one check, in the step that sends it.
+
+        No request vouches for it and its chat took time to load. So the run is
+        written only when the request to Hermes is ready to leave: before that
+        nothing was sent and the item stays, after that it is never sent again.
+        """
+        await self._check_selection(user, body['session_id'], selection)
+        await self._check_default(user, body['session_id'], item['default_model'])
+        native_run = {'session_id': canonical_id, 'input': body['input'], 'selection': selection,
+                      'default_model': item['default_model']}
+        admitted = asyncio.get_running_loop().create_future()
+
+        def guard(connection, held):
+            # Turning the account off waits until the run is on disk.
+            current = held.enter_context(self.queue_authority(user['id']))
+            if not current or current['profile'] != self.profile:
+                raise QueueAccountUnavailable('This account may not start work')
+            self.queue.require_next(connection, item)
+            if self.catalog.changed_since(user['profile'], {body['session_id'], canonical_id}, newest):
+                raise RunDeferred('The chat changed while this message was prepared', 'active')
+
+        def admit():
+            if self._closed:
+                raise IntegrationUnavailable('Orchestrator is closed')
+            run, created = self.journal.submit(
+                user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
+                history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id),
+                selection=selection, conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
+                queue_item=item['id'], queue_guard=guard)
+            if not created:
+                raise RunDeferred('Queued message has already started', 'active')
+            native_run['id'] = run['id']
+            self._dispatching.add(run['id'])
+            self._tasks[task] = (dict(user), run)
+            task.add_done_callback(self._run_ended)
+            admitted.set_result(run)
+
+        task = asyncio.create_task(self._execute(user, native_run, history, admit))
+        try:
+            await asyncio.wait({task, admitted}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if not admitted.done():
+                task.cancel()
+                outcome, = await asyncio.gather(task, return_exceptions=True)
+        if not admitted.done():
+            raise outcome if isinstance(outcome, Exception) else IntegrationUnavailable('Hermes did not start this message')
+        return admitted.result()
+
+    def _run_ended(self, task):
+        self._tasks.pop(task, None)
+        self._queue_wake.set()
+
+    # -- queued messages ----------------------------------------------------
+
+    def _queued_user(self, user_id):
+        user = self.queue_user(user_id)
+        return user if user and user['profile'] == self.profile else None
+
+    def _queue_access(self, user, session_id):
+        if user['profile'] != self.profile or self.profile not in self.catalog.profiles:
+            raise IntegrationUnavailable('No gateway is bound to this profile')
+        self.journal.require_session(user['id'], user['profile'], session_id)
+        self.catalog.history_anchor(user['profile'], session_id)    # KeyError for an unknown chat.
+
+    @staticmethod
+    def _queue_body(body, required, optional=()):
+        if not isinstance(body, dict) or not set(required) <= set(body) or set(body) - set(required) - set(optional):
+            raise ValueError('Invalid queue request')
+        for name, limit in (('input', 100000), ('idempotency_key', 128)):
+            if name in body and (not isinstance(body[name], str) or not body[name].strip() or len(body[name]) > limit):
+                raise ValueError('Invalid queue request')
+        if 'revision' in body and type(body['revision']) is not int:
+            raise ValueError('Invalid queue request')
+        default, selection = body.get('default_model'), Orchestrator._selection(body.get('selection'))
+        if default is not None and (
+                not isinstance(default, dict) or set(default) != {'model', 'provider'}
+                or any(not isinstance(value, str) or not value or len(value) > 200 for value in default.values())
+                # Beside a choice it says that only the effort was chosen.
+                or selection is not None and selection != {**default, 'reasoning_effort': selection.get('reasoning_effort')}
+                or 'revision' in body and 'selection' not in body):
+            raise ValueError('Invalid queue request')
+
+    def queue_view(self, user, session_id, key=None):
+        return self.queue.view(user, session_id, key)
+
+    async def queue_add(self, user, session_id, body):
+        self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model'))
+        selection, default = self._selection(body.get('selection')), body.get('default_model')
+        # A second try waits for the first, so its answer is the last word on this key.
+        lock = self._queue_adds.setdefault((user['id'], body['idempotency_key']), asyncio.Lock())
+        async with lock:
+            return await self._queue_add(user, session_id, body, selection, default)
+
+    async def _queue_add(self, user, session_id, body, selection, default):
+        self._queue_access(user, session_id)
+        view = self.queue.repeated(user, session_id, body['input'], body['idempotency_key'], selection, default)
+        if view is not None:
+            return view     # Before the checks below: they judge new messages only.
+        self.gateway.require_execution()
+        await self._check_selection(user, session_id, selection)
+        await self._check_default(user, session_id, default)
+        found = await self._read_default(user, session_id) if selection is None and default is None else None
+        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default, read_default=found)
+        self._queue_wake.set()
+        return view
+
+    async def queue_edit(self, user, session_id, item_id, body):
+        self._queue_body(body, ('input', 'revision'), ('selection', 'default_model'))
+        selection, default = self._selection(body.get('selection')), body.get('default_model')
+        self._queue_access(user, session_id)
+        await self._check_selection(user, session_id, selection)
+        await self._check_default(user, session_id, default)
+        view = self.queue.edit(user, session_id, item_id, body['input'], body['revision'], selection, default,
+                               replace_selection='selection' in body)
+        self._queue_wake.set()
+        return view
+
+    def queue_remove(self, user, session_id, item_id, body):
+        self._queue_body(body, ('revision',))
+        view = self.queue.remove(user, session_id, item_id, body['revision'])
+        self._queue_wake.set()
+        return view
+
+    def queue_next(self, user, session_id, item_id, body):
+        self._queue_body(body, ('revision',))
+        view = self.queue.next(user, session_id, item_id, body['revision'])
+        self._queue_wake.set()
+        return view
+
+    async def queue_resume(self, user, session_id):
+        blocking = self.queue.blocking_run(user, session_id)
+        if blocking is not None:
+            try:
+                self._observations.pop(blocking, None)  # Ask Hermes now, not on the next tick.
+                await self.refresh(user, blocking)
+            except KeyError:
+                pass    # Another user's run in this chat. Resume below still judges it.
+        view = self.queue.resume(user, session_id)
+        self._queue_wake.set()
+        return view
+
+    async def _run_queue(self):
+        while not self._closed:
+            self._queue_wake.clear()
+            try:
+                for queue in self.queue.ready(self.profile):
+                    await self._send_next(queue)
+            except Exception:
+                pass  # Retry on a paced tick; never expose queued text.
+            try:
+                async with asyncio.timeout(self.recovery_interval):
+                    await self._queue_wake.wait()
+            except TimeoutError:
+                pass
+
+    async def _send_next(self, queue):
+        # These wait for the accounts database, so not on the event loop.
+        user = await asyncio.to_thread(self._queued_user, queue['user_id'])
+        if user is None:
+            self.queue.hold(queue['id'], 'account')
+            return
+        if not await asyncio.to_thread(self._can_observe, user) or self._closed:
+            return
+        item = self.queue.claim(self.profile, queue['id'])
+        if item is None:
+            return
+        body = {'session_id': item['session_id'], 'input': item['input'], 'idempotency_key': item['run_key']}
+        if item['selection'] is not None:
+            body['selection'] = item['selection']
+        try:
+            self.catalog.history_anchor(self.profile, item['session_id'])
+            async with asyncio.timeout(60):
+                await self.submit(user, body, queue_item=item)
+            self.queue.sent(item)
+        except asyncio.CancelledError:
+            self.queue.put_back(item)
+            raise
+        except RunDeferred as exc:
+            self.queue.put_back(item, waiting=exc.code if exc.code != 'active' else None)
+        except ModelChoiceUnavailable:
+            self.queue.put_back(item, hold='model')
+        except DefaultModelChanged:
+            self.queue.put_back(item, hold='default')
+        except QueueAccountUnavailable:
+            self.queue.put_back(item, hold='account')
+        except KeyError:
+            self.queue.put_back(item, hold='missing')
+        except NativeRunRejected:
+            self.queue.put_back(item, hold='refused')
+        except (IntegrationUnavailable, ModelOptionsUnavailable, TimeoutError, sqlite3.OperationalError):
+            self.queue.put_back(item, waiting='unavailable')
+        except (RunConflict, ValueError):
+            self.queue.put_back(item, hold='refused')
+        except Exception:
+            self.queue.put_back(item, waiting='unavailable')
+        finally:
+            self.queue.release(item)
 
     def _photos_enabled(self):
         if self.photo_policy is None:
@@ -369,11 +638,14 @@ class Orchestrator:
                     await self._reconcile(user, rid)
                 finally:
                     self._observations[rid] = time.monotonic() + self.recovery_interval
+                    self._queue_wake.set()
             return self.get(user, rid)
 
     def start_recovery(self):
         if not self._closed and self._recovery_task is None:
             self._recovery_task = asyncio.create_task(self._recover_runs())
+        if not self._closed and self._queue_task is None:
+            self._queue_task = asyncio.create_task(self._run_queue())
 
     async def _recover_runs(self):
         while not self._closed:
@@ -496,13 +768,17 @@ class Orchestrator:
                 self.journal.finish(user['id'], rid, 'unknown', error='Stop outcome is unresolved')
         return self.get(user, rid)
 
-    async def _execute(self, user, run, history):
+    async def _execute(self, user, run, history, admit=None):
         try:
-            await self._stream(user, run, history)
+            await self._stream(user, run, history, admit)
             return
         except Exception as exc:
-            from .attachments import AttachmentError
-            from .hermes_client import NativeRunRejected
+            if 'id' not in run:
+                raise   # A queued message that never left: there is no run to record it on.
+            if (admit is not None and isinstance(exc, NativeRunRejected) and self.queue.refused(
+                    run['id'], 'model' if isinstance(exc, NativeModelRejected) else 'refused',
+                    again=self.recovery_interval if isinstance(exc, NativeBusy) else None)):
+                return
             if isinstance(exc, (AttachmentError, NativeRunRejected)) and not self.get(user, run['id']).get('upstream_id'):
                 self.journal.finish(user['id'], run['id'], 'failed', error=str(exc))
                 return
@@ -529,12 +805,16 @@ class Orchestrator:
                     return
                 yield event
 
-    async def _stream(self, user, run, history):
-        self._dispatching.add(run['id'])
+    async def _stream(self, user, run, history, admit=None):
+        if admit is None:
+            self._dispatching.add(run['id'])
         try:
             kwargs={'history':history}
             if run.get('selection') is not None:
                 kwargs.update(run['selection'])
+            if admit is not None:
+                # Name the default too, so Hermes cannot use one it changed to since.
+                kwargs.update(run['default_model'] or {}, before_send=admit)
             attachment_ids = run.get('attachment_ids', [])
             if attachment_ids:
                 if self.attachments is None:
@@ -548,7 +828,7 @@ class Orchestrator:
             async with asyncio.timeout(self.run_timeout):
                 upstream = await self.gateway.start(run['session_id'], run['input'], **kwargs)
         finally:
-            self._dispatching.discard(run['id'])
+            self._dispatching.discard(run.get('id'))
         stopping = self.get(user, run['id'])['status'] == 'stopping'
         self.journal.set_upstream(user['id'], run['id'], upstream['run_id'])
         self.journal.event(user['id'], run['id'], 'status', {'status': 'running'})
@@ -1068,6 +1348,11 @@ class Orchestrator:
 
     async def close(self):
         self._closed = True
+        if self._queue_task is not None:
+            # Before the runs below: a queued message must not start while closing.
+            self._queue_task.cancel()
+            await asyncio.gather(self._queue_task, return_exceptions=True)
+            self._queue_task = None
         if self._recovery_task is not None:
             self._recovery_task.cancel()
             await asyncio.gather(self._recovery_task, return_exceptions=True)
@@ -1077,6 +1362,10 @@ class Orchestrator:
             task.cancel()
         await asyncio.gather(*active, return_exceptions=True)
         for user, run in active.values():
-            if self.get(user, run['id'])['status'] not in ('completed', 'failed', 'cancelled', 'unknown'):
+            try:
+                status = self.get(user, run['id'])['status']
+            except KeyError:
+                continue    # Hermes refused this queued message a moment ago, so its run is gone.
+            if status not in ('completed', 'failed', 'cancelled', 'unknown'):
                 self.journal.finish(user['id'], run['id'], 'unknown', error='Bridge closed; upstream outcome is unresolved')
         self._tasks.clear()
