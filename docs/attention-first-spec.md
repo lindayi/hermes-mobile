@@ -74,13 +74,15 @@ arguments, results or private text are added.
 
 ### Sessions
 
-1. Order: what needs the owner, what is running, then the rest by day.
+1. Order: what needs the owner, what is running, then the rest under Today, Last 7
+   days and the month. Most days have one session, so a heading for each day would
+   be on almost every row.
 2. Titles use up to two lines. The second line has words, not symbols: "Waiting
    for you", the current step and time, "Failed", or "New answer" with the age.
    The source shows only when it is not this app.
 3. The list updates while it is visible. An update does not move the reader, close
    an open row, or take focus.
-4. Each day is one block under its own heading. The heading has the size of a title
+4. Each of these groups is one block under its own heading. The heading has the size of a title
    and more weight. A line separates the sessions in a block. A dot marks a new answer.
 
 ### Approvals and questions

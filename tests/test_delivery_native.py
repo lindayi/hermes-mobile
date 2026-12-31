@@ -41,11 +41,11 @@ def make_job(home, body='print("unchanged result")'):
                      deliver='mobile_delivery:owner')
     (home/'delivery.token').write_text('test-private-token')
     (home/'delivery.token').chmod(0o600)
-    import yaml
     config = {'cron': {'wrap_response': False}, 'platforms': {'mobile_delivery': {
         'enabled': True, 'extra': {'profile':'default', 'token_file':'delivery.token',
                                  'bindings': {'owner': [job['id']]}}}}}
-    (home/'config.yaml').write_text(yaml.safe_dump(config))
+    # JSON is valid YAML, and it keeps every job ID in quotes.
+    (home/'config.yaml').write_text(json.dumps(config))
     from gateway.config import PlatformConfig
     obj = adapter(PlatformConfig.from_dict(config['platforms']['mobile_delivery']))
     return job, obj
@@ -83,6 +83,24 @@ def test_standalone_execution_preserves_metadata(native, monkeypatch):
     assert len(requests) == 1, 'Standalone delivery must preserve execution metadata'
     from cron.executions import list_executions
     assert requests[0]['run_id'] == list_executions(job_id=job['id'])[0]['id']
+
+
+def test_a_job_id_that_looks_like_a_number_stays_text_in_the_config(native, monkeypatch):
+    # YAML 1.2 reads 0804406057e5 as a number, and about one random ID in 200 has that form.
+    import uuid
+    from types import SimpleNamespace
+    import cron.jobs as jobs
+    from hermes_cli.config import load_config
+    scheduler, home = native
+    original = jobs.create_job
+    def create(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(uuid, 'uuid4', lambda: SimpleNamespace(hex='0804406057e5' + '0' * 20))
+            return original(*args, **kwargs)
+    monkeypatch.setattr(jobs, 'create_job', create)
+    job, _ = make_job(home)
+    assert job['id'] == '0804406057e5'
+    assert load_config()['platforms']['mobile_delivery']['extra']['bindings'] == {'owner': [job['id']]}
 
 
 def test_long_result_is_atomic_not_truncated(native, monkeypatch):
@@ -153,10 +171,9 @@ def test_failed_mobile_destination_does_not_block_actual_whatsapp_sender(native,
     from hermes_cli.plugins import PluginContext, PluginManager, PluginManifest
     from plugins.platforms.whatsapp.adapter import register
     register(PluginContext(PluginManifest(name='whatsapp-platform'), PluginManager()))
-    import yaml
-    config = yaml.safe_load((home/'config.yaml').read_text())
+    config = json.loads((home/'config.yaml').read_text())
     config['platforms']['whatsapp'] = {'enabled':True, 'extra':{'bridge_port':3000}}
-    (home/'config.yaml').write_text(yaml.safe_dump(config))
+    (home/'config.yaml').write_text(json.dumps(config))
     job['deliver'] = 'mobile_delivery:owner,origin'
     job['origin'] = {'platform':'whatsapp','chat_id':'15555550123@s.whatsapp.net'}
     assert scheduler.run_one_job(job)
