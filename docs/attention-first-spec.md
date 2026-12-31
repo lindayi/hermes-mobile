@@ -1,0 +1,130 @@
+# Attention first: approved redesign
+
+The owner approved the second version of design 2 on 30 December 2026, with sans
+answers and a 30 minute approval limit. Baseline: `e6af216` (pull request 162).
+The prototype is a reference for look and behavior. It is not source to copy:
+the approval, steering, history, deletion and account guards in the app stay.
+
+Deliver as three pull requests, in order. Each needs its own issue, observed RED
+then GREEN, hosted checks and Copilot review. Keep existing safety assertions.
+Change an assertion only where it encodes a layout that this document replaces.
+
+## PR 1: facts the design needs
+
+### 1A. Approval limit follows Hermes
+
+Cause (source-confirmed): `orchestration.py` limits every approval to 300
+seconds. The native event has `timeout_s` and no `expires_at`. If only the native
+limit is raised, the run waits behind a card that says it expired.
+
+1. A new approval expires at the earlier of `expires_at` and the request time plus
+   `timeout_s`. A missing, non-finite, boolean or non-positive value gives 300
+   seconds. The app never waits longer than 1800 seconds.
+2. This applies to a new approval and to recovered details. A replayed event does
+   not extend an approval that is already stored.
+3. The notification, the list, the detail read and the decision use the same
+   stored time. A decision after that time is still refused.
+4. After this is live, set `approvals.timeout: 1800` in the owner's Hermes
+   configuration. That is an operator step, not part of a pull request. It also
+   applies to WhatsApp and the CLI.
+
+### 1B. Line breaks in answers
+
+One line break inside a paragraph or list item of an answer shows as a line
+break. Code, tables, headings and links do not change. Copy still returns the
+original text. Text still never reaches an HTML parser, and time stays linear.
+
+### 1C. New answers
+
+1. The server stores, for each user, profile and session, the newest finished run
+   that the user has seen. The table is additive, so older code ignores it.
+2. The session list marks a session as unread when its newest run completed after
+   that. Runs that finished before this feature first starts are never unread.
+3. A session is marked seen only when its finished answer is shown in a visible
+   page. The request names the run, uses the normal session and CSRF checks, and
+   cannot move the mark backwards. Deleting a session removes its mark.
+
+### 1D. Current step
+
+The session list gives the latest public step of each active run on that page,
+from the summary that the chat already shows. One bounded read per page. No
+arguments, results or private text are added.
+
+## PR 2: the design
+
+### Visual language
+
+- Five text sizes (13, 15, 17, 20, 28 at the default setting), two weights (400,
+  600) and three corner sizes. Sizes are relative and follow the iPhone text size.
+- System sans everywhere. Monospace only for commands, paths and code.
+- Neutral off-white and near-black themes. Amber means that something waits for
+  the owner. Red means that a run failed, or an action that destroys or stops.
+  Nothing else has a color.
+- Text contrast is at least 4.5:1. Every target is at least 44 by 44.
+
+### Places
+
+1. Two tabs, Sessions and Scheduled, and a New chat button. Settings opens from
+   the Sessions title row. Scheduled holds results, then jobs. Notification links
+   to the Inbox still open the exact item.
+2. Back, including the iPhone back swipe, returns from a chat to the list at the
+   same place. It never signs out, resends or leaves the app from a chat.
+3. Search and Filter stay in place on the Sessions title row. Swipe still only
+   reveals Delete.
+
+### Sessions
+
+1. Order: what needs the owner, what is running, then the rest by day.
+2. Titles use up to two lines. The second line has words, not symbols: "Waiting
+   for you", the current step and time, "Failed", or "New answer" with the age.
+   The source shows only when it is not this app.
+3. The list updates while it is visible. An update does not move the reader, close
+   an open row, or take focus.
+
+### Approvals and questions
+
+1. One card design at home and in the chat. It gives a plain action, a plain
+   reason and the time left. The words come from the native rule that stopped the
+   command. An unknown rule shows the native description.
+2. A command of up to 6 lines, as displayed, shows in full with Approve once.
+   A longer one opens in a reader, and only the reader has Approve once. Deny is
+   always available. The passkey check stays.
+3. The time left counts down. At the end the card says that the request expired,
+   and Ask again puts text in the message box. It never sends by itself.
+4. When a card opens in a chat, its buttons are visible without scrolling.
+
+### Chat
+
+1. The header has back, the title on up to two lines, New chat and details. Model
+   and context are in details. The empty message box is one row.
+2. A finished turn shows "Worked for 6m 12s" and the number of steps. It opens to a
+   count for each kind of step, then to the full list. Failed steps are counted
+   inside. A failed run says so outside the fold, in red.
+3. "You" and "Hermes" labels go. Message times stay, because the owner asked for
+   them earlier. The prototype left them out of the owner's own messages.
+4. Stop stays at the right of Activity. Expand stays at the top right.
+
+### Scheduled and Settings
+
+1. Schedules read as words, such as "Every day at 7:00 AM", with the next run.
+   An expression that cannot be read with certainty shows as cron text.
+2. Results open in place and are read on open. Jobs stay folded.
+3. Settings uses rows. Red is only for the final destructive step.
+
+## PR 3: iPad
+
+At 900 px and wider, the list stays beside the open chat. Each side scrolls by
+itself. Changing the width keeps the draft, the open chat and the run. Only one
+chat is live at a time.
+
+## Out of scope
+
+The message queue and branches (PR 3 of `premium-chat-spec.md`), Finance, WhatsApp
+text, scheduling behavior, and custom fonts.
+
+## Checks
+
+Real browser checks at 320, 390, 430, 1024 and 1280 px, in both themes, with large
+text, with the keyboard open, and with content that has real lengths: 13 line
+commands, 290 steps and 58 character titles. After release, on the owner's iPhone:
+back swipe, text size, a real approval and its countdown.
