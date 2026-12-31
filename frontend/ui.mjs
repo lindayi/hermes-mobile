@@ -2980,8 +2980,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!node.matches('.live-message'))return undefined;
       if(item.run_id)return item.run_id===node.dataset.historyRun;
       const late=item.timestamp-turnEnd(node);if(Number.isNaN(late))return undefined;
-      return late<=0 || late<=5 && item.role==='assistant' && typeof item.content==='string'
-        && renderMarkdown(doc,item.content).textContent===node.querySelector(':scope > .message-body').textContent;
+      return late<=0 || late<=5 && item.role==='assistant' && typeof item.content==='string' && item.content.trim()===node.answerText?.trim();
     };
     const unfinished=()=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyFinal!=='true')
       || [...sentMessages.values()].some(node=>node.dataset.sendState==='sending');
@@ -3091,7 +3090,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const flushPublic=()=>{if(output.textContent.trim()){retainPublic(streamedText(),output.dataset.historyTime===undefined?undefined:Number(output.dataset.historyTime),deltaChunks);output.textContent='';deltaChunks=[];heldBlank=[];snapshotText='';delete output.dataset.historyTime;}};
     // The finished answer reads the same as it does after reopening the chat.
     const showAnswer=text=>{
-      answer=text;deltaChunks=[];heldBlank=[];snapshotText='';
+      answer=article.answerText=text;deltaChunks=[];heldBlank=[];snapshotText='';
       // Moved one by one: an answer can hold more blocks than a call takes arguments.
       const shown=answerBody(text,`journal:${run.id}:assistant`,viewedSessionId),rendered=shown.body;output.replaceChildren();
       while(rendered.firstChild)output.append(rendered.firstChild);

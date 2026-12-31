@@ -247,6 +247,14 @@ for(const when of ['at the same check as the turn','at a later check'])for(const
     assert.deepEqual(h.texts().slice(2),['Ask here','Answer here','From a schedule']);
   }finally{h.end();}
 });
+for(const answer of ['Answer **here**','Here: MEDIA:/tmp/chart.png'])test(`an answer saved just after its run ended is not doubled: ${answer}`,async()=>{
+  const h=await open({run:{id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1010}});try{
+    await h.emit('done',{status:'completed',output:answer,updated_at:1015});h.server.run=null;const before=h.texts();
+    h.server.rows.push(row(10,'user','Ask here'),row(11,'assistant',answer,{timestamp:1017}));await h.check();await h.check();
+    assert.deepEqual(h.texts(),before);
+    h.server.rows.push(row(12,'assistant','Something else',{timestamp:1018}));await h.check();assert.deepEqual(h.texts(),[...before,'Something else']);
+  }finally{h.end();}
+});
 for(const status of ['completed','running'])test(`an earlier message that is accepted as ${status} after a newer one was sent still gets its whole turn`,async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
