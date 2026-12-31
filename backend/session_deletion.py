@@ -17,7 +17,8 @@ class SessionDeletion:
             blocked = [row[0] for row in c.execute(
                 'SELECT session_id FROM session_deletions WHERE user_id=? AND profile=?',
                 (user['id'], user['profile']))]
-        return catalog.sessions(user['profile'], limit, offset, q, kind, excluded_ids=blocked)
+        return catalog.sessions(user['profile'], limit, offset, q, kind, excluded_ids=blocked,
+                                first=self.journal.attention_sessions(user['id'], user['profile']))
 
     def _list_snapshot(self, catalog, user, limit, offset, q, kind):
         """Keep one read-only observer: data_version is connection-local."""
@@ -42,6 +43,7 @@ class SessionDeletion:
         No await follows successful validation. Unrelated journal writes may
         conservatively invalidate a page; no schema/epoch or writer changes.
         """
+        import sqlite3
         from .hermes_client import IntegrationUnavailable
         for _ in range(2):
             task = asyncio.create_task(asyncio.to_thread(
@@ -57,8 +59,17 @@ class SessionDeletion:
                 task.add_done_callback(close_snapshot)
                 raise
             with closing(observer):
-                if observer.execute('PRAGMA data_version').fetchone()[0] == version:
-                    return page
+                for pause in (0.005, 0.01, 0.02, None):
+                    try:
+                        if observer.execute('PRAGMA data_version').fetchone()[0] == version:
+                            return page
+                        break
+                    except sqlite3.OperationalError:
+                        # A background save can hold the lock for a moment. Look
+                        # again soon; a lock that stays still fails the request.
+                        if pause is None:
+                            raise
+                        await asyncio.sleep(pause)
         raise IntegrationUnavailable('Session list changed during read; retry the list request')
 
     def list_page(self, catalog, user, limit, offset, q, kind):

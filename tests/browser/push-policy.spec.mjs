@@ -184,7 +184,7 @@ test(`generated held approval history preserves notification reader (${mode})`,{
   await messages.evaluate(node=>{node.scrollTop=350;});
  }
  if(mode==='route'){
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await toSessions(page);
   await page.getByRole('button',{name:'Second conversation',exact:true}).click();
   await composer.focus();
  }
@@ -267,7 +267,7 @@ test(`generated held initial approval detail preserves notification reader (${mo
   assert.ok(await messages.evaluate(node=>node.scrollTop>0),'the reader scrolls away before detail resolves');
  }
  if(mode==='route'){
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await toSessions(page);
   await page.getByRole('button',{name:'Second conversation',exact:true}).click();
   await composer.focus();
  }
@@ -376,7 +376,7 @@ test(`generated empty approval list held detail preserves placeholder reader (${
   assert.ok(await messages.evaluate(node=>node.scrollTop>0),'the reader scrolls away before detail release');
  }
  if(mode==='route'){
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await toSessions(page);
   await page.getByRole('button',{name:'Second conversation',exact:true}).click();
   await composer.focus();
  }
@@ -446,6 +446,8 @@ test(`generated explicit status retry preserves placeholder reader (${mode})`,{t
  control.approvalDetailStatus=503;
  const emptyList=page.waitForResponse(response=>new URL(response.url()).pathname==='/hermes/app-api/approvals'
   && response.request().method()==='GET');
+ // The chat must be longer than the screen, or there is no reading position to keep.
+ await page.setViewportSize({width:390,height:480});
  await mount(page,'?notification=notice-target');
  assert.deepEqual((await (await emptyList).json()).items,[],'the pending-list handler returns empty');
  const placeholder=page.locator('.notification-unavailable'),
@@ -509,7 +511,7 @@ test(`generated ordinary paginated approval reentry (${runSession}, ${mode})`,{t
    control.decisionStatus=503;releaseDecision();
    await card.getByRole('heading',{name:'Decision status unknown',exact:true}).waitFor();
   }
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await toSessions(page);
   control.sessionApprovals=[];control.realHistory=paginated;
   control.activeRun={id:'new-run',session_id:'session-one',status:'running',input:'Latest request'};
   await page.getByRole('button',{name:'First conversation',exact:true}).click();
@@ -569,7 +571,7 @@ test(`generated ordinary history recovery preserves discovery and reader (${outc
   input.focus({preventScroll:true});input.value='Unsent draft';input.setSelectionRange(3,6);
   return anchor.getBoundingClientRect().top;
  });
- if(outcome==='route')await page.getByRole('button',{name:'Chats',exact:true}).click();
+ if(outcome==='route')await toSessions(page);
  if(outcome==='owner'){control.user='other-owner';await page.evaluate(()=>app.start());}
  release();control.requestReadHold=null;
  if(['route','owner'].includes(outcome)){
@@ -610,10 +612,10 @@ test(`generated ordinary history recovery preserves discovery and reader (${outc
  assert.equal(calls.filter(call=>call.p.endsWith('/decision') || call.p.startsWith('/auth/verify') || call.p==='/runs').length,0);
  await page.evaluate(()=>app.destroy());
 }));
-test('sessions list has a compact heading and Search Filter New toolbar without summary',{timeout:30000},()=>fixture(async({page})=>{
+test('sessions list has a compact heading and Search Filter Settings toolbar without summary',{timeout:30000},()=>fixture(async({page})=>{
  await page.getByRole('button',{name:'First conversation',exact:true}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'Sessions',exact:true}).count(),1);
- assert.deepEqual(await page.locator('.history-toolbar > button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Search sessions','Filter sessions','New chat']);
+ assert.deepEqual(await page.locator('.history-toolbar > button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Search sessions','Filter sessions','Settings']);
  assert.equal(await page.locator('.list-summary').count(),0);
 }));
 test('notification choices are local drafts until the explicit Save button is pressed',{timeout:30000},()=>fixture(async({page,calls,control})=>{
@@ -659,7 +661,7 @@ test('mobile Sessions and notification Settings have readable light dark master 
  };
  for(const theme of ['light','dark']){
   await settings(page);await page.getByRole('combobox',{name:'Appearance'}).selectOption(theme);
-  await page.getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('heading',{name:'Sessions',exact:true}).waitFor();
+  await toSessions(page);await page.getByRole('heading',{name:'Sessions',exact:true}).waitFor();
   await capture(`sessions-390-${theme}.png`);
   await settings(page);let master=await checkMaster(page,theme==='light');
   if(theme==='dark'){await master.click();await page.getByText('Notifications enabled.',{exact:true}).waitFor();}
@@ -710,7 +712,7 @@ test('denied permission never invents enabled delivery or changes preferences',{
 for(const departure of ['route','owner','logout','destroy'])test(`notification setup stops after stale permission across ${departure}`,{timeout:30000},()=>fixture(async({page,calls,control})=>{
  await device(page);await page.evaluate(()=>{fixturePush.permission='default';Notification.requestPermission=()=>new Promise(resolve=>window.releasePermission=()=>{fixturePush.permission='granted';resolve('granted');});});
  await settings(page);await checkMaster(page,false);await page.getByRole('switch').click();await page.getByText('Enabling notifications…',{exact:true}).waitFor();
- if(departure==='route')await page.getByRole('button',{name:'Chats',exact:true}).click();
+ if(departure==='route')await toSessions(page);
  if(departure==='owner'){control.user='new-owner';await page.evaluate(()=>app.start());}
  if(departure==='logout'){
   // Keep logout pending long enough to expose releasing permission on click alone.
@@ -796,7 +798,7 @@ test('conversation presence heartbeats only while focused and revokes on leave',
  assert.equal(presence().at(-1).body.visible,true);
  await settings(page);await check(page,'Approvals',true);assert.equal(presence().at(-1).body.visible,false);
  const genericCount=presence().length;await page.clock.fastForward(60000);await page.waitForTimeout(50);assert.equal(presence().length,genericCount,'generic settings never suppress conversation notifications');
- await page.getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:/Second conversation/}).click();await page.waitForTimeout(80);
+ await toSessions(page);await page.getByRole('button',{name:/Second conversation/}).click();await page.waitForTimeout(80);
  assert.equal(presence().at(-1).body.session_id,'session-two');assert.equal(presence().at(-1).body.visible,true);
  const client=presence()[0].body.client_id;assert.ok(presence().every(c=>c.body.client_id===client));
  assert.deepEqual(presence().map(c=>c.body.sequence),presence().map((_,i)=>i+1));
@@ -978,7 +980,7 @@ for(const read of ['run','history'])test(`late generated ${read} request retry c
  const response=page.waitForResponse(res=>new URL(res.url()).pathname.endsWith(path)
   && (read==='run' || new URL(res.url()).searchParams.has('offset')));
  await retry.click();await request;
- await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await toSessions(page);
  await page.getByRole('button',{name:/Second conversation/}).click();
  const composer=page.getByRole('textbox',{name:'Message Hermes'});await composer.waitFor();await composer.focus();
  const before=await page.locator('.messages').evaluate(node=>node.scrollTop);
@@ -1061,7 +1063,7 @@ test('generated chat restores an omitted dispatched decision after a newer run s
  });
  const reentryDetail=page.waitForResponse(response=>new URL(response.url()).pathname==='/hermes/app-api/approvals/approval-1'
   && response.request().method()==='GET' && response.status()===200);
- await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await toSessions(page);
  await page.getByRole('button',{name:'First conversation',exact:true}).click();
  await reentryList;await reentryDetail;
  await page.getByRole('heading',{name:'Exact notification chat',exact:true}).waitFor();
@@ -1108,7 +1110,7 @@ test(`generated rejected decision settles on fresh ${detailOutcome} detail (${ru
   {id:1,role:'user',content:'Original request',run_id:'approval-run',session_id:'session-one'},
   {id:2,role:'assistant',content:'Newer response',run_id:'newer-run',session_id:'session-one'}
  ],offset:0,total:2},pages:{},runs:{}};
- await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await toSessions(page);
  control.approvalDetail={...pending,status:detailOutcome===404?'unavailable':detailOutcome,executable:false,choices:[],
   error:detailOutcome==='details_unavailable'?'':'Run is no longer active'};
  control.approvalDetailStatus=typeof detailOutcome==='number'?detailOutcome:200;
@@ -1141,7 +1143,7 @@ test(`generated rejected decision settles on fresh ${detailOutcome} detail (${ru
   const listed=page.waitForResponse(response=>new URL(response.url()).pathname==='/hermes/app-api/approvals'
    && new URL(response.url()).searchParams.has('session_id'));
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await listed;
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await toSessions(page);
   await page.getByRole('button',{name:'First conversation',exact:true}).click();
   await card.getByRole('heading',{name:expected,exact:true}).waitFor();
   assert.equal(await card.locator('button:enabled').count(),0);
@@ -1233,7 +1235,7 @@ for(const departure of [false,true])test(`generated resolved approval survives h
  await mount(page,'?notification=notice-target');
  const card=page.locator('[data-approval-id="approval-1"]');
  await card.getByRole('button',{name:'Approve once'}).waitFor();
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  const detailResponse=responseBatch(page,'/approvals/approval-1',1);
  const historyResponse=responseBatch(page,'/sessions/session-one/messages',1);
  control.approvalDetailHold=null;releaseDetail();await detailResponse;await historyResponse;
@@ -1254,7 +1256,7 @@ for(const departure of [false,true])test(`generated resolved approval survives h
  const recovered=responseBatch(page,'/sessions/session-one/messages',1);
  await retry.click();await historyRequest;
  if(departure){
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await toSessions(page);
   await page.getByRole('button',{name:/Second conversation/}).click();
   await page.getByRole('textbox',{name:'Message Hermes'}).focus();
  }
@@ -1292,11 +1294,13 @@ test('generated long approval details are keyboard-scrollable before decision',{
  const item=approvalRecord({command});
  control.notificationTarget=approvalTarget;control.approvals=[item];control.approvalDetail=item;
  await mount(page,'?notification=notice-target');
- const preview=page.getByRole('region',{name:'Approval action details'});
+ const card=page.locator('.approval-card'),review=card.getByRole('button',{name:'Review command',exact:true});await review.waitFor();
+ assert.equal(await card.getByRole('button',{name:'Approve once'}).count(),0,'a long command is approved only from the reader');
+ await review.focus();await page.keyboard.press('Enter');
+ const preview=page.getByRole('region',{name:'Full command'});
  await preview.waitFor();
  assert.equal(await preview.getAttribute('tabindex'),'0','the full action text must be keyboard focusable');
- await page.keyboard.press('Tab');
- assert.equal(await preview.evaluate(node=>node===document.activeElement),true,'Tab reaches the action text before decision controls');
+ assert.equal(await preview.evaluate(node=>node===document.activeElement),true,'the reader opens on the action text, before the decision controls');
  assert.equal(await preview.evaluate(node=>getComputedStyle(node).outlineWidth),'3px','keyboard focus is visible');
  const before=await preview.evaluate(node=>({top:node.scrollTop,height:node.scrollHeight,client:node.clientHeight}));
  assert.ok(before.height>before.client,'the long action text has a scrollable viewport');
@@ -1316,6 +1320,20 @@ test('generated long approval details are keyboard-scrollable before decision',{
  assert.equal(await page.getByRole('button',{name:'Approve once'}).evaluate(node=>node===document.activeElement),
  true,'Tab continues to the explicit decision control');
  assert.equal(calls.filter(call=>call.p.endsWith('/decision')).length,0,'keyboard review does not decide');
+}));
+
+test('a command that wraps past six lines at the real width is approved only from the reader',{timeout:30000},()=>fixture(async({page,control,calls,mount})=>{
+ // Six source lines of 38 characters: short by any fixed count, too long on a narrow phone.
+ const command=Array.from({length:6},(_,index)=>`echo ${index} `.padEnd(38,'x')).join('\n');
+ const item=approvalRecord({command});control.approvals=[item];control.approvalDetail=item;
+ await page.setViewportSize({width:800,height:844});await mount(page);
+ await page.getByRole('button',{name:'First conversation',exact:true}).click();
+ const card=page.locator('.approval-card'),approve=card.getByRole('button',{name:'Approve once',exact:true}),review=card.getByRole('button',{name:'Review command',exact:true});
+ await approve.waitFor();assert.equal(await review.count(),0,'all of it shows on a wide screen');
+ await page.setViewportSize({width:320,height:844});await review.waitFor();assert.equal(await approve.count(),0,'a narrow screen wraps it');
+ await page.setViewportSize({width:800,height:844});await approve.waitFor();
+ await page.evaluate(()=>{document.documentElement.style.fontSize='40px';});await review.waitFor();assert.equal(await approve.count(),0,'large text wraps it');
+ assert.equal(calls.filter(call=>call.p.endsWith('/decision')||call.p.startsWith('/auth/verify')).length,0);
 }));
 
 test('manual older-history loading repositions an already rendered approval card',{timeout:30000},()=>fixture(async({page,control,calls})=>{
@@ -1367,7 +1385,7 @@ test('generated approval expiry rearms an early callback and a capped distant de
    const remaining=now+distance-expiryClock.now;expiryClock.now=now+distance;fireExpiry(remaining);
   },{distance,now});
   assert.equal(await card.getByRole('heading').innerText(),'Expired');
-  assert.equal(await card.getByRole('button').count(),0);
+  assert.equal(await decisions(card).count(),0);
   await page.evaluate(()=>app.destroy());
   await page.waitForFunction(()=>expiryClock.timers.size===0);
   assert.equal(await page.evaluate(()=>expiryClock.timers.size),0);
@@ -1414,7 +1432,7 @@ test('generated run status refresh removes an externally answered approval and p
  await answeredCard.getByRole('heading',{name:'Approval unavailable',exact:true}).waitFor();
  assert.equal(await answeredCard.getByRole('button').count(),0,'the externally answered card has no controls');
  assert.equal(await siblingCard.getByRole('button').count(),2,'the still-pending sibling remains actionable');
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Message Hermes','refresh does not steal focus');
  const refreshedReads=calls.filter(call=>call.p==='/approvals'&&call.method==='GET').length;
  emitRunEvent('status',{status:'waiting_for_approval'},'external-approval-response');
@@ -1456,7 +1474,7 @@ test('generated unavailable approval stays retired after list refresh and approv
  assert.equal(await page.locator(`[data-approval-id="${target.id}"]`).count(),1);
  assert.equal(await card.getByRole('button').count(),0);
  assert.equal(await other.getByRole('button').count(),2,'a sibling with a distinct request remains actionable');
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  assert.equal(calls.filter(call=>call.p==='/approvals'&&call.method==='GET').length,before+1,
   'replayed approval events do not start another list read');
  assert.equal(calls.filter(call=>call.p.endsWith('/decision')).length,0);
@@ -1483,7 +1501,7 @@ test('generated pending-list card loses controls after its held detail returns d
  await card.getByRole('heading',{name:'Approval unavailable',exact:true}).waitFor();
  assert.equal(await card.getByRole('button').count(),0);
  assert.equal(await other.getByRole('button').count(),2,'the other approval is unchanged');
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  assert.equal(calls.filter(call=>call.p.endsWith('/decision')).length,0);
 }));
 
@@ -1694,7 +1712,7 @@ for(const status of ['completed','cancelled','unknown'])test(`generated ${status
   assert.equal(await card(pending.id).getByRole('button').count(),2,
    'the fresh pending list restores the sibling approval controls');
   control.approvals=[upgraded,pending,other];
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await toSessions(page);
   await page.getByRole('button',{name:'First conversation',exact:true}).click();
   await card('placeholder').getByRole('button',{name:'Approve once',exact:true}).waitFor();
   assert.equal(await card('placeholder').count(),1);
@@ -1792,7 +1810,7 @@ for(const resumed of [false,true])test(`generated disconnected-stream polling re
   assert.equal(await page.locator('.approval-notice').isHidden(),true);
  }else{
   assert.equal(await siblingCard.getByRole('button').count(),2);
-  assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+  assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  }
  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Message Hermes',
   'polling does not move reader focus');
@@ -1909,7 +1927,7 @@ test('generated ordinary chat accepts the actual null-session approval placehold
  assert.ok(calls.filter(call=>call.p==='/approvals'&&call.method==='GET').length>initialLists,
  'the event reconciles the tracked run approval list');
  assert.equal(calls.filter(call=>call.p.endsWith('/decision')).length,0);
- await page.locator('[data-view="chats"]').click();
+ await page.getByRole('button',{name:'Back to chats',exact:true}).click();
  await page.getByRole('button',{name:'First conversation',exact:true}).waitFor();
  const afterRoute=calls.filter(call=>call.p==='/approvals'&&call.method==='GET').length;
  await page.evaluate(item=>window.nullSessionApprovalStream.emit('approval',item),
@@ -2068,7 +2086,7 @@ for(const outcome of ['detail','failure'])test(`late approval retry ${outcome} c
  const request=page.waitForRequest(matches);
  const cancelled=page.waitForEvent('requestfailed',{predicate:matches});
  await retry.click();await request;
- await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await toSessions(page);
  await page.getByRole('button',{name:/Second conversation/}).click();
  await page.getByRole('heading',{name:'Second conversation'}).waitFor();
  const failed=await cancelled;
@@ -2124,7 +2142,7 @@ test('a locally expired approval rechecks its final status in the generated brow
  control.approvalDetail=approvalRecord({status:'resolved',executable:false,choices:[]});
  await page.clock.fastForward(2500);
  await card.getByRole('heading',{name:'Expired',exact:true}).waitFor();
- assert.equal(await card.getByRole('button').count(),0,'local expiry keeps decision controls disabled');
+ assert.equal(await decisions(card).count(),0,'local expiry keeps decision controls disabled');
 
  const detailPath='/approvals/approval-1',before=calls.filter(call=>call.p===detailPath && call.method==='GET').length;
  const response=page.waitForResponse(res=>res.url().endsWith(detailPath) && res.request().method()==='GET');
@@ -2149,14 +2167,14 @@ for(const status of ['sending','unknown'])test(`generated local expiry accepts f
  await card.getByRole('button',{name:'Approve once'}).waitFor();
  control.approvals=[];await page.clock.fastForward(2500);
  await card.getByRole('heading',{name:'Expired',exact:true}).waitFor();
- assert.equal(await card.getByRole('button').count(),0);
+ assert.equal(await decisions(card).count(),0);
  control.approvalDetail=item;
  const stalePendingResponse=page.waitForResponse(response=>
   new URL(response.url()).pathname.endsWith('/approvals/approval-1'));
  await page.evaluate(()=>dispatchEvent(new Event('focus')));
  await stalePendingResponse;
  assert.equal(await card.getByRole('heading').innerText(),'Expired','stale pending data cannot resurrect local expiry');
- assert.equal(await card.getByRole('button').count(),0);
+ assert.equal(await decisions(card).count(),0);
  control.approvalDetail={...item,status,executable:false,choices:[]};
  await page.evaluate(()=>history.replaceState({},'','/hermes/?notification=notice-target'));
  await page.evaluate(()=>app.start());
@@ -2242,13 +2260,13 @@ test('generated simultaneous expiry renders 1,000 approvals with bounded history
  assert.equal(await page.evaluate(()=>window.historyAnchorScans),1,
   'expiring mounted cards does not rescan the unchanged history anchors');
  assert.equal(await page.locator('.approval-card').count(),count);
- assert.equal(await page.locator('.approval-card button').count(),0);
+ assert.equal(await decisions(page.locator('.approval-card')).count(),0);
  assert.equal(await page.evaluate(ids=>ids.every(id=>{
   const anchor=document.querySelector(`[data-history-run="${id.replace('expiry-','expiry-run-')}"]`),
    card=document.querySelector(`[data-approval-id="${id}"]`);
   return anchor?.nextElementSibling===card;
  }),['expiry-0','expiry-499','expiry-999']),true,'representative cards retain request chronology');
- await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await toSessions(page);
  await page.getByRole('button',{name:'First conversation',exact:true}).waitFor();
  await page.evaluate(()=>app.destroy());
 }));
@@ -2380,7 +2398,7 @@ test(`generated held initial detail preserves expiry provenance (${count}, ${sta
  await page.clock.fastForward(2500);
  await card.getByRole('heading',{name:'Expired',exact:true}).waitFor();
  assert.equal(await page.locator('.approval-card h3').evaluateAll(nodes=>nodes.every(node=>node.textContent==='Expired')),true);
- assert.equal(await card.getByRole('button').count(),0);
+ assert.equal(await decisions(card).count(),0);
  assert.equal(detailReads(),1,'the regression exercises the initial fallback, not focus refresh');
  const initialResponse=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith(detailPath));
  releaseDetail();control.approvalDetailHold=null;
@@ -2388,7 +2406,7 @@ test(`generated held initial detail preserves expiry provenance (${count}, ${sta
  await page.waitForTimeout(100);
  if(stalePending){
   assert.equal(await card.getByRole('heading').innerText(),'Expired','held stale pending stays non-actionable');
-  assert.equal(await card.getByRole('button').count(),0);
+  assert.equal(await decisions(card).count(),0);
   control.approvals=[];control.approvalDetail={...items[0],status,executable:false,choices:[]};
   const refreshed=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith(detailPath));
   await page.evaluate(()=>dispatchEvent(new Event('focus')));
@@ -2417,7 +2435,7 @@ for(const status of ['sending','expired'])test(`a held ${status} detail cannot u
  assert.equal(calls.filter(call=>call.p===detailPath && call.method==='GET').length,before+1);
  const cancelled=page.waitForEvent('requestfailed',{predicate:request=>
   new URL(request.url()).pathname==='/hermes/app-api'+detailPath && request.method()==='GET'});
- await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await toSessions(page);
  await page.getByRole('button',{name:/Second conversation/}).click();
  await page.getByRole('heading',{name:'Second conversation'}).waitFor();
  const failed=await cancelled;
@@ -2434,8 +2452,9 @@ test('approval controls retain pending and card-scoped errors across focus refre
  await mount(page,'?notification=notice-target');await page.getByRole('button',{name:'Approve once'}).waitFor();
  await page.waitForTimeout(100);
  const preview=page.locator('.review-payload');
- await preview.evaluate(node=>{node.style.width='10px';node.style.height='8px';node.style.overflow='auto';node.scrollTop=8;});
- const previewScroll=await preview.evaluate(node=>node.scrollTop);
+ // Sideways, because a command that is cut off in height is approved only from the reader.
+ await preview.evaluate(node=>{node.style.width='60px';node.style.whiteSpace='pre';node.style.overflow='auto';node.scrollLeft=8;});
+ const previewScroll=await preview.evaluate(node=>node.scrollLeft);assert.equal(previewScroll,8);
  const approve=page.getByRole('button',{name:'Approve once'}),cardElement=await page.locator('.approval-card').elementHandle();
  await holdPasskey(page);
  await approve.focus();
@@ -2446,7 +2465,7 @@ test('approval controls retain pending and card-scoped errors across focus refre
  await page.evaluate(()=>dispatchEvent(new Event('focus')));await page.waitForTimeout(80);
  const focusAfterRefresh=await cardElement.evaluate(node=>({connected:node.isConnected,active:document.activeElement===node}));
  assert.ok(focusAfterRefresh.connected && focusAfterRefresh.active,`an unchanged refresh preserves keyboard focus: ${JSON.stringify(focusAfterRefresh)}`);
- assert.equal(await preview.evaluate(node=>node.scrollTop),previewScroll,'an unchanged refresh preserves preview scroll');
+ assert.equal(await preview.evaluate(node=>node.scrollLeft),previewScroll,'an unchanged refresh preserves preview scroll');
  assert.equal(await page.getByRole('button',{name:'Approve once'}).isDisabled(),true,'focus refresh must not enable duplicate approval while passkey is pending');
  await page.evaluate(()=>cancelPasskey());
  await page.locator('.approval-card').getByText(/Passkey request cancelled or not allowed/).waitFor();
@@ -2491,7 +2510,7 @@ test('late approval lists and passkey results cannot cross a newer route or owne
  let release;control.approvalHold=new Promise(resolve=>release=resolve);control.approvals=[approvalRecord()];
  await page.getByRole('button',{name:/First conversation/}).click();
  await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();
- await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await toSessions(page);
  await page.getByRole('button',{name:/Second conversation/}).click();
  await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();
  release();await page.waitForTimeout(80);
@@ -2573,7 +2592,7 @@ test('hung presence is bounded to one abortable request and ten second teardown'
  await page.evaluate(()=>dispatchEvent(new Event('blur')));assert.equal(await page.evaluate(()=>presenceTransport.requests.at(-1).visible),false);
  assert.equal(await page.evaluate(()=>presenceTransport.max),1,'superseded request is aborted before new visibility state dispatch');
  await settings(page);await check(page,'Approvals',true);await page.clock.fastForward(10000);assert.equal(await page.evaluate(()=>presenceTransport.active),0);
- await page.getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:/First conversation/}).click();
+ await toSessions(page);await page.getByRole('button',{name:/First conversation/}).click();
  await page.evaluate(()=>dispatchEvent(new Event('focus')));
  await page.waitForFunction(()=>presenceTransport.active===1 && presenceTransport.requests.at(-1)?.visible===true);
  await page.evaluate(()=>app.destroy());
@@ -2611,7 +2630,11 @@ async function device(page){
   Object.defineProperty(navigator.serviceWorker,'ready',{configurable:true,value:Promise.resolve({pushManager:{async getSubscription(){return fixturePush.subscribed?subscription:null;},async subscribe(){fixturePush.subscribed=true;return subscription;}}})});
  });
 }
-const settings=async page=>{await device(page);await page.getByRole('button',{name:'Settings',exact:true}).click();};
+// An expired request can only be asked for again. Any other control on it is a fault.
+const decisions=card=>card.getByRole('button').filter({hasNotText:/^Ask again$/});
+// A chat on a phone has no bottom tabs, so it is left with Back.
+const toSessions=async page=>{const back=page.getByRole('button',{name:'Back to chats',exact:true});if(await back.isVisible())await back.click();else await page.getByRole('button',{name:'Sessions',exact:true}).click();};
+const settings=async page=>{await device(page);const back=page.getByRole('button',{name:'Back to chats',exact:true});const open=page.getByRole('button',{name:'Settings',exact:true});if(await back.isVisible())await back.click();else if(!await open.isVisible())await page.getByRole('button',{name:'Sessions',exact:true}).click();await open.click();};
 const saveChoices=page=>page.getByRole('button',{name:'Save notification preferences',exact:true}).click();
 const checkMaster=async(page,value)=>{const control=page.getByRole('switch',{name:'Notifications on this device',exact:true});await page.waitForFunction(()=>{const n=document.querySelector('[role=switch]');return n && !n.disabled;});assert.equal(await control.getAttribute('aria-checked'),String(value));return control;};
 const check=async(page,name,value)=>{const box=page.getByRole('checkbox',{name,exact:true});await box.waitFor();assert.equal(await box.isChecked(),value);return box;};

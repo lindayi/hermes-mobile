@@ -61,7 +61,7 @@ for(const outcome of ['abandoned','accepted','late upload','concurrent removal']
     assert.equal(doc.querySelectorAll('.photo-preview').length,0);
     assert.deepEqual(deletes,[],'accepted run photos must not be released');
   }else{
-    click(doc,'Chats');await tick();
+    click(doc,'Sessions');await tick();
     if(finishUpload){finishUpload();await tick();}
     assert.deepEqual(deletes,['/sessions/s1/attachments/'+String(1).padStart(32,'0')]);
     assert.deepEqual(revoked,['blob:photo-0.png']);
@@ -312,7 +312,7 @@ test('navigation during native run admission does not delete submitted photos',a
   click(doc,'Send message');
   for(let i=0;i<20&&!acceptRun;i++)await tick();
   assert.equal(typeof acceptRun,'function');
-  click(doc,'Chats');await tick();
+  click(doc,'Sessions');await tick();
   assert.deepEqual(deletes,[]);
   acceptRun({id:'r1',session_id:'s1',status:'completed'});
   await tick();
@@ -375,12 +375,12 @@ test('native chats open safely, drafts survive navigation, failed submission rem
     if (path === '/runs') throw Object.assign(new Error('Native coordination unavailable'), {status:503});
     return {items:[]};
   });
-  assert.equal(doc.querySelectorAll('nav button').length, 4);
+  assert.deepEqual([...doc.querySelectorAll('nav button')].map(node=>node.textContent),['Sessions','Scheduled','New chat']);
   click(doc,'CLI notes'); await tick();
   assert.ok(calls.some(c => c.path === '/sessions/native%2F1/messages?latest=true&turn_boundary=true'));
   assert.equal(doc.querySelector('.message img'), null);
   const input = doc.querySelector('textarea'); input.value = 'Keep this draft'; input.dispatchEvent(new doc.defaultView.Event('input'));
-  click(doc,'Chats'); await tick(); click(doc,'CLI notes'); await tick();
+  click(doc,'Sessions'); await tick(); click(doc,'CLI notes'); await tick();
   assert.equal(doc.querySelector('textarea').value, 'Keep this draft');
   click(doc,'Send message'); await tick();
   assert.match(doc.body.textContent, /Native coordination unavailable/);
@@ -457,7 +457,7 @@ test('SSE reconnect deduplicates rendered event IDs without losing new deltas or
   events.emit('delta',{text:'.'});events.emit('delta',{text:'.'});
   assert.equal(output.textContent,'Hello!..','ID-less compatibility events are not conflated');
   assert.equal(calls.filter(c=>c.path==='/runs').length,1,'reconnect never resubmits');
-  click(doc,'Chats');await tick();click(doc,'Replay chat');await tick();
+  click(doc,'Sessions');await tick();click(doc,'Replay chat');await tick();
   assert.equal(events.closed,true);
   streams[1].emit('delta',{text:'Hello'},'1');
   assert.equal(doc.querySelector('.live-message .message-body').textContent,'Hello','new view rebuilds output from replay');
@@ -476,7 +476,7 @@ test('inbox shows actual deliveries, marks read and exposes exact approval revie
     if(path==='/approvals')return {items:[{id:'a1',action:'Create event',target:'Calendar A',expires_at:1999999999}]};
     return {items:[]};
   });
-  click(doc,'Inbox');await tick();
+  click(doc,'Scheduled');await tick();
   assert.match(doc.body.textContent,/Actual delivery/);
   assert.match(doc.body.textContent,/Create event/);assert.match(doc.body.textContent,/Calendar A/);
   doc.querySelector('[data-inbox-id="n1"] summary').click();await tick();
@@ -496,7 +496,7 @@ test('job mutations require a review dialog and never show success when backend 
     if(path==='/auth/verify/options')return {challenge_id:'c1',options:{challenge:'AQ'}};
     return {items:[]};
   },win=>{win.PublicKeyCredential=class {};win.navigator.credentials={get:async()=>fakeCredential()};});
-  click(doc,'Jobs');await tick();assert.match(doc.body.textContent,/Weekly notes/);
+  click(doc,'Scheduled');await tick();assert.match(doc.body.textContent,/Weekly notes/);
   doc.querySelector('.job-card summary').click();await tick();assert.equal(doc.querySelector('.job-card').open,true);
   click(doc,'Pause');await tick();
   assert.equal(calls.filter(c=>c.options.method==='PATCH').length,0);
@@ -525,7 +525,7 @@ for (const editing of [false,true]) test(`job ${editing ? 'edit' : 'create'} for
     if(path.startsWith('/jobs') && options.method)throw Object.assign(new Error('Profile gateway is not ready'),{status:503});
     return {items:[]};
   },win=>{win.PublicKeyCredential=class {};win.navigator.credentials={get:async()=>fakeCredential()};});
-  click(doc,'Jobs');await tick();
+  click(doc,'Scheduled');await tick();
   if(editing){doc.querySelector('.job-card summary').click();await tick();assert.equal(doc.querySelector('.job-card').open,true);}
   click(doc,editing ? 'Edit' : 'New job');
   const form=doc.querySelector('form');
@@ -559,7 +559,7 @@ for (const control of ['Delete','Resume']) test(`job ${control} sends confirmed 
     return new Response(JSON.stringify(result),{status});
   });
   const {doc}=await setup(api.request,win=>{win.PublicKeyCredential=class {};win.navigator.credentials={get:async()=>fakeCredential()};});
-  click(doc,'Jobs');await tick();doc.querySelector('.job-card summary').click();await tick();assert.equal(doc.querySelector('.job-card').open,true);click(doc,control);await tick();
+  click(doc,'Scheduled');await tick();doc.querySelector('.job-card summary').click();await tick();assert.equal(doc.querySelector('.job-card').open,true);click(doc,control);await tick();
   assert.equal(calls.some(c=>c.path==='/jobs/abcdef012345'),false);
   click(doc,'Confirm change');await tick();
   const mutation=calls.find(c=>c.path==='/jobs/abcdef012345');
@@ -590,7 +590,7 @@ for (const failure of ['cancelled','rejected','unsupported']) test(`job mutation
       return fakeCredential();
     }};
   });
-  click(doc,'Jobs');await tick();doc.querySelector('.job-card summary').click();await tick();assert.equal(doc.querySelector('.job-card').open,true);click(doc,'Delete');await tick();click(doc,'Confirm change');await tick();
+  click(doc,'Scheduled');await tick();doc.querySelector('.job-card summary').click();await tick();assert.equal(doc.querySelector('.job-card').open,true);click(doc,'Delete');await tick();click(doc,'Confirm change');await tick();
   assert.equal(calls.some(c=>c.path.startsWith('/jobs') && c.options.method),false);
   assert.match(doc.body.textContent,/cancelled|Passkey verification failed|Passkeys are not supported/);
   assert.doesNotMatch(doc.body.textContent,/Job change saved/);
@@ -672,7 +672,7 @@ for (const failure of ['cancelled','rejected','unsupported']) test(`job mutation
     click(doc,'Send message');await tick();await tick();await tick();
     const original=runs[0];
     assert.ok(original);
-    click(doc,'Chats');await tick();click(doc,'Photo fixture');await tick();
+    click(doc,'Sessions');await tick();click(doc,'Photo fixture');await tick();
     const preview=doc.querySelector('.photo-preview img');
     assert.match(preview.getAttribute('src'),/attachments\/00000000000000000000000000000001$/);
     click(doc,'Send message');await tick();await tick();await tick();
@@ -823,7 +823,7 @@ test('pending member stays in settings and cannot load agent sessions',async()=>
   const calls=[];
   const {doc}=await setup(async path=>{calls.push(path);return path==='/auth/me' ? {user:{id:'u',role:'member',status:'pending'}} : {items:[]};});
   assert.match(doc.body.textContent,/profile.*pending|preparing.*profile/i);
-  click(doc,'Chats');await tick();
+  click(doc,'Sessions');await tick();
   assert.equal(calls.some(path=>path.startsWith('/sessions')),false);
 });
 
@@ -989,9 +989,9 @@ test('UI removes decorative slogans while retaining functional instructions and 
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Chat'}],total:1};
     return {items:[]};
   });
-  for(const view of ['Chats','Inbox','Jobs','Settings']) {click(doc,view);await tick();assert.doesNotMatch(doc.body.textContent,slogans);}
+  for(const view of ['Scheduled','Sessions','Settings']) {click(doc,view);await tick();assert.doesNotMatch(doc.body.textContent,slogans);}
   assert.match(doc.body.textContent,/Recovery|passkey/i,'security functions remain');
-  click(doc,'Chats');await tick();click(doc,'Chat');await tick();assert.doesNotMatch(doc.body.textContent,slogans);
+  click(doc,'Sessions');await tick();click(doc,'Chat');await tick();assert.doesNotMatch(doc.body.textContent,slogans);
   assert.ok(doc.querySelector('textarea'));assert.ok(doc.querySelector('[aria-label="Send message"]'));
   const auth=await setup(async()=>{throw Object.assign(new Error('Sign in'),{status:401});});
   assert.doesNotMatch(auth.doc.body.textContent,slogans);
@@ -1078,7 +1078,7 @@ test('native private context is hidden and tool history is collapsed instead of 
   assert.match(doc.body.textContent,/Progress/);assert.match(doc.body.textContent,/Your answer/);
   assert.ok(doc.querySelector('.tool-preview'));
   assert.ok(doc.querySelector('details.tool-activity .tool-rows'),'tool disclosure contains actual status rows');
-  click(doc,'Rename session');await tick();
+  click(doc,'Session details');click(doc,'Rename session');await tick();
   assert.ok(doc.querySelector('input[name="title"]'));
 });
 
@@ -1113,7 +1113,7 @@ test('expired API session removes private content and returns to passkey sign in
     if(path==='/jobs')throw Object.assign(new Error('Session expired'),{status:401});
     return {items:[]};
   });
-  click(doc,'Jobs');await tick();
+  click(doc,'Scheduled');await tick();
   assert.ok([...doc.querySelectorAll('button')].some(b=>b.textContent==='Sign in with a passkey'));
   assert.equal(doc.querySelector('nav'),null);
 });
@@ -1123,5 +1123,5 @@ test('notification deep link opens authorized inbox and never submits or approve
   const {doc}=await setup(async(path,options={})=>{calls.push({path,options});if(path==='/auth/me')return {user:{id:'u',status:'ready'}};return {items:[]};},win=>win.history.replaceState(null,'','/hermes/?inbox=item1'));
   assert.ok(calls.some(c=>c.path==='/inbox'));
   assert.equal(calls.some(c=>c.options.method==='POST'),false);
-  assert.equal(doc.querySelector('[aria-current="page"]').getAttribute('aria-label'),'Inbox');
+  assert.equal(doc.querySelector('[aria-current="page"]').textContent,'Scheduled');
 });

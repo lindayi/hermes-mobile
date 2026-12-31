@@ -157,7 +157,7 @@ async function recoveryFixture({pending=false,slowMessages=false,longId=false,st
 for(const mode of ['reopened','slow-messages','fresh-list'])test(`Chromium verified receipt reconciles ${mode} exact identity`,{timeout:20000},async()=>{
  const h=await recoveryFixture({slowMessages:mode==='slow-messages'});const {page,state}=h;try{
   await h.begin();
-  if(mode==='fresh-list'){await page.getByRole('button',{name:'Inbox',exact:true}).click();await page.getByRole('heading',{name:'Inbox',exact:true}).waitFor();await page.locator('nav').getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:'Saved chat',exact:true}).waitFor();assert.equal(await page.locator('.session-delete').isDisabled(),true);}
+  if(mode==='fresh-list'){await page.getByRole('button',{name:'Scheduled',exact:true}).click();await page.getByRole('heading',{name:'Scheduled',exact:true}).waitFor();await page.locator('nav').getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:'Saved chat',exact:true}).waitFor();assert.equal(await page.locator('.session-delete').isDisabled(),true);}
   else{await page.getByRole('button',{name:'Saved chat',exact:true}).click();if(mode==='reopened'){await page.getByRole('textbox',{name:'Message Hermes',exact:true}).fill('before receipt');await page.evaluate(()=>window.oldComposer=document.querySelector('textarea[name=message]'));}else await page.locator('.conversation-head').waitFor();}
   await state.finishDelete();await page.getByText('Session deleted.',{exact:true}).waitFor();
   if(mode==='slow-messages'){assert.ok(state.finishMessages);await state.finishMessages();}

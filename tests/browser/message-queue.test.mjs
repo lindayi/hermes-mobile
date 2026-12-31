@@ -233,7 +233,7 @@ test('two open devices agree, and an older reply cannot bring a removed item bac
 test('the remembered view of a chat holds no queue to act on',async()=>{
   const s=server(),h=await open(s);
   try{
-    await h.queue('Two');h.click('Chats');await tick();const real=s.request;s.request=(path,options)=>path.includes('/s1/')?new Promise(()=>{}):real(path,options);
+    await h.queue('Two');h.click('Sessions');await tick();const real=s.request;s.request=(path,options)=>path.includes('/s1/')?new Promise(()=>{}):real(path,options);
     // Opening again shows the remembered view until the server answers.
     h.doc.querySelector('.session-row').click();await tick();assert.ok(h.doc.querySelector('.saved-view'));assert.equal(h.doc.querySelector('.message-queue'),null);assert.equal(h.named('Queue message'),null);
   }finally{h.end();}
@@ -242,7 +242,7 @@ test('the remembered view of a chat holds no queue to act on',async()=>{
 const queueKey='hermes:u:queue:s1',draftKey='hermes:u:draft:s1';
 const stored=(h,name=queueKey)=>h.win.sessionStorage.getItem(name);
 const lost=(input,idempotency_key='k')=>({[queueKey]:JSON.stringify({input,idempotency_key}),[draftKey]:input});
-async function reopen(h){h.click('Chats');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();}
+async function reopen(h){h.click('Sessions');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();}
 // Holds the next Queue request until the test answers it.
 function holdPost(s){
   const real=s.request,held=[];
@@ -283,9 +283,9 @@ using('Send stays blocked while the outcome is open, and an expired sign-in does
 
 using('Clear local drafts removes the unconfirmed copy, and its late reply changes nothing',{},async(h,s)=>{
   const held=holdPost(s);await h.queue('Private words');assert.match(stored(h),/Private words/);
-  h.click('Settings');await tick();h.click('Clear local drafts');assert.equal(stored(h),null);
+  h.click('Sessions');await tick();h.click('Settings');await tick();h.click('Clear local drafts');assert.equal(stored(h),null);
   assert.equal(Object.values({...h.win.sessionStorage}).some(value=>value.includes('Private words')),false);
-  held.stop();h.click('Chats');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();
+  held.stop();h.click('Sessions');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();
   h.type('Private words');await held[0].accept();await tick();
   assert.equal(h.box().value,'Private words','typed again after clearing, so it is a new draft');assert.equal(stored(h,draftKey),'Private words');
 });
@@ -294,7 +294,7 @@ test('deleting a chat removes its unconfirmed copy',async()=>{
   const s=server({run:null}),real=s.request;s.request=async(path,options)=>options?.method==='DELETE' && path==='/sessions/s1'?{id:'s1',deleted:true}:real(path,options);
   const h=await open(s,{storage:{[queueKey]:JSON.stringify({input:'Private words',idempotency_key:'k'})}});
   try{
-    h.click('Chats');await tick(50);h.click('Session actions: Chat one');h.click('Delete session: Chat one');await tick();
+    h.click('Sessions');await tick(50);h.click('Session actions: Chat one');h.click('Delete session: Chat one');await tick();
     h.click('Delete session');await tick(50);
     assert.equal(stored(h),null);
   }finally{h.end();}

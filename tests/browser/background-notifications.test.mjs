@@ -40,7 +40,7 @@ test('background receipt stays before newer native progress and tools within its
   assert.equal(card.nextElementSibling,later,'receipt belongs at its event boundary, not the turn footer');
   card.open=true;const native=[...h.doc.querySelectorAll('.message,.activity-summary,.tool-activity')],text=card.querySelector('.markdown strong').firstChild;h.win.getSelection().setBaseAndExtent(text,0,text,text.length);
   await h.event('focus');assert.equal(h.doc.querySelector('[data-background-id]'),card);assert.equal(card.nextElementSibling,later);assert.equal(card.open,true);assert.equal(h.win.getSelection().toString(),'Child A');assert.deepEqual([...h.doc.querySelectorAll('.message,.activity-summary,.tool-activity')],native);
-  click(h.doc,'Chats');await tick();await h.open();assert.match(h.doc.querySelector('[data-background-id]').nextElementSibling.textContent,/Later progress/);
+  click(h.doc,'Sessions');await tick();await h.open();assert.match(h.doc.querySelector('[data-background-id]').nextElementSibling.textContent,/Later progress/);
  }finally{h.close();}
 });
 
@@ -54,7 +54,7 @@ test('background receipt splits a native tool group at the event boundary withou
   const card=h.doc.querySelector('[data-background-id]');assert.equal(card.previousElementSibling,group);assert.equal(card.nextElementSibling?.querySelector('.tool-name')?.textContent,'second_tool','later tools belong after the receipt, not in the earlier folded group');
   assert.deepEqual([...h.doc.querySelectorAll('.tool-preview')],rows);assert.equal(group.open,true);assert.equal(card.nextElementSibling.open,true);assert.equal(group.querySelectorAll('.tool-preview').length,1);
   card.open=true;await h.event('focus');assert.equal(h.doc.querySelectorAll('.tool-activity').length,2);assert.equal(h.doc.querySelector('[data-background-id]'),card);assert.equal(card.open,true);
-  click(h.doc,'Chats');await tick();await h.open();assert.equal(h.doc.querySelector('[data-background-id]').nextElementSibling?.querySelector('.tool-name')?.textContent,'second_tool');
+  click(h.doc,'Sessions');await tick();await h.open();assert.equal(h.doc.querySelector('[data-background-id]').nextElementSibling?.querySelector('.tool-name')?.textContent,'second_tool');
  }finally{h.close();}
 });
 
@@ -124,7 +124,7 @@ test('existing watch refreshes receipts on focus, reconnect, visibility and boun
   await h.event('offline');items.push(item('receipt-3'));await h.event('online');assert.equal(h.doc.querySelectorAll('[data-background-id]').length,3);
   items.push(item('receipt-4'));h.doc.dispatchEvent(new h.win.Event('visibilitychange'));await tick();assert.equal(h.doc.querySelectorAll('[data-background-id]').length,4);
   assert.equal([...h.timers.values()].filter(t=>t.delay===30000).length,1);assert.equal(withoutUnitPresence(h.calls).filter(c=>c.options.method && c.options.method!=='GET').length,0);
-  click(h.doc,'Chats');await tick();const reads=h.calls.filter(c=>c.path.endsWith('/background')).length;assert.equal(h.timers.size,0);await h.event('focus');await h.event('online');assert.equal(h.calls.filter(c=>c.path.endsWith('/background')).length,reads);
+  click(h.doc,'Sessions');await tick();const reads=h.calls.filter(c=>c.path.endsWith('/background')).length;assert.deepEqual([...h.timers.values()].map(t=>t.delay),[5000],'only the list refresh is left');await h.event('focus');await h.event('online');assert.equal(h.calls.filter(c=>c.path.endsWith('/background')).length,reads);
  }finally{h.close();}
 });
 test('count-saturated snapshots show newest receipts chronologically and disclose omitted older results on late focus',async()=>{
@@ -199,12 +199,12 @@ for(const transition of ['reset','delete'])test(`late saturated response cannot 
  try{
   await h.open();assert.ok(h.doc.querySelector('.background-omitted'));pending=deferred();const stale=pending;await h.event('focus');
   const oldMessages=h.doc.querySelector('.messages'),oldHTML=oldMessages.innerHTML,signal=h.calls.filter(c=>c.path.endsWith('/background')).at(-1).options.signal;
-  click(h.doc,'Chats');await tick();assert.equal(signal.aborted,true);items=[];pending=null;
+  click(h.doc,'Sessions');await tick();assert.equal(signal.aborted,true);items=[];pending=null;
   if(transition==='delete'){click(h.doc,'Session actions: First conversation');click(h.doc,'Delete session: First conversation');await tick();click(h.doc,'Delete session');await tick();assert.equal(h.app.state.session,null);}
   else await h.open();
   stale.resolve({items:saturated});await tick();assert.equal(h.doc.querySelectorAll('[data-background-id],.background-omitted').length,0);assert.equal(oldMessages.innerHTML,oldHTML,'detached transcript is not changed by stale callbacks');
   if(transition==='reset'){await h.event('focus');assert.equal(h.doc.querySelectorAll('[data-background-id],.background-omitted').length,0);}
-  else assert.equal(h.timers.size,0);
+  else assert.deepEqual([...h.timers.values()].map(t=>t.delay),[5000],'only the list refresh is left');
  }finally{h.close();}
 });
 for(const status of [403,404,410])test(`removed saturated target ${status} clears cards and omission notice together`,async()=>{
@@ -222,7 +222,7 @@ test('untrusted receipt payloads are validated, bounded and rendered only throug
 for(const transition of ['route','account','profile','destroy','abort'])test(`late background response is fenced after ${transition}`,async()=>{
  const pending=deferred();const h=await setup(p=>p.endsWith('/background')?pending.promise:undefined);
  try{await h.open();const messages=h.doc.querySelector('.messages'),request=h.calls.find(c=>c.path.endsWith('/background'));assert.ok(request.options.signal,'bounded abortable request');
-  if(transition==='route'){click(h.doc,'Chats');await tick();await h.open('Second conversation');}
+  if(transition==='route'){click(h.doc,'Sessions');await tick();await h.open('Second conversation');}
   if(transition==='account')h.app.state.user.id='different-user';
   if(transition==='profile')h.app.state.user.profile='different-profile';
   if(transition==='destroy')h.app.destroy();
@@ -232,11 +232,11 @@ for(const transition of ['route','account','profile','destroy','abort'])test(`la
 });
 for(const status of [0,403,404,410])test(`fresh reset or removed target (${status}) removes receipts without reviving history`,async()=>{
  let reset=false;const h=await setup(p=>{if(!p.endsWith('/background'))return;if(!reset)return {items:[item()]};if(status)throw Object.assign(new Error('Gone'),{status});return {items:[]};});
- try{await h.open();assert.equal(h.doc.querySelectorAll('[data-background-id]').length,1);const textarea=h.doc.querySelector('textarea');reset=true;await h.event('focus');assert.equal(h.doc.querySelectorAll('[data-background-id]').length,0);assert.equal(h.doc.querySelector('textarea'),textarea);click(h.doc,'Chats');await tick();await h.open();assert.equal(h.doc.querySelectorAll('[data-background-id]').length,0);assert.equal(withoutUnitPresence(h.calls).filter(c=>c.options.method && c.options.method!=='GET').length,0);}finally{h.close();}
+ try{await h.open();assert.equal(h.doc.querySelectorAll('[data-background-id]').length,1);const textarea=h.doc.querySelector('textarea');reset=true;await h.event('focus');assert.equal(h.doc.querySelectorAll('[data-background-id]').length,0);assert.equal(h.doc.querySelector('textarea'),textarea);click(h.doc,'Sessions');await tick();await h.open();assert.equal(h.doc.querySelectorAll('[data-background-id]').length,0);assert.equal(withoutUnitPresence(h.calls).filter(c=>c.options.method && c.options.method!=='GET').length,0);}finally{h.close();}
 });
 test('current background 401 expires authentication but stale 401 cannot sign out another route',async()=>{
  let failure=false;const pending=deferred();const h=await setup(p=>{if(p.endsWith('/background')){if(failure)throw Object.assign(new Error('Expired'),{status:401});return pending.promise;}});
- try{await h.open();click(h.doc,'Chats');await tick();pending.reject(Object.assign(new Error('Expired'),{status:401}));await tick();assert.ok(h.app.state.user);failure=true;await h.open();assert.equal(h.app.state.user,null);assert.match(h.doc.body.textContent,/Sign in/);assert.equal(h.timers.size,0);}finally{h.close();}
+ try{await h.open();click(h.doc,'Sessions');await tick();pending.reject(Object.assign(new Error('Expired'),{status:401}));await tick();assert.ok(h.app.state.user);failure=true;await h.open();assert.equal(h.app.state.user,null);assert.match(h.doc.body.textContent,/Sign in/);assert.equal(h.timers.size,0);}finally{h.close();}
 });
 test('long trusted live chunks flush without argument spread and retain original text nodes',()=>{
  // Exercise the exact private production helper without replaying 150000 SSE
@@ -331,7 +331,7 @@ for(const mode of ['online','replay','materialized'])test(`consecutive delta bou
   assert.equal(card.previousElementSibling,first);assert.equal(first.open,false);assert.equal(card.nextElementSibling.open,false);
   await h.event('focus');assert.equal(h.doc.querySelectorAll('.activity-summary').length,2);
   if(mode==='online'){snapshot.tool_replay={run_id:'r1',cursor:3,events};}
-  click(h.doc,'Chats');await tick();await h.open();
+  click(h.doc,'Sessions');await tick();await h.open();
   const reloaded=h.doc.querySelector('[data-background-id]');
   assert.equal(reloaded.previousElementSibling.querySelector('.markdown').textContent,'EARLIER ');
   assert.equal(reloaded.nextElementSibling.querySelector('.markdown').textContent,'LATER');
@@ -351,7 +351,7 @@ test('background receipt remains inside live run between timed replay and newer 
   stream.emit('tool',{name:'first_tool',tool_call_id:'t1',status:'completed',observed_at:140},'4');
   assert.equal(live.querySelectorAll('.tool-preview').length,2);assert.equal(card.previousElementSibling,first,'completion keeps start position');assert.equal(first.open,true);assert.equal(card.open,true);assert.match(card.nextElementSibling.textContent,/Later progress/);assert.ok([...live.children].indexOf(live.querySelectorAll('.tool-activity')[1])>[...live.children].indexOf(card));
   await h.event('focus');assert.equal(h.doc.querySelector('[data-background-id]'),card);assert.equal(card.parentElement,live);assert.equal(card.open,true);
-  click(h.doc,'Chats');await tick();await h.open();assert.equal(h.doc.querySelector('[data-background-id]').parentElement,h.doc.querySelector('.live-message'));assert.match(h.doc.querySelector('[data-background-id]').nextElementSibling.textContent,/Later progress/);
+  click(h.doc,'Sessions');await tick();await h.open();assert.equal(h.doc.querySelector('[data-background-id]').parentElement,h.doc.querySelector('.live-message'));assert.match(h.doc.querySelector('[data-background-id]').nextElementSibling.textContent,/Later progress/);
  }finally{h.close();}
 });
 
@@ -417,9 +417,9 @@ for(const mode of ['completed replay','materialized reload'])test(`background-on
   Object.assign(run,{status:'completed',output:'DEFINITIVE F'});
   if(mode==='completed replay')snapshot.tool_replay={run_id:'r1',cursor:2,events};
   else{snapshot.items=JSON.parse(execFileSync('python3',['-c','import json,sys; from backend.native_catalog import _journal_turn; value=json.load(sys.stdin); print(json.dumps(_journal_turn(value[0],value[1])))'],{cwd:new URL('../../',import.meta.url),input:JSON.stringify([run,events]),encoding:'utf8'}));snapshot.run=null;}
-  click(h.doc,'Chats');await tick();await h.open();check();await h.event('focus');check();
+  click(h.doc,'Sessions');await tick();await h.open();check();await h.event('focus');check();
   // A delayed endpoint must not resurrect a draft merely because metadata exists.
-  items=[];click(h.doc,'Chats');await tick();await h.open();assert.equal(h.doc.querySelectorAll('.activity-summary').length,0);assert.doesNotMatch(h.doc.querySelector('.messages').textContent,/PUBLIC A|DRAFT B/);
+  items=[];click(h.doc,'Sessions');await tick();await h.open();assert.equal(h.doc.querySelectorAll('.activity-summary').length,0);assert.doesNotMatch(h.doc.querySelector('.messages').textContent,/PUBLIC A|DRAFT B/);
   items=[item('tail',{origin_run_id:'r1',origin_session_id:'s1',event_at:115})];await h.event('focus');check();
  }finally{h.close();}
 });

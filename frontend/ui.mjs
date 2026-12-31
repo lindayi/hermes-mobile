@@ -13,6 +13,7 @@ import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
 import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
+import {approvalWords,commandLines,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -114,9 +115,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
   };
   function leaveConversation(){
+    dropCommands();
     keepView?.();keepView=null;
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
-    currentModelSync=null;currentSends=null;currentQueue=null;openingSession=null;closeEditor?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
+    currentModelSync=null;currentSends=null;currentQueue=null;openingSession=null;closeEditor?.(false);reader?.close(false);closeDetails?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
     for(const [key,record] of approvalDecisionStates)if(record.owner===state.user?.id
         && !record.dispatched && !record.needsFreshAuthority && !record.rejectedUnavailable){
       record.state.pending=false;record.state.decisionStarted=false;
@@ -220,7 +222,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -232,24 +234,47 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const empty = (title, text) => h('div',{class:'empty'},h('h2',{},title),text ? h('p',{class:'muted'},text) : null);
   function shell() {
     content = h('main',{id:'main',class:'content',tabindex:'-1'});
-    nav = h('nav',{'aria-label':'Main navigation',class:'bottom-nav'},...['chats','inbox','jobs','settings'].map(view => button(view[0].toUpperCase()+view.slice(1), () => navigate(view),'nav-item',{'data-view':view,'aria-label':view[0].toUpperCase()+view.slice(1)})));
-    for (const item of nav.children) item.prepend(h('span',{'aria-hidden':'true',class:'nav-icon'},icon(item.dataset.view)));
+    nav = h('nav',{'aria-label':'Main navigation',class:'bottom-nav'},
+      ...Object.entries({chats:'Sessions',scheduled:'Scheduled'}).map(([view,label])=>button(label,()=>navigate(view),'nav-item',{'data-view':view})),
+      button([icon('newchat'),h('span',{},'New chat')],e=>action(e.currentTarget,async()=>{
+        // A button left over from another account or an older screen does nothing.
+        const version=routeVersion,owner=state.user?.id,bar=nav;
+        const current=()=>!destroyed && version===routeVersion && owner && owner===state.user?.id && bar===nav && bar.isConnected;
+        if(!bar.contains(e.target) || !current())return;
+        const session=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});
+        if(current())await openSession(session);
+      }),'primary nav-new',{'aria-label':'New chat',hidden:state.user?.status!=='ready'}));
     root.replaceChildren(h('a',{class:'skip-link',href:'#main'},'Skip to content'),h('div',{class:'app-shell'},
       notice,content,nav));
   }
+  const markTab=view=>{for(const item of nav.querySelectorAll('[data-view]'))item.setAttribute('aria-current',item.dataset.view===view?'page':'false');};
+  // A chat has one history entry, so Back and the iPhone back swipe return to the
+  // list. The Back button keeps that entry for the next chat: undoing it here would
+  // finish later and could close a chat that was opened in the meantime.
+  let inChat=false,listTop=null;
+  const enterChat=id=>{
+    const entry={hermesChat:id},held=win.history.state && 'hermesChat' in win.history.state;
+    win.history[held?'replaceState':'pushState'](entry,'');inChat=true;
+  };
+  const onBack=()=>{if(destroyed || !inChat || !state.user || win.history.state?.hermesChat)return;inChat=false;void navigate('chats');};
+  win.addEventListener('popstate',onBack);
   async function navigate(view) {
+    const toJobs=view==='jobs';if(view==='inbox' || toJobs)view='scheduled';
+    if(inChat){inChat=false;win.history.replaceState({hermesChat:''},'');}
     disconnect();leaveConversation();
     content.classList.remove('conversation');
     if(state.user?.status !== 'ready') view='settings';
     state.view = view;
     const version = ++routeVersion;
     inform(state.user?.status !== 'ready' ? `Your profile is ${state.user.status}. Agent access is unavailable until setup is complete.` : '');
-    for (const item of nav.children) item.setAttribute('aria-current',item.dataset.view === view ? 'page' : 'false');
+    markTab(view);
     content.replaceChildren(h('p',{class:'loading',role:'status'},'Loading…'));
     try {
-      if (view === 'chats') await chats(version);
-      else if(view === 'inbox') await inbox(version);
-      else if(view === 'jobs') await jobs(version);
+      if (view === 'chats') {
+        await chats(version);
+        if(version===routeVersion && listTop!==null){content.scrollTop=listTop;listTop=null;}
+      }
+      else if(view === 'scheduled') await scheduled(version,toJobs);
       else if(view === 'settings') await settings(version);
       else content.replaceChildren(empty(view[0].toUpperCase()+view.slice(1),'Select refresh to load your information.'));
     } catch (error) {
@@ -288,12 +313,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const row=h('div',{class:'setting-row'},h('div',{},h('strong',{},item.label || item.display_name || item.id),h('p',{class:'caption'},item.current ? 'This device' : item.status || date(item.created_at))));
         const label=({devices:'Revoke device',passkeys:'Remove passkey',invites:'Revoke invitation',members:'Disable access'})[name];
         if(name!=='members' || item.role!=='owner')row.append(button(label,e=>action(e.currentTarget,async()=>{
-          if(!await confirmChange(label+'?',name==='members' ? 'Web sessions will be revoked. Existing jobs and runs are not deleted or stopped by this action.' : `Apply to ${item.label || item.display_name || item.id}?`))return;
+          if(!await confirmChange(label+'?',name==='members' ? 'Web sessions will be revoked. Existing jobs and runs are not deleted or stopped by this action.' : `Apply to ${item.label || item.display_name || item.id}?`,{destructive:true}))return;
           await ceremony('verify');
           await api.request(`${endpoints[i]}/${encodeURIComponent(item.id)}${name==='members' ? '/disable' : ''}`,{method:name==='members' ? 'POST' : 'DELETE'});
           if(name==='devices' && item.current){await signOut(false);return;}
           await navigate('settings');inform('Security change saved.');
-        }),'danger'));
+        }),'secondary'));
         if(name==='members' && item.role==='member' && item.status==='pending')row.append(button('Provision profile',e=>action(e.currentTarget,async()=>{
           if(!await confirmChange('Provision profile?',`Create a clean profile for ${item.display_name || item.id}? This does not activate agent access; it remains pending until an operator configures and verifies the runtime. Profiles are not filesystem sandboxes.`))return;
           await ceremony('verify');
@@ -302,12 +327,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }),'secondary'));
         section.append(row);
       }
-      if(name==='devices')section.append(button('Revoke all devices',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Revoke all devices?','Every web session, including this one, will be signed out.'))return;await ceremony('verify');await api.request('/devices',{method:'DELETE'});await signOut(false);}),'danger'));
+      if(name==='devices')section.append(button('Revoke all devices',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Revoke all devices?','Every web session, including this one, will be signed out.',{destructive:true}))return;await ceremony('verify');await api.request('/devices',{method:'DELETE'});await signOut(false);}),'secondary'));
       if(name==='passkeys')section.append(button('Add a passkey',passkeyForm,'secondary'));
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
       sections.append(section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`)||name.startsWith(`hermes:${state.user.id}:queue:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
+    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`)||name.startsWith(`hermes:${state.user.id}:queue:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary')));
     content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
   // A push registration belongs to one sign-in. This record lives for one page
@@ -515,10 +540,25 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       root.append(overlay);dialog.querySelector('button').focus();
     });
   }
-  async function jobs(version) {
+  // Results, then the jobs that make them. One failing part never hides the other.
+  async function scheduled(version,toJobs=false) {
+    const results=h('section',{class:'scheduled-results','aria-label':'Results'}),plans=h('section',{class:'scheduled-jobs','aria-label':'Jobs'});
+    const load=async()=>{
+      try{await jobs(version,plans);}
+      catch(error){
+        if(version!==routeVersion)return;if(error.status===401){expiredSession();return;}
+        plans.replaceChildren(h('h2',{},'Jobs'),h('p',{class:'inline-error',role:'status'},'Jobs unavailable: ',errorMessage(error)),button('Try again',()=>void load(),'secondary'));
+      }
+    };
+    content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Scheduled'))),results,plans);
+    results.append(h('p',{class:'loading',role:'status'},'Loading…'));
+    await Promise.all([inbox(version,results),load()]);
+    if(toJobs && version===routeVersion)plans.scrollIntoView?.({block:'start'});
+  }
+  async function jobs(version,host) {
     const result=await api.request('/jobs');if(version!==routeVersion)return;
     async function mutate(job,method,body) {
-      if(!await confirmChange(method==='DELETE' ? 'Delete this job?' : 'Review job change',{name:job?.name || job?.id || 'New job',...(body || {}),...(method==='DELETE' ? {effect:'Stops future scheduling; existing results are kept.'} : {})}))return;
+      if(!await confirmChange(method==='DELETE' ? 'Delete this job?' : 'Review job change',{name:job?.name || job?.id || 'New job',...(body || {}),...(method==='DELETE' ? {effect:'Stops future scheduling; existing results are kept.'} : {})},{destructive:method==='DELETE'}))return;
       await ceremony('verify');
       await api.request(`/jobs${job?.id ? '/'+encodeURIComponent(job.id) : ''}`,{method,body:{...body,confirm:true}});
       await navigate('jobs');inform('Job change saved.');
@@ -528,12 +568,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       return h('details',{class:'card job-card',open:storage.get(foldKey)==='true',ontoggle:event=>{
         if(version===routeVersion && event.currentTarget.isConnected)storage.set(foldKey,event.currentTarget.open?'true':null);
       }},
-      h('summary',{class:'job-summary'},disclosure(),h('span',{class:'job-summary-text'},h('span',{class:'eyebrow'},job.enabled === false ? 'PAUSED' : 'SCHEDULED'),h('strong',{},job.name || job.title || job.id),h('span',{class:'caption'},typeof job.schedule==='string' ? job.schedule : JSON.stringify(job.schedule)))),
+      h('summary',{class:'job-summary'},disclosure(),h('span',{class:'job-summary-text'},h('strong',{},job.name || job.title || job.id),h('span',{class:'caption'},job.enabled===false?'Paused · ':'',scheduleWords(job.schedule),job.enabled!==false && (job.next_run_at || job.next_run)?` · Next ${date(job.next_run_at || job.next_run)}`:''))),
       h('div',{class:'job-body'},h('p',{class:'caption'},'Timezone: ',job.timezone || 'Server-defined',' · Next: ',date(job.next_run_at || job.next_run)),h('p',{class:'muted'},job.prompt || 'Script-based job; script editing is not available here.'),job.last_status ? h('p',{class:'caption'},'Last outcome: ',job.last_status) : null,h('div',{class:'actions'},
         button(job.enabled===false ? 'Resume' : 'Pause',e=>action(e.currentTarget,()=>mutate(job,'PATCH',{enabled:job.enabled===false})),'secondary'),
-        button('Edit',()=>jobForm(job,mutate),'quiet'),button('Delete',e=>action(e.currentTarget,()=>mutate(job,'DELETE')),'danger'))));
+        button('Edit',()=>jobForm(job,mutate),'quiet'),button('Delete',e=>action(e.currentTarget,()=>mutate(job,'DELETE')),'quiet'))));
     }));
-    content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Scheduled jobs')),button('New job',()=>jobForm(null,mutate),'primary')),result.items?.length ? list : empty('No scheduled jobs',''));
+    host.replaceChildren(h('div',{class:'section-heading'},h('h2',{},'Jobs'),button('New job',()=>jobForm(null,mutate),'primary')),result.items?.length ? list : empty('No scheduled jobs',''));
   }
   function jobForm(job,mutate) {
     const form=h('form',{class:'card stack',onsubmit:e=>{e.preventDefault();action(form.querySelector('[type=submit]'),async()=>{
@@ -542,9 +582,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     });}},h('h2',{},job ? 'Edit job' : 'New scheduled prompt'),field('Name','name','text',job?.name || ''),h('label',{class:'field'},h('span',{},'Prompt'),h('textarea',{name:'prompt',required:true,rows:5},job?.prompt || '')),field('Schedule (cron expression)','schedule','text',typeof job?.schedule==='string' ? job.schedule : ''),h('p',{class:'caption'},'Schedules use the server-configured timezone; timezone editing is not available here.'),h('p',{class:'caption'},'Destination and profile are assigned by the server. Script and routing changes are not available here.'),h('div',{class:'actions'},button('Cancel',()=>navigate('jobs'),'secondary'),h('button',{type:'submit',class:'primary'},'Review change')));
     content.replaceChildren(form);form.querySelector('input').focus();
   }
-  async function inbox(version) {
+  async function inbox(version,host) {
     const owner=state.user?.id;
-    const current=()=>!destroyed && version===routeVersion && owner===state.user?.id && state.view==='inbox';
+    const current=()=>!destroyed && version===routeVersion && owner===state.user?.id && state.view==='scheduled';
     const inboxAction=(control,fn)=>{
       if(!current())return;
       return action(control,async()=>{try{await fn();}catch(error){if(current())throw error;}});
@@ -587,7 +627,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const actionText=typeof item.command==='string' ? item.command
         : typeof item.action==='string' ? item.action : 'Action details are unavailable.';
       section.append(h('article',{class:'card approval inbox-approval','data-approval-id':item.id,tabindex:'-1'},h('details',{},
-        h('summary',{class:'inbox-summary inbox-approval-summary'},disclosure(),h('span',{class:'inbox-summary-text'},h('span',{class:'eyebrow'},'NEEDS YOUR REVIEW'),h('h2',{},item.title || 'Action requested'),h('span',{class:'caption'},'Expires: ',date(item.expires_at)))),
+        h('summary',{class:'inbox-summary inbox-approval-summary'},disclosure(),h('span',{class:'inbox-summary-text'},h('span',{class:'eyebrow'},'Needs your review'),h('h2',{},item.title || 'Action requested'),h('span',{class:'caption'},'Expires: ',date(item.expires_at)))),
         h('div',{class:'inbox-body'},h('pre',{class:'review-payload'},actionText),h('p',{},'Target: ',typeof item.target==='string' ? item.target : 'See action details'),
         h('div',{class:'actions'},button('Approve once',e=>inboxAction(e.currentTarget,async()=>{await ceremony('verify');if(!current())return;await api.request(`/approvals/${encodeURIComponent(item.id)}/decision`,{method:'POST',body:{decision:'once'}});if(!current())return;rememberHandledApproval(approvalKey(item),item,'resolved');await navigate('inbox');}),'primary'),
         button('Deny',e=>inboxAction(e.currentTarget,async()=>{await api.request(`/approvals/${encodeURIComponent(item.id)}/decision`,{method:'POST',body:{decision:'deny'}});if(!current())return;rememberHandledApproval(approvalKey(item),item,'resolved');await navigate('inbox');}),'secondary'))))));
@@ -595,7 +635,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(deliveries.status==='fulfilled') {
       for(const delivery of deliveries.value.items || []) {
         const item={...delivery};let reading=false;
-        const readState=h('span',{class:'eyebrow inbox-read-state'},item.read?'READ':'NEW');
+        const readState=h('span',{class:'eyebrow inbox-read-state'},item.read?'Read':'New');
         const feedback=h('div',{class:'inbox-read-status',role:'status','aria-live':'polite'});
         const dismiss=button('×',e=>{if(item.read)return inboxAction(e.currentTarget,()=>mutate(`/inbox/${encodeURIComponent(item.id)}/dismiss`));},'quiet icon-button inbox-dismiss',{'aria-label':'Dismiss',title:'Dismiss',hidden:!item.read});
         const summary=h('summary',{class:'inbox-summary'},disclosure(),h('span',{class:'inbox-summary-text'},h('strong',{},item.title || 'Notification'),h('span',{class:'inbox-summary-meta'},readState,h('time',{class:'caption'},date(item.created_at)))));
@@ -604,7 +644,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const card=h('article',{class:`card inbox-item ${item.read?'read':'unread'}`,'data-inbox-id':item.id},details,dismiss);
         const confirmRead=()=>{
           item.read=true;hasRead=true;clear.disabled=false;
-          card.classList.remove('unread');card.classList.add('read');readState.textContent='READ';dismiss.hidden=false;feedback.replaceChildren();
+          card.classList.remove('unread');card.classList.add('read');readState.textContent='Read';dismiss.hidden=false;feedback.replaceChildren();
         };
         async function read() {
           if(!current() || item.read || reading)return;
@@ -626,10 +666,129 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       if(!deliveries.value.items?.length)section.append(empty('No updates',''));
     } else section.append(h('p',{class:'inline-error'},'Inbox unavailable: ',errorMessage(deliveries.reason)));
-    content.replaceChildren(h('div',{class:'page-heading inbox-heading'},h('div',{},h('h1',{},'Inbox')),h('div',{class:'actions'},button(icon('refresh'),()=>navigate('inbox'),'quiet icon-button',{'aria-label':'Refresh',title:'Refresh'}),bulk,clear)),bulkStatus,section);
+    host.replaceChildren(h('div',{class:'section-heading inbox-heading'},h('div',{},h('h2',{},'Results')),h('div',{class:'actions'},button(icon('refresh'),()=>navigate('inbox'),'quiet icon-button',{'aria-label':'Refresh',title:'Refresh'}),bulk,clear)),bulkStatus,section);
     const params=new URL(win.location.href).searchParams;
     const target=params.get('notification') || params.get('inbox');
     if(target){const item=deliveries.status==='fulfilled' && deliveries.value.items?.find(item=>item.id===target);const card=item?.approval_id && pendingApproval(item)?approvalCard(item):[...section.querySelectorAll('[data-inbox-id]')].find(el=>el.dataset.inboxId===target);card?.scrollIntoView?.({block:'center'});if(card?.matches('.approval'))card.focus();}
+  }
+  // Requests that wait for the owner, above the sessions. A decision here uses the same
+  // passkey check and the same record as the card in the chat, so neither sends twice.
+  function needsPanel(version,changed) {
+    const owner=state.user?.id,element=h('section',{class:'needs','aria-label':'Approvals that need you',hidden:true}),cards=new Map();
+    const current=()=>!destroyed && version===routeVersion && owner===state.user?.id;
+    const expired=item=>Number.isFinite(item.expires_at) && item.expires_at*1000<=Date.now();
+    const recordKey=item=>approvalDecisionKey(owner,item.session_id,item),recordOf=item=>approvalDecisionStates.get(recordKey(item));
+    let sequence=0;
+    const drop=key=>{const entry=cards.get(key);if(!entry)return;win.clearTimeout(entry.timer);cards.delete(key);dropCommand(entry.pre);entry.card.remove();if(reader?.key===key)reader.close();};
+    const settle=()=>{element.hidden=!cards.size;changed(new Set([...cards.values()].filter(entry=>entry.phase!=='ended').map(entry=>entry.item.session_id)));};
+    function draw(entry) {
+      const record=recordOf(entry.item),phase=record?.state.uncertain?'unknown':record?.needsFreshAuthority?'checking':record?.state.pending?'busy':expired(entry.item)?'ended':'pending';
+      entry.phase=phase;entry.heading.textContent={pending:'Approval required',busy:'Decision pending',unknown:'Decision status unknown',checking:'Checking this request',ended:'Expired'}[phase];
+      entry.left.hidden=phase!=='pending';if(phase!=='pending' && reader?.key===entry.key)reader.close();
+      entry.note.textContent=phase==='ended'?entry.confirmed?'Hermes did not run the command.':'The time limit has passed. Open the chat to see what happened.':phase==='unknown'?'The decision was sent, but its result is not known. Open the chat to check. It is not sent again.':record?.state.error || entry.error;
+      entry.note.hidden=!entry.note.textContent;entry.actions.hidden=!['pending','busy'].includes(phase);entry.again.hidden=phase!=='ended';
+      for(const control of entry.actions.children)control.disabled=phase!=='pending';
+      if(phase==='ended' && !entry.asked)void confirmEnd(entry);
+    }
+    // The clock of this device ends the choice. Only the server knows if another app decided first.
+    async function confirmEnd(entry) {
+      const {item,key}=entry;let seen;
+      if(entry.asking || entry.confirmed)return;entry.asked=entry.asking=true;
+      try{seen=await api.request(`/approvals/${encodeURIComponent(item.id)}`);}
+      catch(error){if(current() && error.status===401)expiredSession();return;}
+      finally{entry.asking=false;}
+      if(!current() || cards.get(key)!==entry || entry.phase!=='ended' || !['id','run_id','request_id'].every(field=>seen?.[field]===item[field]))return;
+      if(seen.status==='expired'){entry.confirmed=true;draw(entry);}
+      else if(['resolved','resolved_external','cancelled'].includes(seen.status)){drop(key);settle();element.dispatchEvent(new win.CustomEvent('decided'));}
+    }
+    async function decide(entry,choice) {
+      const {item,key}=entry,shown=()=>current() && cards.get(key)===entry;
+      if(!shown() || expired(item) || handledApprovals.has(key) || recordOf(item))return;
+      const identity=approvalDecisionIdentity(owner,item.session_id,item),status={pending:true,decisionStarted:false,uncertain:false,error:''};
+      const record={...identity,identity,key:recordKey(item),state:status,dispatched:false,needsFreshAuthority:false,status:'verifying'};
+      const release=()=>{status.pending=false;if(approvalDecisionStates.get(record.key)===record)approvalDecisionStates.delete(record.key);};
+      if(!retainApprovalDecision(record.key,record)){entry.error='Too many unresolved approval decisions are active. Resolve one before deciding again.';draw(entry);return;}
+      entry.error='';draw(entry);
+      try{await ceremony('verify');}
+      catch(error){release();if(!shown())return;if(error.status===401){expiredSession();return;}entry.error=errorMessage(error);draw(entry);return;}
+      // Leaving the list, a changed request and the time limit all end it before anything is sent.
+      if(!shown() || expired(item) || approvalDecisionStates.get(record.key)!==record){release();if(shown())draw(entry);return;}
+      const generation=authGeneration,final={...item,executable:false,choices:[]};
+      record.dispatched=status.dispatched=status.decisionStarted=true;
+      // The chat can read the final result while this answer is on its way. That result stays.
+      const mine=()=>approvalDecisionStates.get(record.key)===record && record.dispatched,left=()=>{if(shown()){drop(key);settle();}};
+      try{
+        await api.request(`/approvals/${encodeURIComponent(item.id)}/decision`,{method:'POST',body:{decision:choice}});
+        if(!mine()){left();return;}
+        settleApprovalDecision(owner,item.session_id,item,'resolved');rememberHandledApproval(key,{...final,status:'resolved'},'resolved');
+        approvalDispatchedResult(record,'resolved');if(current()){drop(key);settle();}
+      }catch(error){
+        if(!mine()){if(error.status===401 && current() && generation===authGeneration)expiredSession();else left();return;}
+        status.pending=status.decisionStarted=false;status.error=errorMessage(error);
+        if([403,404,409].includes(error.status)){
+          record.dispatched=status.dispatched=false;record.needsFreshAuthority=status.needsFreshAuthority=true;record.status='rejected';
+          record.retryAuthorityRevision=++approvalDecisionAuthorityRevision;approvalDispatchedResult(record,'rejected',status.error);
+          entry.error=error.status===403?'Passkey verification expired. Verify again before deciding.':'This request changed. Check it again before you decide.';
+        }else{
+          status.uncertain=true;record.status='unknown';rememberHandledApproval(key,{...final,status:'unknown'},'unknown');approvalDispatchedResult(record,'unknown');
+        }
+        if(error.status===401){if(current() && generation===authGeneration)expiredSession();return;}
+        if(shown())draw(entry);
+      }
+      if(current())element.dispatchEvent(new win.CustomEvent('decided'));
+    }
+    function create(item,key,signature) {
+      const words=approvalWords(item),command=typeof item.command==='string'?item.command:item.action;
+      const entry={item,key,signature,error:'',timer:null,heading:h('h3',{id:`home-approval-${item.id}`}),note:h('p',{class:'approval-note',role:'status'}),
+        left:h('p',{class:'approval-expires'},Number.isFinite(item.expires_at)?countdown(item):null)};
+      entry.title=h('span',{});
+      const pre=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},command);
+      entry.actions=h('div',{class:'actions'},approveControl(pre,command,()=>void decide(entry,'once'),()=>openReader({key,item,command,approve:()=>void decide(entry,'once'),deny:()=>void decide(entry,'deny')})),
+        button('Deny',()=>void decide(entry,'deny'),'secondary'));
+      entry.pre=pre;
+      // After the limit, the request can only be asked for again. The words join the draft and nothing is sent.
+      entry.again=h('div',{class:'actions',hidden:true},button('Ask again',()=>{
+        if(!current() || cards.get(key)!==entry)return;
+        setDraft(item.session_id,askedAgain(boxText(item.session_id)));
+        void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));
+      },'secondary'));
+      entry.card=h('section',{class:'card approval approval-card home-approval','data-approval-id':item.id,tabindex:'-1','aria-labelledby':`home-approval-${item.id}`},
+        button([entry.title],()=>{if(current())void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));},'quiet approval-from'),
+        entry.heading,entry.left,h('p',{class:'approval-title'},words.title),words.why?h('p',{class:'approval-why'},words.why):null,pre,entry.note,entry.again,entry.actions);
+      // A timer can fire early, and a far limit is longer than one timer, so it is set again until the limit.
+      const watch=()=>{entry.timer=win.setTimeout(()=>{
+        if(!current() || cards.get(key)!==entry)return;
+        if(!expired(item)){watch();return;}
+        draw(entry);settle();
+      },Math.min(2147483647,Math.max(1,Math.ceil(item.expires_at*1000-Date.now()))));};
+      if(Number.isFinite(item.expires_at))watch();
+      return entry;
+    }
+    async function load(titles) {
+      const mine=++sequence,authority=approvalDecisionAuthorityRevision;let result;
+      // Without this read the row still says that the session waits.
+      try{result=await api.request('/approvals');}catch(error){if(current() && mine===sequence && error.status===401)expiredSession();return;}
+      if(!current() || mine!==sequence)return;
+      const listed=new Set();
+      for(const item of Array.isArray(result?.items)?result.items:[]){
+        const text=typeof item?.command==='string'?item.command:item?.action;
+        if(!item?.id || !item.run_id || !item.request_id || !item.session_id || item.inbox_visible===true || item.status!=='pending' || expired(item) || item.executable!==true
+          || !Array.isArray(item.choices) || !['once','deny'].every(choice=>item.choices.includes(choice)) || typeof text!=='string' || !text.trim())continue;
+        const key=approvalKey(item),signature=JSON.stringify(item),record=recordOf(item);
+        if(handledApprovals.has(key) && !record?.state.uncertain)continue;
+        if(record?.needsFreshAuthority && !record.dispatched && record.retryAuthorityRevision<=authority)approvalDecisionStates.delete(record.key);
+        listed.add(key);let entry=cards.get(key);
+        if(entry && entry.signature!==signature){drop(key);entry=null;}
+        if(!entry){entry=create(item,key,signature);cards.set(key,entry);element.append(entry.card);}
+        entry.title.textContent=titles.get(item.session_id) || 'Open chat';draw(entry);
+      }
+      for(const [key,entry] of cards)if(!listed.has(key) && !['busy','unknown','ended'].includes(entry.phase))drop(key);
+      settle();
+    }
+    // An end that is not confirmed yet is asked for again with the list, a few at a time.
+    const recheck=()=>{for(const entry of [...cards.values()].filter(entry=>entry.phase==='ended' && !entry.confirmed).slice(0,10))void confirmEnd(entry);};
+    return {element,load,recheck,clear(){sequence++;for(const [key,entry] of cards)if(!['busy','unknown','ended'].includes(entry.phase))drop(key);settle();},
+      destroy(){sequence++;for(const entry of cards.values())win.clearTimeout(entry.timer);cards.clear();}};
   }
   async function chats(version) {
     const owner=state.user?.id;
@@ -645,6 +804,47 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const previous=button('Previous',()=>{if(!current())return;state.offset=Math.max(0,state.offset-30);void refresh();},'quiet',{disabled:true});
     const next=button('Next',()=>{if(!current())return;state.offset+=30;void refresh();},'quiet',{disabled:true});
     const describe=selection=>`${selection.kind[0].toUpperCase()+selection.kind.slice(1)}${selection.query ? ` matching “${selection.query}”` : ''} · Page ${Math.floor(selection.offset/30)+1}`;
+    let carded=new Set(),shownAs='',pollTimer=null,pressing=false,polling=false;
+    const signatureOf=result=>JSON.stringify([Math.floor(Date.now()/60000),result.total,result.items,result.deletion_available]);
+    const hideCarded=()=>{
+      for(const row of list.querySelectorAll('.session-row'))(row.closest('.session-entry') || row).hidden=carded.has(row.dataset.sessionId);
+      for(const group of list.querySelectorAll('.session-group'))group.hidden=[...group.querySelectorAll('.session-row')].every(row=>(row.closest('.session-entry') || row).hidden);
+    };
+    const needs=needsPanel(version,ids=>{carded=ids;hideCarded();});
+    needs.element.addEventListener('decided',()=>{if(current())void poll(true);});
+    // An update never takes a tap, an open row or a dialog away from the reader.
+    const inUse=()=>pressing || doc.hidden || Boolean(list.querySelector('.actions-open,.swipe-dragging') || root.querySelector('[role=dialog]'));
+    // Deletions that another tab began and nobody has confirmed. True when one is new here.
+    function importDeletions(result) {
+      let added=false;
+      for(const item of Array.isArray(result.pending_deletions)?result.pending_deletions.slice(0,100):[]){
+        if(typeof item?.id!=='string' || !item.id || item.status!=='unconfirmed')continue;
+        const identity=deletionKey(owner,item.id);
+        if(!deletions.has(identity)){deletions.set(identity,'unconfirmed');added=true;}
+      }
+      return added;
+    }
+    async function poll(now=false) {
+      // A search, filter or page change brings its own results.
+      if(!current() || polling || !committed || results.getAttribute('aria-busy')==='true' || !now && inUse())return;
+      const revision=requestVersion,at=committed;polling=true;
+      try{
+        const result=await api.request(`/sessions?limit=30&offset=${at.offset}&q=${encodeURIComponent(at.query)}&kind=${at.kind}`);
+        if(!current() || revision!==requestVersion || at!==committed || inUse())return;
+        needs.recheck();if(importDeletions(result))updatePendingDeletions();
+        if(signatureOf(result)===shownAs){if((result.items || []).some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(result.items.map(session=>[session.id,session.title])));return;}
+        const held=list.contains(doc.activeElement)?doc.activeElement:null,part=['.session-actions','.session-delete'].find(name=>held?.matches(name)),focused=held?.closest('.session-entry,.session-row'),id=focused && (focused.dataset.sessionId || focused.querySelector('.session-row')?.dataset.sessionId);
+        const view=content.getBoundingClientRect(),find=wanted=>[...list.querySelectorAll('.session-row')].find(row=>row.dataset.sessionId===wanted);
+        const anchor=content.scrollTop>0?[...list.querySelectorAll('.session-row')].find(row=>{const box=row.getBoundingClientRect();return box.height && box.bottom>view.top;}):null,top=anchor?.getBoundingClientRect().top;
+        renderRows(result);updatePendingDeletions();count.textContent=`${result.total ?? result.items?.length ?? 0} sessions`;next.disabled=at.offset+30>=(result.total ?? 0);
+        if(id){const again=find(id),same=part && again?.closest('.session-entry')?.querySelector(part);(same && !same.disabled?same:again)?.focus({preventScroll:true});}
+        const moved=anchor && find(anchor.dataset.sessionId);if(moved)content.scrollTop+=moved.getBoundingClientRect().top-top;
+      }catch(error){if(current() && error.status===401)expiredSession();}
+      finally{polling=false;}
+    }
+    const again=()=>{pollTimer=win.setTimeout(()=>{if(!current())return;void poll().finally(()=>{if(current())again();});},5000);};
+    const press=()=>{pressing=true;},lift=()=>{win.setTimeout(()=>{pressing=false;},50);},shown=()=>{if(!doc.hidden)void poll();};
+    list.addEventListener('pointerdown',press);for(const name of ['pointerup','pointercancel'])win.addEventListener(name,lift);doc.addEventListener('visibilitychange',shown);
     function lockStaleDeletes(message) {
       for(const control of list.querySelectorAll('[data-delete-id]')){
         control.dataset.listStale='true';control.dataset.locked='true';control.disabled=true;control.title=message;
@@ -666,11 +866,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           selection.offset=Math.max(0,Math.floor((result.total-1)/30)*30);
           result=await fetchPage();if(!latest())return;
         }
-        for(const item of Array.isArray(result.pending_deletions)?result.pending_deletions.slice(0,100):[]){
-          if(typeof item?.id!=='string' || !item.id || item.status!=='unconfirmed')continue;
-          const identity=deletionKey(owner,item.id);
-          if(!deletions.has(identity))deletions.set(identity,'unconfirmed');
-        }
+        importDeletions(result);
         state.offset=selection.offset;committed=selection;
         renderRows(result);
         updatePendingDeletions();
@@ -703,36 +899,48 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!current())return;
       if(!filter.hidden){closeFilter();return;}
       filter.hidden=false;filterToggle.setAttribute('aria-expanded','true');filter.querySelector('[aria-pressed=true]')?.focus();
-    },'quiet icon-button filter-toggle',{'aria-label':'Filter sessions',title:`Filter sessions: ${state.kind[0].toUpperCase()+state.kind.slice(1)}`,'aria-controls':'conversation-filter','aria-expanded':'false','data-active':String(state.kind!=='all')});
-    const filter=h('div',{id:'conversation-filter',class:'session-filter',role:'group','aria-label':'Session filter',hidden:true,onkeydown:e=>{if(e.key==='Escape'){e.preventDefault();closeFilter(true);}}},...['chats','all','cron','tests'].map(value=>button(value[0].toUpperCase()+value.slice(1),()=>{if(!current())return;state.kind=value;state.query=search.value;state.offset=0;for(const control of filter.children)control.setAttribute('aria-pressed',String(control.dataset.kind===value));filterToggle.title=`Filter sessions: ${value[0].toUpperCase()+value.slice(1)}`;filterToggle.dataset.active=String(value!=='all');closeFilter(true);void refresh();},'filter-segment',{'data-kind':value,'aria-pressed':String(state.kind===value)})));
+    },'quiet icon-button filter-toggle',{'aria-label':'Filter sessions',title:`Filter sessions: ${state.kind[0].toUpperCase()+state.kind.slice(1)}`,'aria-controls':'conversation-filter','aria-expanded':'false','data-active':String(state.kind!=='chats')});
+    const filter=h('div',{id:'conversation-filter',class:'session-filter',role:'group','aria-label':'Session filter',hidden:true,onkeydown:e=>{if(e.key==='Escape'){e.preventDefault();closeFilter(true);}}},...['chats','all','cron','tests'].map(value=>button(value[0].toUpperCase()+value.slice(1),()=>{if(!current())return;state.kind=value;state.query=search.value;state.offset=0;for(const control of filter.children)control.setAttribute('aria-pressed',String(control.dataset.kind===value));filterToggle.title=`Filter sessions: ${value[0].toUpperCase()+value.slice(1)}`;filterToggle.dataset.active=String(value!=='chats');closeFilter(true);void refresh();},'filter-segment',{'data-kind':value,'aria-pressed':String(state.kind===value)})));
     const outsideFilter=e=>{if(!filter.contains(e.target) && !filterToggle.contains(e.target))closeFilter();};
-    doc.addEventListener('pointerdown',outsideFilter);stopExtras=()=>{requestVersion++;doc.removeEventListener('pointerdown',outsideFilter);swipe?.destroy();};
+    doc.addEventListener('pointerdown',outsideFilter);stopExtras=()=>{requestVersion++;doc.removeEventListener('pointerdown',outsideFilter);swipe?.destroy();
+      win.clearTimeout(pollTimer);needs.destroy();for(const name of ['pointerup','pointercancel'])win.removeEventListener(name,lift);doc.removeEventListener('visibilitychange',shown);};
     function renderRows(result) {
     swipe?.destroy();swipe=createSessionSwipe(doc,win);
     const visibleItems=(result.items || []).filter(session=>deletions.get(deletionKey(owner,session.id))!=='deleted');
-    list.replaceChildren(...visibleItems.map(session => {
+    const entries=visibleItems.map((session,index) => {
       const rowRevision=requestVersion;
       const rowCurrent=()=>current() && rowRevision===requestVersion && control.isConnected;
-      const control = button('',()=>{if(current() && control.isConnected)void action(null,()=>openSession(session));},'session-row',{'aria-label':session.title || 'Untitled session'});
-      const statuses={queued:['◷','Queued'],running:['◔','Running'],waiting_for_approval:['!','Waiting for approval'],waiting_for_clarification:['?','Waiting for an answer'],stopping:['■','Stopping'],failed:['×','Last run failed'],unknown:['?','Status unavailable'],idle:['−','Idle'],completed:['−','Idle'],cancelled:['■','Stopped']};
-      const status=Object.hasOwn(statuses,session.run_status)?session.run_status:'unknown';
-      control.append(h('span',{class:'session-info'},h('strong',{},session.title || 'Untitled session'),h('span',{class:'session-meta'},h('span',{class:'source'},session.source || 'unknown'),date(session.updated_at))),h('span',{class:'session-run-status','data-state':status,role:'img','aria-label':statuses[status][1],title:statuses[status][1]},['running','queued'].includes(status)?statusSymbol(status):statuses[status][0]));
+      const control = button('',()=>{if(current() && control.isConnected)void action(null,()=>openSession(session));},'session-row',{'aria-label':session.title || 'Untitled session','data-session-id':session.id});
+      const status=typeof session.run_status==='string'?session.run_status:'unknown',line=sessionLine(session);
+      const words=h('span',{id:`session-state-${index}`,class:'session-meta','data-state':line.state},
+        line.state==='working'?h('span',{class:'session-run-status','data-state':status,'aria-hidden':'true'},statusSymbol(status==='queued'?'queued':'running')):null,
+        line.lead?h('span',{class:'session-lead'},line.lead):null,...line.rest.flatMap((text,i)=>[i || line.lead?' · ':null,h('span',{},text)]));
+      control.append(h('span',{class:'session-info'},h('strong',{},session.title || 'Untitled session'),words));
+      // The name of the button is the title only, so its state is the description.
+      control.setAttribute('aria-describedby',words.id);
+      if(line.state==='unread')control.dataset.unread='true';
       if(result.deletion_available!==true)return control;
       const runBusy=['queued','running','waiting_for_approval','waiting_for_clarification','stopping'].includes(status) || status==='unknown' && Boolean(session.run?.id);
       const deletionBusy=deletions.has(deletionKey(state.user?.id,session.id)) || runBusy;
       const remove=button('Delete',e=>{const target=e.currentTarget;void action(target,()=>deleteSession(session,version,rowCurrent)).finally(()=>{if(version===routeVersion && target.isConnected && doc.activeElement===doc.body)target.focus();});},'session-delete',{'aria-label':`Delete session: ${session.title || 'Untitled session'}`,'data-delete-id':session.id,title:deletionBusy?'Finish or resolve this run or deletion before deleting':'Delete session',disabled:deletionBusy,hidden:true});
       remove.dataset.runBusy=String(runBusy);remove.dataset.locked=String(deletionBusy);
-      control.setAttribute('aria-describedby','session-action-help');
+      control.setAttribute('aria-describedby',`${words.id} session-action-help`);
       const actions=button('⋯',null,'quiet icon-button session-actions',{'aria-label':`Session actions: ${session.title || 'Untitled session'}`,title:'Session actions','aria-expanded':'false'});
       const entry=h('div',{class:'session-entry'},control,actions,remove);
       swipe.attach(entry,control,remove,actions);return entry;
-    }));
+    });
+    // Each page arrives newest first, so only the two groups on top change its order.
+    const groups=new Map([['Needs you',[]],['Working',[]]]);
+    visibleItems.forEach((session,i)=>{const name=sessionGroup(session);if(!groups.has(name))groups.set(name,[]);groups.get(name).push(entries[i]);});
+    list.replaceChildren(...[...groups].filter(([,rows])=>rows.length).map(([name,rows])=>h('section',{class:'session-group'},h('h2',{},name),...rows)));
+    shownAs=signatureOf(result);hideCarded();
+    if(visibleItems.some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(visibleItems.map(session=>[session.id,session.title])));else needs.clear();
     if(!visibleItems.length)list.append(empty('No sessions',state.query ? 'No sessions match this search and filter.' : 'No sessions in this filter.'));
     }
-    content.replaceChildren(h('div',{class:'page-heading conversation-list-heading'},h('div',{},h('h1',{},'Sessions')),h('div',{class:'history-toolbar'},searchToggle,filterToggle,button(icon('newchat'),e=>action(e.currentTarget,async()=>{if(!current())return;const session=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});if(current())await openSession(session);}),'primary icon-button',{'aria-label':'New chat',title:'New chat'}),filter)),searchForm,
-      h('p',{id:'session-action-help',class:'sr-only'},'Swipe left to reveal Delete, or use Session actions, right-click, or Shift+F10. Deletion requires confirmation.'),pendingDeletionPanel(version),results,
+    content.replaceChildren(h('div',{class:'page-heading conversation-list-heading'},h('div',{},h('h1',{},'Sessions')),h('div',{class:'history-toolbar'},searchToggle,filterToggle,button(icon('account'),()=>{if(current())void navigate('settings');},'quiet icon-button',{'aria-label':'Settings',title:'Settings'}),filter)),searchForm,
+      h('p',{id:'session-action-help',class:'sr-only'},'Swipe left to reveal Delete, or use Session actions, right-click, or Shift+F10. Deletion requires confirmation.'),pendingDeletionPanel(version),needs.element,results,
       h('div',{class:'pagination'},previous,count,next));
-    await refresh();
+    again();await refresh();
   }
   function pendingDeletionPanel(version) {
     const owner=state.user?.id;
@@ -936,14 +1144,28 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const messageBox=()=>h('textarea',{name:'message',rows:2,placeholder:'Message Hermes…','aria-label':'Message Hermes',maxlength:32000});
   // What a reopened chat shows until fresh data arrives: the last view to read
   // and scroll, and a box to go on writing in. Nothing in it can act.
+  // An empty box is one row. It opens for typing or a model choice. It closes after a
+  // click outside it, never on the press, so nothing moves under the finger.
+  function foldBox(composer,textarea) {
+    // An attribute, not :has(): that is checked again for each change in a long chat.
+    const row=()=>{composer.toggleAttribute('data-row',composer.dataset.open!=='true' && !textarea.value);};
+    const open=event=>{if(event.target.matches('textarea,select')){composer.dataset.open='true';row();}};
+    const close=event=>{if(!composer.contains(event.target))delete composer.dataset.open;row();};
+    row();textarea.addEventListener('input',row);
+    for(const type of ['focusin','change'])composer.addEventListener(type,open);
+    doc.addEventListener('click',close);
+    return {row,stop(){textarea.removeEventListener('input',row);for(const type of ['focusin','change'])composer.removeEventListener(type,open);doc.removeEventListener('click',close);}};
+  }
   function savedView(header,sessionId,owner,current) {
     const view=memory.view(owner,sessionId);if(!view)return null;
     view.className='messages saved-view';view.setAttribute('aria-label','Conversation');view.setAttribute('aria-busy','true');
     const draftKey=key(`draft:${sessionId}`),textarea=messageBox(),opened=watchOpened(view),stale=h('div',{class:'stale-view',role:'status',hidden:true});
     const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
     textarea.value=boxText(sessionId);textarea.addEventListener('input',typed);
-    content.replaceChildren(header,view,stale,h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
-      h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true}))));
+    const composer=h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
+      h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true})));
+    const fit=foldBox(composer,textarea),beforeBox=stopExtras;stopExtras=()=>{fit.stop();beforeBox?.();};
+    content.replaceChildren(header,view,stale,composer);
     view.scrollTop=view.scrollHeight;
     return {textarea,marks:()=>readingMarks(view),left:()=>view.scrollHeight-view.scrollTop,
       // Settles when the reader asks again or the connection comes back.
@@ -954,7 +1176,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         view.removeAttribute('aria-busy');stale.replaceChildren(h('p',{},`This view may be out of date. ${errorMessage(error)}`),again);stale.hidden=false;
         if(bottom)view.scrollTop=view.scrollHeight;
       }),
-      open:openTurns(view),reopen:opened,leave(messages){textarea.removeEventListener('input',typed);opened(messages);}};
+      open:openTurns(view),reopen:opened,leave(messages){textarea.removeEventListener('input',typed);fit.stop();opened(messages);}};
   }
   // An answer is seen when it is finished and its page is visible, not when it arrives.
   // PUT, because repeating it is safe: it never submits, steers or stops work.
@@ -974,15 +1196,28 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   async function openSession(session, notificationTarget=null) {
     if(deletions.get(deletionKey(state.user?.id,session.id))==='deleted'){inform('This session was deleted. Its stored history is no longer available.');return;}
+    if(state.view==='chats' && !content.classList.contains('conversation'))listTop=content.scrollTop;
     disconnect();leaveConversation();
     approvalHistoryAnchors=null;
     const version = ++routeVersion,owner=state.user?.id;
     const current=()=>!destroyed && version===routeVersion && owner===state.user?.id;
     const resolveTitle=!Object.hasOwn(session,'title');
     state.view='chats';state.session=session;openingSession=session.id;
-    for(const item of nav.children)item.setAttribute('aria-current',item.dataset.view==='chats'?'page':'false');
+    markTab('chats');enterChat(session.id);
     const title=session.title || (resolveTitle?'Session':'Untitled session');
-    const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>navigate('chats'),'quiet',{'aria-label':'Back to chats'}),h('div',{class:'conversation-title'},h('h1',{title},title),button(icon('edit'),()=>renameSession(session),'quiet',{'aria-label':'Rename session',disabled:resolveTitle})),h('span',{class:'conversation-status',role:'status','aria-live':'polite'}));
+    // Model and context live in details, so the chat keeps the space.
+    const facts=h('section',{class:'session-facts','aria-label':'Model and context',hidden:true});
+    const rename=button('Rename',()=>{closeDetails?.();renameSession(session);},'secondary',{'aria-label':'Rename session',disabled:resolveTitle});
+    const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>navigate('chats'),'quiet',{'aria-label':'Back to chats'}),h('div',{class:'conversation-title'},h('h1',{title},title),h('span',{class:'conversation-status',role:'status','aria-live':'polite'})),
+      button(icon('newchat'),e=>action(e.currentTarget,async()=>{
+        const here=()=>!destroyed && version===routeVersion && header.isConnected;if(!here())return;
+        const created=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});if(here())await openSession(created);
+      }),'quiet icon-button',{'aria-label':'New chat',title:'New chat'}),
+      button(icon('info'),()=>{
+        if(version!==routeVersion || closeDetails)return;
+        closeDetails=openSheet('Session details',close=>[h('h2',{},session.title || 'Untitled session'),facts,
+          h('div',{class:'actions'},rename,button('Close',()=>close(),'quiet'))],()=>{closeDetails=null;});
+      },'quiet icon-button',{'aria-label':'Session details',title:'Session details'}));
     content.classList.add('conversation');
     const viewOwner=JSON.stringify([owner,state.user?.profile]),early=notificationTarget?null:savedView(header,session.id,viewOwner,current);
     if(!early)content.replaceChildren(header,h('p',{class:'loading'},'Loading…'));
@@ -993,7 +1228,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(metadata?.id!==session.id || (metadata.title!==null && typeof metadata.title!=='string'))throw new Error('Session metadata unavailable.');
         session.title=metadata.title;
         const heading=header.querySelector('h1');heading.textContent=heading.title=session.title || 'Untitled session';
-        header.querySelector('[aria-label="Rename session"]').disabled=false;
+        rename.disabled=false;
         break;
       } catch(error) {
         if(!current())return;
@@ -1126,7 +1361,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const previousHeight=messages.scrollHeight,previousTop=messages.scrollTop;
         const viewport=messages.getBoundingClientRect(),readerAnchor=[...messages.children].find(node=>{
           const rect=node.getBoundingClientRect();
-          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold');
+          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold,.turn-kinds,.turn-failed');
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
         settleSavedSend(page.items);
@@ -1268,6 +1503,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const draftKey=key(`draft:${session.id}`);
     const textarea = early?.textarea ?? messageBox(),savedDraft=boxText(session.id);
     if(textarea.value!==savedDraft)textarea.value=savedDraft;
+    // Every text that the app itself puts in the box goes through here, so the box opens for it.
+    let rowBox=()=>{};const setBox=value=>{textarea.value=value;rowBox();};
     // Moving the box into the fresh composer drops focus, so note it first.
     const typing=early && doc.activeElement===textarea?[textarea.selectionStart,textarea.selectionEnd]:null;
     const selectedPhotos=[];
@@ -1422,7 +1659,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!raw.trim() || typed.trim() && (onlyIfEmpty || openedText===raw.trim()))return false;
       const next=unsentText(raw,typed),shift=typed.trim()?next.length-typed.length:0,start=textarea.selectionStart+shift,end=textarea.selectionEnd+shift;
       if(next===typed)return false;
-      textarea.value=next;if(shift)textarea.setSelectionRange(start,end);
+      setBox(next);if(shift)textarea.setSelectionRange(start,end);
       setDraft(session.id,next);return true;
     };
     const sameDraft=attempt=>draftOf.has(session.id)?draftOf.get(session.id)===attempt.idempotency_key:(drafts.get(session.id) ?? textarea.value).trim()===attempt.input;
@@ -1439,7 +1676,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(draftOf.get(session.id)===sendKey)draftOf.set(session.id,null);
       },
       accepted(attempt,run,draftSent){
-        if(draftSent)textarea.value='';
+        if(draftSent)setBox('');
         const node=settleSent(attempt,run);if(!node || liveRun(run))return;
         const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4),passed=overtaken(node);
         // An answer that is there already belongs beside its question, also when newer turns have finished.
@@ -1462,7 +1699,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       approvalListIncomplete=false;
     const approvalDataFields=[
       'id','run_id','run_session_id','request_id','session_id','status','title','command','action',
-      'target','expires_at','executable','choices','error','details_unavailable'
+      'target','expires_at','executable','choices','error','details_unavailable',
+      'description','pattern_key','pattern_keys'
     ];
     const sameApprovalIdentity=(left,right)=>left?.id===right?.id && left.run_id===right.run_id
       && left.request_id===right.request_id && left.session_id===right.session_id
@@ -1731,16 +1969,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           actionState={pending:false,decisionStarted:false,uncertain:false,error:''};
         approvalActionStates.set(key,actionState);
         const heading=h('h3',{id:`approval-title-${item.id}`});
-        const title=h('p',{},typeof item.title==='string'?item.title:'');title.hidden=!title.textContent.trim();
         const commandText=typeof item.command==='string'?item.command:typeof item.action==='string'?item.action:'';
         const command=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},commandText);command.hidden=!commandText;
+        const words=approvalWords(item);
+        const title=h('p',{class:'approval-title'},typeof item.title==='string' && item.title.trim() || (commandText?words.title:''));title.hidden=!title.textContent.trim();
+        const why=h('p',{class:'approval-why'},commandText?words.why:'');why.hidden=!why.textContent;
+        const ended=h('div',{class:'approval-ended',hidden:true}),askAgain=()=>button('Ask again',()=>{
+          if(!current())return;const box=content.querySelector('.composer textarea');if(!box)return;
+          box.value=askedAgain(box.value);
+          box.dispatchEvent(new win.Event('input',{bubbles:true}));box.focus();
+        },'secondary');
+        if(reader?.key===key && reader.command!==commandText)reader.close();
         const targetText=typeof item.target==='string'?item.target:'';
         const target=h('p',{},targetText?['Target: ',targetText]:[]);target.hidden=!targetText;
         const error=h('p',{class:'inline-error',role:'alert'});
         const itemError=h('p',{class:'caption'},typeof item.error==='string'?item.error:'');
         itemError.hidden=typeof item.error!=='string' || !item.error;
-        const expires=h('p',{class:'caption'},Number.isFinite(item.expires_at)?['Expires: ',date(item.expires_at)]:[]);
-        expires.hidden=!Number.isFinite(item.expires_at) || status!=='pending';
+        const expires=h('p',{class:'approval-expires'},Number.isFinite(item.expires_at) && status==='pending'?countdown(item):null);
         const detailsUnavailable=h('p',{class:'caption'},'No decision was sent. Review this action in the native client.');
         detailsUnavailable.hidden=item.details_unavailable!==true;
         const decisions=h('div',{class:'actions'});
@@ -1844,13 +2089,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         };
         let approve=null,deny=null;
         if(canDecide){
-          approve=button('Approve once',()=>void decide('once'),'primary');
+          approve=approveControl(command,commandText,()=>void decide('once'),()=>openReader({key,item,command:commandText,
+            approve:()=>void approvalCardViews.get(key)?.decide('once'),deny:()=>void approvalCardViews.get(key)?.decide('deny')}));
           deny=button('Deny',()=>void decide('deny'),'secondary');
           decisions.append(approve,deny);
-        }
-        view={item,heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions,approve,deny,canDecide};
-        approvalCardViews.set(key,view);
-        card.replaceChildren(heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions);
+        }else fitCommand(command,commandText);
+        view={item,heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions,approve,deny,canDecide,decide,ended,askAgain};
+        dropCommand(approvalCardViews.get(key)?.command);approvalCardViews.set(key,view);
+        card.replaceChildren(heading,expires,title,why,command,target,error,itemError,detailsUnavailable,ended,decisions);
       }
       const labels={pending:'Approval required',expired:'Expired',resolved:'Resolved',
         resolved_external:'No longer pending',cancelled:'Cancelled',unknown:'Decision status unknown',
@@ -1862,6 +2108,17 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       view.error.textContent=actionState.error;view.error.hidden=!actionState.error;
       view.itemError.hidden=typeof item.error!=='string' || !item.error;
       view.expires.hidden=!Number.isFinite(item.expires_at) || effectiveStatus!=='pending';
+      if(view.expires.hidden)view.expires.replaceChildren();
+      else if(!view.expires.childNodes.length)view.expires.append(countdown(item));
+      const ran=effectiveStatus!=='expired' || !view.command.textContent;
+      if(ran)view.ended.replaceChildren();
+      else{
+        if(!view.ended.childNodes.length)view.ended.append(h('p',{}),view.askAgain());
+        const words=locallyExpiredApproval(key)?'The time limit has passed.':'Hermes did not run the command.',line=view.ended.firstChild;
+        if(line.textContent!==words)line.textContent=words;
+      }
+      view.ended.hidden=ran;
+      if(reader?.key===key && effectiveStatus!=='pending')reader.close();
       view.detailsUnavailable.hidden=item.details_unavailable!==true && effectiveStatus!=='details_unavailable';
       view.detailsUnavailable.textContent=actionState.needsFreshAuthority
         ?'Approval status needs to be checked again. No decision is in flight.'
@@ -1889,7 +2146,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     renderApprovals=onlyKey=>{
       const count=approvalPending.size;
-      const summary=count?`${count} approval${count===1?'':'s'} require your review.`
+      const summary=count?`${count} approval${count===1?' requires':'s require'} your review.`
         :genericApproval?'An approval needs your review. Open this chat to check its current state.':'';
       approvalNotice.hidden=!count && !genericApproval && !approvalListIncomplete;
       approvalNotice.textContent=approvalListIncomplete
@@ -2502,7 +2759,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const forgetSend=sendKey=>{
       withdrawSent(sendKey);takePhotos(sends.get(sendKey)?.photos || []);endSend(sendKey);
       const attempt=attempts.get(session.id);if(attempt?.idempotency_key!==sendKey)return false;
-      if(sameDraft(attempt)){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+      if(sameDraft(attempt)){setBox('');drafts.delete(session.id);storage.set(draftKey,null);}
       clearAttempt(session.id,sendKey);return true;
     };
     settleSavedSend=items=>{
@@ -2568,7 +2825,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       steerStatus.hidden=false;steerStatus.textContent=`${attempt.status==='accepted_unconfirmed'?'Accepted — delivery unconfirmed':attempt.status==='not_delivered'?'Not delivered — retained guidance; retry explicitly':attempt.status==='rejected'?'Steering rejected — draft retained':'Steering outcome unknown — draft retained; retry only explicitly'}: ${attempt.input || ''}`;};
     const refreshSteering=async()=>{
       const runId=steeringRun,revision=++controlsRevision;if(!runId)return;
-      try{const controls=await api.request(`/runs/${encodeURIComponent(runId)}/controls`);if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=controls.steering===true;const latest=controls.attempts?.filter(a=>(!a.run_id || a.run_id===runId) && (!a.session_id || a.session_id===session.id) && (!a.user_id || a.user_id===steeringOwner)).map(reconcileSteering).at(-1);if(latest){displayAttempt(latest);if(latest.status==='not_delivered' && clearedSteer?.key===latest.idempotency_key && clearedSteer.revision===draftRevision && !textarea.value){textarea.value=latest.input || '';drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);clearedSteer=null;}}}catch{if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=false;}
+      try{const controls=await api.request(`/runs/${encodeURIComponent(runId)}/controls`);if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=controls.steering===true;const latest=controls.attempts?.filter(a=>(!a.run_id || a.run_id===runId) && (!a.session_id || a.session_id===session.id) && (!a.user_id || a.user_id===steeringOwner)).map(reconcileSteering).at(-1);if(latest){displayAttempt(latest);if(latest.status==='not_delivered' && clearedSteer?.key===latest.idempotency_key && clearedSteer.revision===draftRevision && !textarea.value){setBox(latest.input || '');drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);clearedSteer=null;}}}catch{if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=false;}
       composerAction.set(steeringStatus,steeringStop);
     };
     async function steer(retryAttempt){
@@ -2586,7 +2843,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const result=await api.request(`/runs/${encodeURIComponent(runId)}/steer`,{method:'POST',body:{input,idempotency_key:attempt.idempotency_key}});
         if(version!==routeVersion || steeringRun!==runId)return;
         const saved=reconcileSteering({...attempt,...result});storage.set(attemptKey,JSON.stringify(saved));displayAttempt(saved);
-        if(!retryAttempt && saved.status==='accepted_unconfirmed' && draftRevision===submittedRevision && textarea.value.trim()===input){clearedSteer={key:attempt.idempotency_key,revision:draftRevision};textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+        if(!retryAttempt && saved.status==='accepted_unconfirmed' && draftRevision===submittedRevision && textarea.value.trim()===input){clearedSteer={key:attempt.idempotency_key,revision:draftRevision};setBox('');drafts.delete(session.id);storage.set(draftKey,null);}
       }catch(error){if(version!==routeVersion || steeringRun!==runId)return;displayAttempt(reconcileSteering({...attempt,status:'unknown'}));if(error.status===401)expiredSession();}
       finally{if(version===routeVersion && steeringRun===runId){steeringBusy=false;composerAction.set(steeringStatus,steeringStop);}}
     }
@@ -2736,7 +2993,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:earlier?.raw ?? (input===photoPrompt?'':input);
       const record={owner,sessionId:session.id,attempt,raw,photos:submittedPhotos,state:'sending',at:earlier?.at ?? Date.now()/1000};
       sends.delete(sendKey);sends.set(sendKey,record);takePhotos(submittedPhotos);
-      if(took){if(raw.trim())setDraft(session.id,raw);draftOf.set(session.id,sendKey);textarea.value='';openedText='';}
+      if(took){if(raw.trim())setDraft(session.id,raw);draftOf.set(session.id,sendKey);setBox('');openedText='';}
       // Gone when history already showed the message, after a deletion and after signing out.
       const open=()=>owner===state.user?.id?sends.get(sendKey):null;
       const openView=()=>owner===state.user?.id && currentSends?.owner===owner && currentSends.sessionId===session.id?currentSends:null;
@@ -2838,7 +3095,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       lookup:()=>queueBusy?null:queueAttempt()?.idempotency_key,leave:()=>textarea.focus({preventScroll:true}),
       changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
     currentQueue={key:queueKey,text:()=>textarea.value,empty(){textarea.value='';},settled(){queueSaid('');offerQueue();}};
-    const technical=h('details',{class:'technical-strip',hidden:true});
+    const fit=foldBox(composer,textarea),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
       lastTelemetry=data;
@@ -2863,14 +3120,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       const usage=[number(data.usage?.input_tokens)?`input: ${data.usage.input_tokens}`:null,number(data.usage?.output_tokens)?`output: ${data.usage.output_tokens}`:null].filter(Boolean);
       if(usage.length)details.push(`Session lifetime ${usage.join(' · ')}`);
-      technical.hidden=!summary.length && !details.length;
-      technical.replaceChildren(...(technical.hidden?[]:[h('summary',{class:'technical-summary'},summary.join(' · ') || 'Session lifetime usage'),...details.map(text=>h('p',{},text))]));
+      facts.hidden=!summary.length && !details.length;
+      facts.replaceChildren(...(facts.hidden?[]:[h('p',{class:'technical-summary'},summary.join(' · ') || 'Session lifetime usage'),...details.map(text=>h('p',{},text))]));
     };
     const jump=button('',null,'jump-latest',{hidden:true});
     // The fresh view takes the place of the saved one: same reader, same draft.
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,technical,composer);
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,composer);
     if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
@@ -2890,7 +3147,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const selected=selection && !selection.isCollapsed ? {anchor:selection.anchorNode,start:selection.anchorOffset,focus:selection.focusNode,end:selection.focusOffset} : null;
       // Keep row references through group splits; native history is never
       // reordered, and re-reading every growing receipt sibling is quadratic.
-      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
+      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold,.turn-kinds,.turn-failed')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
       const liveRuns=history.filter(node=>node.matches('.live-message'));
       // Resolve every retained prefix and split before recording anchors: a
       // later receipt can insert native text before an earlier receipt's anchor.
@@ -2977,7 +3234,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const viewport=messages.getBoundingClientRect();
         // Sticky live headings do not move with transcript content and cannot
         // anchor a reader when an earlier segment changes height.
-        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold'));
+        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds,.turn-failed'));
         const anchor=candidates.find(node=>{
           if(node===backgroundOmitted || node.dataset.backgroundId && !next.has(node.dataset.backgroundId))return false;
           const rect=node.getBoundingClientRect();return rect.bottom>viewport.top && rect.top<viewport.bottom;
@@ -3180,7 +3437,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const followTail=()=>initialRestore.follow?.() ?? atTail();
     composerAction.attach?.(run);
     storage.set(key(`run:${sessionId}`),run.id,true);
-    const status=h('span',{role:'status','aria-hidden':'true'},run.status || 'submitted');
+    const statusWords=value=>({submitted:'Queued',queued:'Queued',running:'Working',waiting_for_approval:'Waiting for approval',waiting_for_clarification:'Waiting for an answer',stopping:'Stopping'})[value] || value;
+    const status=h('span',{role:'status','aria-hidden':'true'},statusWords(run.status || 'submitted'));
     const output=h('div',{class:'message-body'});
     let tools=toolActivity();
     let splitTools=false;
@@ -3222,7 +3480,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         throw error;
       }
     };
-    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},'Hermes',messageTime(run.created_at,'Started')),h('div',{class:'live-activity-heading'},h('strong',{},'Activity'),status),tools,output);
+    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},h('span',{class:'sr-only'},'Hermes'),messageTime(run.created_at,'Started')),h('div',{class:'live-activity-heading'},h('strong',{},'Activity'),status),tools,output);
     const clarificationOwner=state.user?.id;
     const clarificationCards=new Map(),clarificationTimes=new Map();
     const clarificationRecords=new Map();
@@ -3599,7 +3857,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       composerAction.set(stopPending && !finalStates.has(currentStatus)?'stopping':currentStatus,stop);
       const atBottom=followTail();
-      status.textContent=current.status || status.textContent;connection?.run(current.status);
+      status.textContent=current.status?statusWords(current.status):status.textContent;connection?.run(current.status);
       if(current.status==='running')void approvalState?.reconcile();
       // Only a terminal output supersedes streamed text. Active snapshots may
       // carry stale output; committed Progress already lives outside this tail.
@@ -3788,6 +4046,80 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }};
     if(!win.EventSource)connectionInfo('Live updates are unavailable. Checking the saved run automatically.',false);
     schedule();
+  }
+  let leftTimer=null,reader=null,closeDetails=null;
+  function tickLeft() {
+    const nodes=root.querySelectorAll('[data-expires-at]');
+    for(const node of nodes){const text=timeLeft(Number(node.dataset.expiresAt));if(node.textContent!==text)node.textContent=text;}
+    if(!nodes.length && leftTimer!==null){win.clearInterval(leftTimer);leftTimer=null;}
+  }
+  const countdown=item=>{
+    if(leftTimer===null)leftTimer=win.setInterval(tickLeft,1000);
+    return h('time',{class:'approval-left','data-expires-at':String(item.expires_at)},timeLeft(item.expires_at));
+  };
+  const askedAgain=text=>[text.trimEnd(),'The approval request expired. Please ask me again.'].filter(Boolean).join('\n');
+  // A command is long when its card cannot show all of it in 6 lines, at the width and
+  // text size it really has. Only without a layout is that an estimate.
+  const commandViews=new WeakMap(),resizedCommands=new Set();let fitFrame=0;
+  const isLong=(pre,text)=>{
+    const line=pre.getClientRects().length?parseFloat(win.getComputedStyle(pre).lineHeight):NaN;
+    return line>0?Math.round(pre.scrollHeight/line)>6 || pre.scrollHeight>pre.clientHeight+1:commandLines(text)>6;
+  };
+  function fitCommands(nodes) {
+    const cut=nodes.filter(pre=>pre.hasAttribute('data-cut'));
+    // All reads together: a long chat is laid out once here, not once for each card.
+    for(const pre of cut)pre.removeAttribute('data-cut');
+    const long=nodes.map(pre=>isLong(pre,commandViews.get(pre).text));
+    for(const pre of cut)pre.setAttribute('data-cut','');
+    const changed=nodes.map((pre,i)=>[pre,long[i]]).filter(([pre,value])=>pre.hasAttribute('data-cut')!==value);
+    const show=()=>{for(const [pre,value] of changed){pre.toggleAttribute('data-cut',value);commandViews.get(pre).show?.(value);}};
+    const view=changed[0]?.[0].closest('.messages');if(view)keepPlace(view,show);else show();
+    return long;
+  }
+  const commandSizes=win.ResizeObserver?new win.ResizeObserver(entries=>{
+    for(const {target} of entries)resizedCommands.add(target);
+    fitFrame ||= win.requestAnimationFrame(()=>{fitFrame=0;const nodes=[...resizedCommands].filter(pre=>pre.isConnected);resizedCommands.clear();fitCommands(nodes);});
+  }):null;
+  function fitCommand(pre,text,show) {commandViews.set(pre,{text,show});fitCommands([pre]);commandSizes?.observe(pre);}
+  function dropCommand(pre) {if(pre){commandSizes?.unobserve(pre);resizedCommands.delete(pre);}}
+  function dropCommands() {commandSizes?.disconnect();resizedCommands.clear();}
+  function approveControl(pre,text,approve,review) {
+    const control=button('Approve once',()=>{
+      // Measured again on the press, so a label that is out of date never approves hidden text.
+      const asked=control.textContent,[long]=fitCommands([pre]);
+      if(long || asked!=='Approve once')review();else approve();
+    },'primary');
+    fitCommand(pre,text,long=>{control.textContent=long?'Review command':'Approve once';});
+    return control;
+  }
+  // The full command, with the only Approve button that a long command has.
+  // It closes when the request behind it changes, so nobody approves other text.
+  function openReader({key,item,command,approve,deny}) {
+    reader?.close(false);
+    const words=approvalWords(item),payload=h('pre',{class:'review-payload',tabindex:'0',role:'region','aria-label':'Full command'},command),entry={key,command};
+    const choose=fn=>()=>{entry.close();fn();};
+    entry.close=openSheet('Review command',close=>[
+      h('div',{class:'approval-tag'},h('span',{},'Approval required'),Number.isFinite(item.expires_at)?countdown(item):null),
+      h('h2',{},words.title),words.why?h('p',{class:'approval-why'},words.why):null,payload,
+      h('div',{class:'actions'},button('Approve once',choose(approve),'primary'),button('Deny',choose(deny),'secondary'),button('Close',()=>close(),'quiet'))],
+      ()=>{if(reader===entry)reader=null;},payload);
+    reader=entry;
+  }
+  // Focus stays inside a sheet and returns to the control that opened it.
+  function openSheet(label,nodes,closed,focus) {
+    const previous=doc.activeElement,shell=root.querySelector('.app-shell');let open=true;
+    const close=(restore=true)=>{
+      if(!open)return;open=false;overlay.remove();shell?.removeAttribute('inert');closed?.();
+      if(restore && previous?.isConnected)previous.focus({preventScroll:true});
+    };
+    const dialog=h('section',{class:'dialog sheet',role:'dialog','aria-modal':'true','aria-label':label},...nodes(close)),overlay=h('div',{class:'dialog-overlay sheet-overlay'},dialog);
+    overlay.addEventListener('click',event=>{if(event.target===overlay)close();});
+    overlay.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){event.preventDefault();close();}
+      if(event.key==='Tab'){const controls=[...dialog.querySelectorAll('button,[tabindex="0"]')].filter(node=>!node.disabled),first=controls[0],last=controls.at(-1);
+        if(event.shiftKey && doc.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey && doc.activeElement===last){event.preventDefault();first.focus();}}
+    });
+    shell?.setAttribute('inert','');root.append(overlay);(focus || dialog.querySelector('button'))?.focus({preventScroll:true});return close;
   }
   function renameSession(session) {
     const version=routeVersion,owner=state.user?.id,previous=doc.activeElement,connection=headerState;
@@ -4009,7 +4341,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(message.role==='assistant' && message.channel==='commentary'){const progress=publicActivity(text,message.timed_chunks,Object.hasOwn(message,'timestamp')?message.timestamp:message.observed_at);if(tools.length)progress.append(toolActivity(tools));return progress;}
     const answer=message.role==='assistant' && text.trim()?answerBody(text,message.id,message.session_id || state.session?.id || ''):null;
     const copy=message.role==='assistant' ? copyButton(answer?.copy ?? text) : null;
-    const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},message.role === 'user' ? 'You' : 'Hermes',messageTime(message.timestamp),copy),
+    const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},h('span',{class:'sr-only'},message.role === 'user' ? 'You' : 'Hermes'),messageTime(message.timestamp),copy),
       answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,tools.length ? toolActivity(tools) : null);
     if(message.role==='user' && message.kind==='guidance' && message.run_id && message.idempotency_key){
       node.dataset.guidanceRun=message.run_id;node.dataset.guidanceKey=message.idempotency_key;
@@ -4096,5 +4428,5 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     catch(error) { if(destroyed || version!==routeVersion)return;state.user = null; showAuth(); if (error.status !== 401) inform(errorMessage(error),true); }
   }
   await start();
-  return {state,start,destroy(){destroyed=true;routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
+  return {state,start,destroy(){destroyed=true;win.clearInterval(leftTimer);commandSizes?.disconnect();win.cancelAnimationFrame?.(fitFrame);reader?.close(false);closeDetails?.(false);win.removeEventListener('popstate',onBack);routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
 }

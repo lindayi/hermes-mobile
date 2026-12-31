@@ -19,7 +19,7 @@ async function resizeViewport(page,viewport){
   },viewport,{timeout:5000});
 }
 
-test('390px browser shell uses local assets, has no overflow, and supports all four authenticated tabs',async()=>{
+test('390px browser shell uses local assets, has no overflow, and supports both tabs and Settings',async()=>{
   const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     if(path.startsWith('/hermes/app-api/')){res.writeHead(401,{'Content-Type':'application/json'});res.end(JSON.stringify({detail:'Sign in required'}));return;}
@@ -62,8 +62,8 @@ test('390px browser shell uses local assets, has no overflow, and supports all f
       await route.fulfill({json:data});
     });
     await page.reload();await page.getByRole('button',{name:'New chat',exact:true}).waitFor();
-    assert.equal(await page.locator('nav button').count(),4);
-    for(const label of ['Inbox','Jobs','Settings','Chats']){await page.getByRole('button',{name:label,exact:true}).click();await page.waitForTimeout(60);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${label} no overflow`);}
+    assert.equal(await page.locator('nav button').count(),3);
+    for(const label of ['Scheduled','Sessions','Settings','Sessions']){await page.getByRole('button',{name:label,exact:true}).click();await page.waitForTimeout(60);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${label} no overflow`);}
     await page.getByRole('button',{name:'A little room to think',exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();
     await page.screenshot({path:fileURLToPath(artifactURL('chat-mobile.png')),fullPage:true,animations:'disabled'});
     assert.equal(await page.locator('.messages').evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2),true,'real mobile browser opens at latest message');
@@ -74,7 +74,7 @@ test('390px browser shell uses local assets, has no overflow, and supports all f
     assert.equal(await historyCard.evaluate(el=>getComputedStyle(el).borderTopStyle),'solid','card has a box border');
     await historyCard.locator('summary').click();
     const success=page.locator('.tool-preview[data-status=success]'),failure=page.locator('.tool-preview[data-status=failed]');
-    assert.equal(await success.evaluate(el=>getComputedStyle(el).color),'rgb(40, 115, 69)','succeeded tools use restrained green');assert.equal(await failure.evaluate(el=>getComputedStyle(el).color),'rgb(168, 47, 52)','failed tools use restrained red');
+    assert.equal(await success.evaluate(el=>getComputedStyle(el).color),'rgb(93, 97, 102)','succeeded tools are quiet');assert.equal(await failure.evaluate(el=>getComputedStyle(el).color),'rgb(26, 28, 31)','a failed step is not a failed run, so it is not red');
     assert.equal(await success.locator('.tool-status-label').innerText(),'Succeeded');assert.equal(await failure.locator('.tool-status-label').innerText(),'Failed');assert.notEqual(await success.locator('.tool-status-symbol').innerText(),await failure.locator('.tool-status-symbol').innerText(),'outcomes remain distinct through text and symbols, not color');
     assert.match(await historyCard.locator('.tool-rows').innerText(),/Run: pytest tests/);
     assert.match(await historyCard.locator('.tool-rows').innerText(),/Search: Toronto forecast/);
@@ -92,10 +92,10 @@ test('390px browser shell uses local assets, has no overflow, and supports all f
     await page.locator('.messages').evaluate(el=>{el.scrollTop=el.scrollHeight;});
     const send=await page.getByRole('button',{name:'Send message'}).boundingBox();assert.ok(send.width>=44 && send.height>=44,'44px send target');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'chat no overflow');
-    await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('combobox',{name:'Appearance'}).selectOption('dark');
+    await page.getByRole('button',{name:'Back to chats',exact:true}).click();await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('combobox',{name:'Appearance'}).selectOption('dark');
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
     await page.screenshot({path:fileURLToPath(artifactURL('settings-dark.png')),fullPage:true,animations:'disabled'});
-    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chats',exact:true}).click();
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
     await page.getByRole('button',{name:'A little room to think',exact:true}).click();
     await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();
     const small=await page.locator('button:visible').evaluateAll(elements=>elements.filter(el=>el.getBoundingClientRect().height<44 || el.getBoundingClientRect().width<44).map(el=>el.textContent));

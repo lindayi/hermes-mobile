@@ -53,7 +53,7 @@ test('unknown transport result explains uncertainty and never retries automatica
 });
 test('late verified deletion clears the old target cache without navigating a newer view',async()=>{
  let finish;const h=await setup({remove:()=>new Promise(resolve=>{finish=resolve;})});try{
-  h.win.sessionStorage.setItem('hermes:owner:draft:session /1','remove');h.win.sessionStorage.setItem('hermes:owner:draft:other','keep');h.deleteButton().click();await tick();button(h.doc,'Delete session').click();await tick();button(h.doc,'Inbox').click();await tick();const before=h.calls.filter(c=>c.path.startsWith('/sessions?')).length;finish({id:'session /1',deleted:true});await tick();assert.equal(h.win.sessionStorage.getItem('hermes:owner:draft:session /1'),null);assert.equal(h.win.sessionStorage.getItem('hermes:owner:draft:other'),'keep');assert.equal(h.doc.querySelector('[aria-current=page]').dataset.view,'inbox');assert.equal(h.calls.filter(c=>c.path.startsWith('/sessions?')).length,before);
+  h.win.sessionStorage.setItem('hermes:owner:draft:session /1','remove');h.win.sessionStorage.setItem('hermes:owner:draft:other','keep');h.deleteButton().click();await tick();button(h.doc,'Delete session').click();await tick();button(h.doc,'Scheduled').click();await tick();const before=h.calls.filter(c=>c.path.startsWith('/sessions?')).length;finish({id:'session /1',deleted:true});await tick();assert.equal(h.win.sessionStorage.getItem('hermes:owner:draft:session /1'),null);assert.equal(h.win.sessionStorage.getItem('hermes:owner:draft:other'),'keep');assert.equal(h.doc.querySelector('[aria-current=page]').dataset.view,'scheduled');assert.equal(h.calls.filter(c=>c.path.startsWith('/sessions?')).length,before);
  }finally{h.close();}
 });
 test('deleting last item on a later page repairs paging without dropping search/filter',async()=>{
@@ -62,7 +62,7 @@ test('deleting last item on a later page repairs paging without dropping search/
  }finally{h.close();}
 });
 for(const departure of ['route','account'])test(`confirmation after ${departure} change cannot send deletion`,async()=>{
- const h=await setup();try{h.deleteButton().click();await tick();const confirm=button(h.doc,'Delete session');if(departure==='account'){h.changeUser('other');await h.app.start();}else{button(h.doc,'Inbox').click();await tick();}confirm.click();await tick();assert.equal(h.calls.some(c=>c.options.method==='DELETE'),false);}finally{h.close();}
+ const h=await setup();try{h.deleteButton().click();await tick();const confirm=button(h.doc,'Delete session');if(departure==='account'){h.changeUser('other');await h.app.start();}else{button(h.doc,'Scheduled').click();await tick();}confirm.click();await tick();assert.equal(h.calls.some(c=>c.options.method==='DELETE'),false);}finally{h.close();}
 });
 for(const outcome of ['success','auth-error'])test(`pending deletion ${outcome} cannot affect a new account`,async()=>{
  let resolve,reject;const h=await setup({remove:()=>new Promise((a,b)=>{resolve=a;reject=b;})});try{h.deleteButton().click();await tick();button(h.doc,'Delete session').click();await tick();h.changeUser('other');await h.app.start();h.win.sessionStorage.setItem('hermes:other:draft:session /1','keep');if(outcome==='success')resolve({id:'session /1',deleted:true});else reject(Object.assign(new Error('old auth'),{status:401}));await tick();assert.equal(h.win.sessionStorage.getItem('hermes:other:draft:session /1'),'keep');assert.ok(h.doc.querySelector('nav'));assert.doesNotMatch(h.doc.body.textContent,/Session deleted\.|old auth|session expired/i);}finally{h.close();}
@@ -87,10 +87,10 @@ test('receipt tears down a reopened exact transcript and its detached draft call
 
 test('fresh Chats list keeps the pending identity locked and removes it on receipt despite stale catalogue',async()=>{
  let finish;const h=await setup({remove:()=>new Promise(r=>finish=r)});try{
-  await confirmDeletion(h);button(h.doc,'Inbox').click();await tick();button(h.doc,'Chats').click();await tick();
+  await confirmDeletion(h);button(h.doc,'Scheduled').click();await tick();button(h.doc,'Sessions').click();await tick();
   assert.equal(h.deleteButton().disabled,true,'fresh row cannot submit another DELETE');
   finish({id:'session /1',deleted:true});await tick();assert.equal(button(h.doc,'Saved chat'),undefined);
-  button(h.doc,'Inbox').click();await tick();button(h.doc,'Chats').click();await tick();assert.equal(button(h.doc,'Saved chat'),undefined,'stale list cannot resurrect a verified deleted identity');
+  button(h.doc,'Scheduled').click();await tick();button(h.doc,'Sessions').click();await tick();assert.equal(button(h.doc,'Saved chat'),undefined,'stale list cannot resurrect a verified deleted identity');
   assert.equal(h.calls.filter(c=>c.options.method==='DELETE').length,1);
  }finally{h.close();}
 });
@@ -118,7 +118,7 @@ test('ambiguous DELETE offers GET-only recovery without enabling a destructive r
  const h=await setup({remove:async()=>{throw new Error('lost response');},request:path=>path.endsWith('/deletion')?Promise.reject(Object.assign(new Error('unknown'),{status:503})):undefined});try{
   await confirmDeletion(h);assert.ok(button(h.doc,'Check status'),'ambiguous local outcome is recoverable');assert.equal(h.deleteButton().disabled,true);
   button(h.doc,'Check status').click();await tick();assert.match(h.doc.body.textContent,/Deletion status unconfirmed/);assert.equal(h.deleteButton().disabled,true);
-  button(h.doc,'Inbox').click();await tick();button(h.doc,'Chats').click();await tick();assert.equal(h.deleteButton().disabled,true);assert.ok(button(h.doc,'Check status'));h.deleteButton().click();await tick();assert.equal(h.doc.querySelector('[role=dialog]'),null);
+  button(h.doc,'Scheduled').click();await tick();button(h.doc,'Sessions').click();await tick();assert.equal(h.deleteButton().disabled,true);assert.ok(button(h.doc,'Check status'));h.deleteButton().click();await tick();assert.equal(h.doc.querySelector('[role=dialog]'),null);
   assert.equal(h.calls.filter(c=>c.options.method==='DELETE').length,1);assert.equal(h.calls.filter(c=>c.path.endsWith('/deletion')).length,1);
  }finally{h.close();}
 });
@@ -152,20 +152,20 @@ test('slow same-target messages cannot resurrect after receipt',async()=>{
 });
 test('receipt refresh fences a partial history load and cannot overwrite a subsequent unrelated view',async()=>{
  let finish,stale,fresh;let reads=0;const h=await setup({remove:()=>new Promise(r=>finish=r),listing:(path,items)=>{reads++;if(reads===2)return new Promise(r=>stale=r);if(reads===3)return new Promise(r=>fresh=r);return {items,deletion_available:true,total:1};}});try{
-  await confirmDeletion(h);button(h.doc,'Inbox').click();await tick();button(h.doc,'Chats').click();await tick();finish({id:'session /1',deleted:true});await tick();
-  button(h.doc,'Inbox').click();await tick();const before=h.doc.body.innerHTML;
-  stale({items:[{id:'session /1',title:'Stale deleted row'}],total:1,deletion_available:true});fresh({items:[],total:0});await tick();assert.equal(h.doc.body.innerHTML,before);assert.equal(h.app.state.view,'inbox');
+  await confirmDeletion(h);button(h.doc,'Scheduled').click();await tick();button(h.doc,'Sessions').click();await tick();finish({id:'session /1',deleted:true});await tick();
+  button(h.doc,'Scheduled').click();await tick();const before=h.doc.body.innerHTML;
+  stale({items:[{id:'session /1',title:'Stale deleted row'}],total:1,deletion_available:true});fresh({items:[],total:0});await tick();assert.equal(h.doc.body.innerHTML,before);assert.equal(h.app.state.view,'scheduled');
  }finally{h.close();}
 });
 test('checking is identity scoped across fresh lists and repeated detached button clicks',async()=>{
  let finish;const h=await setup({listing:()=>({items:[],total:0,pending_deletions:[{id:'session /1',status:'unconfirmed'}]}),request:path=>path.endsWith('/deletion')?new Promise(r=>finish=r):undefined});try{
-  const check=button(h.doc,'Check status');check.click();check.click();await tick();button(h.doc,'Inbox').click();await tick();button(h.doc,'Chats').click();await tick();assert.equal(button(h.doc,'Checking status…').disabled,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/deletion')).length,1);finish({id:'session /1',deleted:true});await tick();assert.equal(button(h.doc,'Check status'),undefined);
+  const check=button(h.doc,'Check status');check.click();check.click();await tick();button(h.doc,'Scheduled').click();await tick();button(h.doc,'Sessions').click();await tick();assert.equal(button(h.doc,'Checking status…').disabled,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/deletion')).length,1);finish({id:'session /1',deleted:true});await tick();assert.equal(button(h.doc,'Check status'),undefined);
  }finally{h.close();}
 });
 
 test('an old Inbox link cannot reopen a verified deleted exact identity',async()=>{
  const h=await setup({request:path=>path==='/inbox'?{items:[{id:'notification',title:'Old result',session_id:'session /1',body:'kept notification'}]}:undefined});try{
-  await confirmDeletion(h);button(h.doc,'Inbox').click();await tick();const reads=h.calls.filter(c=>c.path.includes('/messages?')).length;button(h.doc,'Open session').click();await tick();assert.equal(h.doc.querySelector('.messages'),null);assert.equal(h.app.state.view,'inbox');assert.equal(h.calls.filter(c=>c.path.includes('/messages?')).length,reads);assert.match(h.doc.body.textContent,/deleted/i);
+  await confirmDeletion(h);button(h.doc,'Scheduled').click();await tick();const reads=h.calls.filter(c=>c.path.includes('/messages?')).length;button(h.doc,'Open session').click();await tick();assert.equal(h.doc.querySelector('.messages'),null);assert.equal(h.app.state.view,'scheduled');assert.equal(h.calls.filter(c=>c.path.includes('/messages?')).length,reads);assert.match(h.doc.body.textContent,/deleted/i);
  }finally{h.close();}
 });
 

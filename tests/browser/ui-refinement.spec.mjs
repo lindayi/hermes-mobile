@@ -46,7 +46,7 @@ test('generated toolbar, swipe and folded process layout at 320/390/768/1280 in 
  try{
  for(const width of [320,390,768,1280])for(const theme of ['light','dark']){
   await page.setViewportSize({width,height:844});await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
-  const targets=await Promise.all(['New chat','Filter sessions','Search sessions'].map(name=>page.getByRole('button',{name,exact:true}).boundingBox()));
+  const targets=await Promise.all(['Settings','Filter sessions','Search sessions'].map(name=>page.getByRole('button',{name,exact:true}).boundingBox()));
   assert.ok(targets.every(b=>b.width>=44&&b.height>=44));assert.ok(targets.every(b=>Math.abs(b.y-targets[0].y)<1),'three actions on one row');assert.ok(targets.every(b=>b.x>=0&&b.x+b.width<=width),'toolbar stays inside viewport');
   const heading=await page.locator('.conversation-list-heading').boundingBox();assert.ok(heading.height<=100,'compact heading plus one action row, no permanent segments');
   assert.equal(await page.locator('.session-delete').first().isVisible(),false);await page.screenshot({path:`${proof}/list-closed-${width}-${theme}.png`});
@@ -54,13 +54,13 @@ test('generated toolbar, swipe and folded process layout at 320/390/768/1280 in 
   const filter=page.getByRole('button',{name:'Filter sessions',exact:true});await filter.click();const menu=page.getByRole('group',{name:'Session filter'});assert.equal(await menu.isVisible(),true);const mb=await menu.boundingBox();assert.ok(mb.x>=0&&mb.x+mb.width<=width);for(const b of await menu.getByRole('button').all()){const box=await b.boundingBox();assert.ok(box.width>=44&&box.height>=44);}await page.screenshot({path:`${proof}/filter-${width}-${theme}.png`});await page.keyboard.press('Escape');assert.equal(await filter.evaluate(e=>e===document.activeElement),true);
   const row=page.getByRole('button',{name:'First fixture chat',exact:true});assert.equal(await row.evaluate(e=>getComputedStyle(e).touchAction),'pan-y');await drag(page,row,-70);
   const remove=page.getByRole('button',{name:'Delete session: First fixture chat',exact:true});assert.equal(await remove.isVisible(),true,'left swipe exposes Delete without opening chat');assert.equal(await page.locator('[role=dialog]').count(),0);assert.equal(await page.locator('.messages').count(),0);
-  const rb=await remove.boundingBox();assert.ok(rb.width>=44&&rb.height>=44&&rb.x+rb.width<=width);assert.equal(await remove.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(168, 47, 52)');
+  const rb=await remove.boundingBox();assert.ok(rb.width>=44&&rb.height>=44&&rb.x+rb.width<=width);assert.equal(await remove.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(179, 38, 30)');
   await page.screenshot({path:`${proof}/list-${width}-${theme}.png`});await page.keyboard.press('Escape');assert.equal(await remove.isVisible(),false);
   await row.focus();await page.keyboard.press('Shift+F10');await remove.click();await page.getByRole('dialog').waitFor();await page.getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(await remove.isVisible(),true);await page.keyboard.press('Escape');
   await row.click();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});await page.locator('[data-background-id=bg1]').waitFor();
   const bg=page.locator('[data-background-id=bg1]'),process=page.locator('.context-compression');assert.equal(await bg.evaluate(e=>e.open),false);assert.equal(await process.evaluate(e=>e.open),false);assert.equal(await bg.locator('.markdown').isVisible(),false);assert.equal(await process.locator('.markdown').isVisible(),false);
   for(const summary of [bg.locator('summary'),process.locator('summary')]){const b=await summary.boundingBox();assert.ok(b.height>=44&&b.height<=68,'compact accessible process header');}
-  const model=page.getByRole('combobox',{name:'Model',exact:true});await model.waitFor();const b=await model.boundingBox();assert.ok(b.width>=44&&b.height>=44&&b.height<=48&&b.x+b.width<=width);assert.equal(await model.evaluate(e=>getComputedStyle(e).appearance),'auto');
+  await page.getByRole('textbox',{name:'Message Hermes'}).focus();const model=page.getByRole('combobox',{name:'Model',exact:true});await model.waitFor();const b=await model.boundingBox();assert.ok(b.width>=44&&b.height>=44&&b.height<=48&&b.x+b.width<=width);assert.equal(await model.evaluate(e=>getComputedStyle(e).appearance),'auto');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.locator('.messages').evaluate(e=>e.scrollTop=e.scrollHeight);await page.screenshot({path:`${proof}/process-${width}-${theme}.png`});
   await page.getByRole('button',{name:'Back to chats'}).click();
  }

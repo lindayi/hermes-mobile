@@ -93,7 +93,7 @@ test('closing search clears only submitted search in place and fences its late r
 for(const departure of ['inbox','account','logout','destroy'])for(const outcome of ['success','401'])test(`${departure} invalidates pending list ${outcome}`,async()=>{
  const h=await setup();try{
   h.slow();const oldInput=h.search('old owner query');
-  if(departure==='inbox'){button(h.doc,'Inbox').click();await tick();}
+  if(departure==='inbox'){button(h.doc,'Scheduled').click();await tick();}
   if(departure==='account'){h.slow(false);h.owner('new-owner');await h.app.start();}
   if(departure==='logout'){button(h.doc,'Settings').click();await tick();button(h.doc,'Sign out').click();await tick();}
   if(departure==='destroy')h.app.destroy();

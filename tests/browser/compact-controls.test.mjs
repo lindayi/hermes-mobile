@@ -41,7 +41,7 @@ test('read-only reconciliation disables Stop when another client has requested s
  const h=await setup({status:'running',request:p=>p==='/runs/r'?{id:'r',session_id:'s',status:'stopping'}:undefined});try{await h.open();h.win.dispatchEvent(new h.win.Event('pageshow'));await tick();assert.equal(control(h.doc,'Stop run').disabled,true);assert.equal(h.calls.filter(c=>c.o.method==='POST').length,0);}finally{h.close();}
 });
 test('read receipt dismiss is a top-level named close control outside the action row',async()=>{
- const h=await setup();try{control(h.doc,'Inbox').click();await tick();const b=control(h.doc,'Dismiss'),card=b.closest('.inbox-item');
+ const h=await setup();try{control(h.doc,'Scheduled').click();await tick();const b=control(h.doc,'Dismiss'),card=b.closest('.inbox-item');
  assert.equal(b.textContent,'×');assert.equal(b.title,'Dismiss');assert.equal(b.parentElement,card);assert.equal(b.closest('.actions'),null);
  const unreadDismiss=h.doc.querySelector('.unread [aria-label="Dismiss"]');assert.ok(unreadDismiss.hidden);assert.equal(unreadDismiss.closest('summary'),null);unreadDismiss.click();await tick();assert.equal(h.calls.some(c=>c.p==='/inbox/new/dismiss'),false,'unread close control remains non-actionable even on synthetic activation');assert.equal(h.doc.querySelector('.approval [aria-label="Dismiss"]'),null);
  b.click();await tick();assert.deepEqual(h.calls.find(c=>c.p==='/inbox/read/dismiss').o,{method:'POST',body:{}});
@@ -49,8 +49,9 @@ test('read receipt dismiss is a top-level named close control outside the action
 });
 test('unambiguous toolbar controls are named monochrome icons, not text labels',async()=>{
  const h=await setup();try{
- for(const name of ['Search sessions','New chat']){const b=control(h.doc,name);assert.ok(b.querySelector('svg[aria-hidden="true"][stroke="currentColor"]'),name);assert.equal(b.textContent,'');assert.equal(b.title,name);}
- control(h.doc,'Inbox').click();await tick();const refresh=control(h.doc,'Refresh');assert.ok(refresh.querySelector('svg'));assert.equal(refresh.textContent,'');assert.equal(refresh.title,'Refresh');
+ for(const name of ['Search sessions','Filter sessions','Settings']){const b=control(h.doc,name);assert.ok(b.querySelector('svg[aria-hidden="true"][stroke="currentColor"]'),name);assert.equal(b.textContent,'');assert.ok(b.title.startsWith(name));}
+ const create=control(h.doc,'New chat');assert.ok(create.querySelector('svg[aria-hidden="true"]'));assert.equal(create.textContent,'New chat','the main action keeps its words');
+ control(h.doc,'Scheduled').click();await tick();const refresh=control(h.doc,'Refresh');assert.ok(refresh.querySelector('svg'));assert.equal(refresh.textContent,'');assert.equal(refresh.title,'Refresh');
  assert.equal(control(h.doc,'Clear read').textContent,'Clear read','destructive bulk action retains words');
  }finally{h.close();}
 });

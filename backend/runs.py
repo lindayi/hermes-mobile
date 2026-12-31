@@ -391,6 +391,16 @@ class RunJournal:
                 last_status=last, id=row['id'], source='web_run_journal', observed_at=row['updated_at'])
         return result
 
+    def attention_sessions(self, user_id, profile):
+        """Sessions whose newest run waits for the owner, then those whose newest run is working."""
+        waiting, working = ('waiting_for_approval', 'waiting_for_clarification'), ('queued', 'running', 'stopping')
+        with closing(self.connect()) as c:
+            rows = c.execute('''SELECT session_id,status FROM runs r WHERE user_id=? AND profile=?
+                AND status IN (?,?,?,?,?) AND rowid=(SELECT MAX(rowid) FROM runs n WHERE n.user_id=r.user_id
+                    AND n.profile=r.profile AND n.session_id=r.session_id)''',
+                (user_id, profile, *waiting, *working)).fetchall()
+        return tuple([row['session_id'] for row in rows if row['status'] in group] for group in (waiting, working))
+
     def session_attention(self, user_id, profile, run_ids):
         """Unread and current-step facts for the newest runs of one list page."""
         ids = list(dict.fromkeys(rid for rid in run_ids if rid))

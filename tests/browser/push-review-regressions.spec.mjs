@@ -71,7 +71,7 @@ async function device(page){
   Object.defineProperty(navigator.serviceWorker,'ready',{configurable:true,value:Promise.resolve({pushManager:{async getSubscription(){return fixturePush.subscribed?subscription:null;},async subscribe(){fixturePush.subscribed=true;return subscription;}}})});
  });
 }
-const settings=async page=>{await device(page);await page.getByRole('button',{name:'Settings',exact:true}).click();};
+const settings=async page=>{await device(page);const back=page.getByRole('button',{name:'Back to chats',exact:true});const open=page.getByRole('button',{name:'Settings',exact:true});if(await back.isVisible())await back.click();else if(!await open.isVisible())await page.getByRole('button',{name:'Sessions',exact:true}).click();await open.click();};
 
 const ready=page=>page.getByRole('checkbox',{name:'Hide notification details',exact:true}).waitFor();
 test('adversarial: authoritative heartbeat 401 must stop the lease controller',()=>fixture(async({page,calls})=>{
@@ -176,7 +176,7 @@ test('saving preferences never steals user-moved focus or restores a detached ch
   await page.locator('input[name=approval]').focus();await page.keyboard.press('Space');
   await page.getByRole('button',{name:'Save notification preferences',exact:true}).click();
   await page.getByText('Saving notification preferences…',{exact:true}).waitFor();
-  if(transition==='route')await page.getByRole('button',{name:'Chats',exact:true}).click();
+  if(transition==='route')await page.getByRole('button',{name:'Sessions',exact:true}).click();
   else {await page.getByRole('combobox',{name:'Appearance'}).focus();if(transition==='focus-then-body')await page.evaluate(()=>document.activeElement.blur());}
   const before=await page.evaluate(()=>({tag:document.activeElement.tagName,name:document.activeElement.name}));
   control.hold=null;release();await page.waitForTimeout(80);

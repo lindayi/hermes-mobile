@@ -127,7 +127,7 @@ test('a tap opens the full-size view, and closing it gives focus back',async()=>
     h.key(close,'Escape');assert.equal(view(),null);assert.equal(h.doc.activeElement,image());assert.equal(shell.hasAttribute('inert'),false);
     image().click();view().querySelector('button').click();assert.equal(view(),null);assert.equal(h.doc.activeElement,image());
     image().click();view().querySelector('img').dispatchEvent(new h.win.Event('error'));assert.match(view().textContent,/not available/);
-    h.doc.querySelector('[data-view=inbox]').click();await tick();assert.equal(view(),null,'leaving the chat closes it');assert.equal(shell.hasAttribute('inert'),false);
+    h.doc.querySelector('[data-view=scheduled]').click();await tick();assert.equal(view(),null,'leaving the chat closes it');assert.equal(shell.hasAttribute('inert'),false);
   }finally{h.end();}
 });
 

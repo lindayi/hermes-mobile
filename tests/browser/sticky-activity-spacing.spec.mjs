@@ -81,7 +81,7 @@ test('Stop is visually inset but keeps its native 44px target and pointer action
   assert.ok(g.stop.top>=g.messages.top && g.stop.bottom<=g.messages.bottom,'Stop stays inside scroll viewport');
   assert.equal(await stop.textContent(),'Stop');assert.equal(await stop.locator('xpath=ancestor::details').count(),0);
   const style=await stop.evaluate(el=>{const s=getComputedStyle(el);return {color:s.color,border:s.borderTopColor,width:s.borderTopWidth};});
-  assert.deepEqual(style,{color:theme==='dark'?'rgb(255, 170, 170)':'rgb(168, 47, 52)',border:theme==='dark'?'rgb(255, 170, 170)':'rgb(168, 47, 52)',width:'1px'});
+  assert.deepEqual(style,{color:theme==='dark'?'rgb(255, 143, 134)':'rgb(179, 38, 30)',border:theme==='dark'?'rgb(255, 143, 134)':'rgb(179, 38, 30)',width:'1px'});
   assert.deepEqual(await stop.evaluate(el=>{const r=el.getBoundingClientRect();return [r.top+1,r.top+r.height/2,r.bottom-1].map(y=>document.elementFromPoint(r.x+r.width/2,y)===el);}),[true,true,true],'center and near-edge pointer targets are unobscured');
   await mkdir(artifactURL(),{recursive:true});
   await page.screenshot({path:fileURLToPath(artifactURL(`sticky-activity-${size.width}x${size.height}-${theme}.png`))});

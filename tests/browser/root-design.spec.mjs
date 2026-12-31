@@ -79,7 +79,7 @@ test('selected navigation and filters meet normal-text contrast in both themes',
  const h=await fixture(),{page}=h;
  try{
   await page.getByRole('button',{name:'Filter sessions',exact:true}).click();
-  await page.locator('.filter-segment[data-kind=chats]').click();
+  await page.locator('.filter-segment[data-kind=all]').click();
   await page.getByRole('button',{name:'Filter sessions',exact:true}).click();
   for(const width of [390,1280])for(const theme of ['light','dark']){
    await page.setViewportSize({width,height:844});
@@ -116,14 +116,14 @@ test('generated root routes share the calm design and retain their controls', {t
     assert.deepEqual(await page.evaluate(()=>{
      const style=getComputedStyle(document.documentElement);
      return ['--bg','--surface','--text','--muted','--border','--accent'].map(name=>style.getPropertyValue(name).trim());
-    }),['#f4f3ee','#fffefa','#22332f','#616d67','#d7dcd3','#327b65']);
-   assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'),'#f4f3ee');
+    }),['#f9f9f7','#fff','#1a1c1f','#5d6166','#e5e5e1','#1a1c1f']);
+   assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'),'#f9f9f7');
     const fonts=await page.evaluate(()=>[
      getComputedStyle(document.body).fontFamily,
      getComputedStyle(document.querySelector('.page-heading h1')).fontFamily
     ]);
     assert.match(fonts[0],/Arial/);
-    assert.match(fonts[1],/Georgia/);
+    assert.equal(fonts[1],fonts[0],'one typeface everywhere');
    }else{
     assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark');
    }
@@ -133,13 +133,14 @@ test('generated root routes share the calm design and retain their controls', {t
     assert.ok(box.width>=44&&box.height>=44,`${width}px ${theme} ${name} remains reachable`);
    }
    await screenshot(page,`sessions-${width}-${theme}`);
-   for(const [label,heading] of [['Inbox','Inbox'],['Jobs','Scheduled jobs'],['Settings','Settings']]){
+   for(const [label,heading] of [['Scheduled','Scheduled'],['Settings','Settings']]){
+    if(label==='Settings')await page.getByRole('button',{name:'Sessions',exact:true}).click();
     const navigation=page.getByRole('button',{name:label,exact:true});
     if(width<760)await navigation.tap();else await navigation.click();
     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px ${theme} ${heading} has no horizontal overflow`);
-    if(label==='Inbox')assert.equal(await page.getByRole('button',{name:'Mark all read',exact:true}).isVisible(),true);
-    if(label==='Jobs')assert.equal(await page.getByRole('button',{name:'New job',exact:true}).isVisible(),true);
+    // The title shows first; results and jobs follow when they have loaded.
+    if(label==='Scheduled')for(const name of ['Mark all read','New job'])await page.getByRole('button',{name,exact:true}).waitFor();
     if(label==='Settings'){
      await page.locator('[data-section=devices]').waitFor();
      assert.equal(await page.locator('.notification-settings').count(),1);
@@ -148,7 +149,7 @@ test('generated root routes share the calm design and retain their controls', {t
     }
     await screenshot(page,`${label.toLowerCase()}-${width}-${theme}`);
    }
-   const chats=page.getByRole('button',{name:'Chats',exact:true});
+   const chats=page.getByRole('button',{name:'Sessions',exact:true});
    if(width<760)await chats.tap();else await chats.click();
    const row=page.getByRole('button',{name:'Synthetic root chat',exact:true});
    if(width<760)await row.tap();else await row.click();
@@ -157,8 +158,8 @@ test('generated root routes share the calm design and retain their controls', {t
    assert.equal(await draft.isVisible(),true);
    assert.equal(await page.getByRole('button',{name:'Send message',exact:true}).isVisible(),true);
    const expand=page.getByRole('button',{name:'Expand editor',exact:true});
-   assert.equal(await expand.isVisible(),true);
    await draft.fill('Synthetic draft stays in the composer.');
+   assert.equal(await expand.isVisible(),true);
    await expand.click();
    assert.equal(await page.getByRole('dialog',{name:'Message editor'}).isVisible(),true);
    assert.equal(await draft.inputValue(),'Synthetic draft stays in the composer.');
@@ -176,7 +177,7 @@ test('generated root routes share the calm design and retain their controls', {t
   assert.deepEqual(await page.evaluate(()=>{
    const style=getComputedStyle(document.documentElement);
    return [style.colorScheme,style.getPropertyValue('--bg').trim(),style.getPropertyValue('--accent').trim()];
-  }),['dark','#202824','#8fbea4']);
+  }),['dark','#131416','#eceded']);
   await page.emulateMedia({colorScheme:'light'});
   state.authenticated=false;
   await page.setViewportSize({width:390,height:844});
@@ -191,8 +192,9 @@ test('generated root routes share the calm design and retain their controls', {t
   await screenshot(page,'enrollment-390-light');
   state.authenticated=true;state.role='owner';state.status='pending';state.calls.length=0;
   await page.reload();
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  // An account that is not set up opens in Settings and cannot start a chat.
   await page.locator('[data-section=devices]').waitFor();
+  assert.equal(await page.getByRole('button',{name:'New chat',exact:true}).count(),0);
   assert.equal(await page.getByRole('link',{name:'Finance',exact:true}).count(),0);
   state.role='member';state.status='ready';state.calls.length=0;
   await page.reload();

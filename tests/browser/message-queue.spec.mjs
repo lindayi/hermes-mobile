@@ -67,7 +67,7 @@ const fixed=['.composer','.composer-bottom','.composer-bottom .send','.composer 
 test('typing offers Queue without moving anything, and the list opens above a composer that stays put',{timeout:60000},async t=>{
   const {page,state,errors,box,named,rect,left,reachable,proof}=await phone(t);await named('Steer current run').waitFor();
   const layout=async()=>Object.fromEntries(await Promise.all(fixed.map(async selector=>[selector,await rect(selector)])));
-  const before=await layout();await box.fill('And then write the summary');await named('Queue message').waitFor();
+  await box.click();await box.fill('A');await box.fill('');const before=await layout();await box.fill('And then write the summary');await named('Queue message').waitFor();
   assert.deepEqual(await layout(),before,'nothing shifts');assert.equal(await reachable(named('Queue message')),true);assert.equal(await reachable(named('Steer current run')),true);assert.equal(await reachable(named('Stop run')),true);
   await proof('queue-offer.png');await named('Queue message').click();
   const panel=page.locator('.message-queue');await panel.getByText('And then write the summary').waitFor();
@@ -79,7 +79,7 @@ test('typing offers Queue without moving anything, and the list opens above a co
 
 test('Queue sits beside a Send that stays put while an approval is waiting',{timeout:60000},async t=>{
   const {page,errors,box,named,rect,reachable,proof}=await phone(t,{status:'waiting_for_approval',steering:false});
-  const send=await rect('.composer-bottom .send'),bar=await rect('.composer-bottom');await box.fill('Next');await named('Queue message').waitFor();
+  await box.click();const send=await rect('.composer-bottom .send'),bar=await rect('.composer-bottom');await box.fill('Next');await named('Queue message').waitFor();
   const [x,y,width,height]=await rect('.queue-message');assert.ok(x+width<=send[0]);assert.deepEqual([y,height],[send[1],send[3]]);
   assert.deepEqual(await rect('.composer-bottom .send'),send);assert.deepEqual(await rect('.composer-bottom'),bar);
   assert.equal(await reachable(named('Queue message')),true);await proof('queue-approval.png');assert.deepEqual(errors,[]);

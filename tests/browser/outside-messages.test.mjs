@@ -170,7 +170,7 @@ test('a chat that continues in a newer session says so and never switches by its
 test('a reply that arrives after leaving, or an expired session, changes nothing else',async()=>{
   const h=await open();try{
     let release;h.server.hold=new Promise(resolve=>{release=resolve;});h.server.rows.push(row(3,'user','Too late'));h.checks.shift().fn();await tick();
-    h.doc.querySelector('[data-view=inbox]').click();await tick();h.server.hold=null;release();await tick();await tick();assert.doesNotMatch(h.doc.body.textContent,/Too late/);
+    h.doc.querySelector('[data-view=scheduled]').click();await tick();h.server.hold=null;release();await tick();await tick();assert.doesNotMatch(h.doc.body.textContent,/Too late/);
   }finally{h.end();}
 });
 
@@ -258,7 +258,7 @@ for(const answer of ['Answer **here**','Here: MEDIA:/tmp/chart.png'])test(`an an
 for(const status of ['completed','running'])test(`an earlier message that is accepted as ${status} after a newer one was sent still gets its whole turn`,async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
-    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Sessions' || node.textContent.trim()==='Sessions').click();await tick();
     h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
     h.say('Second');await tick();assert.equal(answers.length,2);
     answers[0]({id:'r1',status,...(status==='completed'?{output:'Answer one'}:{}),created_at:1010,updated_at:1012});await tick();
@@ -274,7 +274,7 @@ for(const status of ['completed','running'])test(`an earlier message that is acc
 test('an earlier message that is accepted after a newer one has finished gets its answer beside its question',async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
-    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Sessions' || node.textContent.trim()==='Sessions').click();await tick();
     h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
     h.say('Second');await tick();assert.equal(answers.length,2);
     answers[1]({id:'r2',status:'running',created_at:1020});await tick();await h.emit('done',{status:'completed',output:'Answer two',updated_at:1025});
@@ -321,7 +321,7 @@ for(const outcome of ['fails again','starts now','had already run'])test(`a retr
 test('an answer that is shown before history has it shows its pictures too',async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
-    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Sessions' || node.textContent.trim()==='Sessions').click();await tick();
     h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();h.say('Second');await tick();
     answers[0]({id:'r1',status:'completed',output:'Here: MEDIA:/tmp/chart.png',created_at:1010,updated_at:1012});await tick();
     assert.match(decodeURIComponent(h.doc.querySelector('.messages .model-image img')?.getAttribute('src') || ''),/\/sessions\/s\/messages\/journal:r1:assistant\/images\/0$/);

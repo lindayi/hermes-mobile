@@ -58,7 +58,7 @@ test('generated Inbox approval is folded and explicit review never decides or ma
  await card.locator('summary').focus();await page.keyboard.press('Enter');assert.equal(await details.evaluate(el=>el.open),true);
  assert.equal(await card.getByRole('button',{name:'Approve once'}).isVisible(),true);assert.equal(readCalls(state).length,0);assert.equal(state.calls.some(c=>c.path.includes('/decision')),false);
  await page.getByRole('button',{name:'Mark all read',exact:true}).tap();await page.waitForFunction(()=>document.querySelector('.inbox-item.read'));
- assert.equal(await details.evaluate(el=>el.open),true);assert.match(await card.locator('summary').innerText(),/NEEDS YOUR REVIEW/);assert.equal(state.calls.some(c=>c.path.includes('/decision')),false);
+ assert.equal(await details.evaluate(el=>el.open),true);assert.match(await card.locator('summary').innerText(),/Needs your review/);assert.equal(state.calls.some(c=>c.path.includes('/decision')),false);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
 });
@@ -100,7 +100,7 @@ test('generated Inbox mobile folds long cards, native keyboard and touch read lo
  await page.setViewportSize({width:390,height:844});await summary.scrollIntoViewIfNeeded();await page.screenshot({path:join(process.env.HERMES_TEST_ARTIFACT_DIR || h.temp,'open.png')});
  const before=readCalls(state).length;await card.getByRole('button',{name:'Open session',exact:true}).tap();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();
  assert.equal(await page.locator('.conversation-title h1').innerText(),'Authorized conversation title');assert.equal(await page.locator('nav [aria-current=page]').getAttribute('data-view'),'chats');assert.equal(readCalls(state).length,before);
- await page.getByRole('textbox',{name:'Message Hermes'}).fill('Preserve unsent draft');await page.getByRole('button',{name:'Inbox',exact:true}).tap();await page.locator('[data-inbox-id="long"] summary').tap();await page.locator('[data-inbox-id="long"]').getByRole('button',{name:'Open session',exact:true}).tap();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message Hermes'}).inputValue(),'Preserve unsent draft');
+ await page.getByRole('textbox',{name:'Message Hermes'}).fill('Preserve unsent draft');await page.getByRole('button',{name:'Back to chats',exact:true}).tap();await page.getByRole('button',{name:'Scheduled',exact:true}).tap();await page.locator('[data-inbox-id="long"] summary').tap();await page.locator('[data-inbox-id="long"]').getByRole('button',{name:'Open session',exact:true}).tap();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message Hermes'}).inputValue(),'Preserve unsent draft');
  assert.deepEqual(h.errors,[]);
  if(process.env.HERMES_INBOX_SCREENSHOT_DIR && !process.env.HERMES_TEST_ARTIFACT_DIR)for(const name of ['folded','open'])await copyFile(join(h.temp,name+'.png'),join(process.env.HERMES_INBOX_SCREENSHOT_DIR,'chat-inbox-reading-'+name+'.png'));
  }finally{await h.close();}

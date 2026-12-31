@@ -533,7 +533,7 @@ test('real mobile browser answers the same synthetic waiting clarification for a
           assert.equal(await fixtureState.waiter,'Use the safer plan');
         }
         await card.getByText('Answered').waitFor();
-        assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'running');
+        assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'Working');
         assert.equal(fixtureState.answerCalls.length,1);
         assert.deepEqual(fixtureState.runCalls,[],'Clarification never starts a new user run');
         const submit=card.getByRole('button',{name:'Submit answer'});
@@ -756,7 +756,7 @@ test('delayed 409 reconciliation is fenced by newer questions, Stop, terminal, a
           assert.equal(await currentCard.getByRole('button',{name:'Submit answer'}).isEnabled(),true);
           assert.equal(await oldCard.locator('.clarification-form').count(),0);
         }else if(scenario==='stopping'){
-          assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'stopping');
+          assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'Stopping');
           assert.equal(await oldCard.locator('.clarification-form').count(),0);
         }else if(scenario==='terminal'){
           assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'completed');
@@ -942,7 +942,7 @@ test('late answer acknowledgement cannot regress authoritative run state',{timeo
           ...fixtureState.item,question_id:'b'.repeat(32),
           question:'Choose another plan?',status:'pending',created_at:4,updated_at:4,
         });
-        const expected=scenario==='new-question'?'waiting_for_clarification':scenario;
+        const expected=scenario==='new-question'?'Waiting for an answer':scenario==='stopping'?'Stopping':scenario;
         await page.waitForFunction(status=>
           document.querySelector('.live-activity-heading [role=status]')?.textContent===status,expected);
         fixtureState.releaseAck();
