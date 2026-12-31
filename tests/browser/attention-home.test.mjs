@@ -51,9 +51,9 @@ test('a session with a card is not listed twice',async()=>{
 });
 test('a request that expires or changes during the passkey check is not decided',async()=>{
   for(const change of [server=>{server.approvals=[approval({command:'rm -r ./other'})];},()=>{}]){
-    const short=change.length===0,h=await open({approvals:[approval(short?{expires_at:Date.now()/1000+.3}:{})]});try{
+    const short=change.length===0,h=await open({approvals:[approval(short?{expires_at:Date.now()/1000+1.5}:{})]});try{
       let release;h.server.verify=new Promise(resolve=>{release=resolve;});h.named('Approve once',h.card()).click();await tick();
-      if(short)await new Promise(resolve=>setTimeout(resolve,350));else{change(h.server);await h.poll();}
+      if(short)await new Promise(resolve=>setTimeout(resolve,1550));else{change(h.server);await h.poll();}
       release();await tick();await tick();assert.deepEqual(h.server.decisions,[]);
       if(short){assert.match(h.card().textContent,/did not run/);assert.equal(h.named('Approve once',h.card()),undefined);}else assert.match(h.card().textContent,/other/);
     }finally{h.end();}
@@ -135,7 +135,7 @@ test('a command that is gone is no longer measured',async()=>{
 });
 
 test('at the time limit the list says that nothing ran only when the server confirms it',async()=>{
-  const soon=()=>approval({expires_at:Date.now()/1000+.4}),wait=()=>new Promise(resolve=>setTimeout(resolve,500));
+  const soon=()=>approval({expires_at:Date.now()/1000+1.5}),wait=()=>new Promise(resolve=>setTimeout(resolve,1550));
   for(const [detail,claim] of [[()=>({...approval(),status:'expired'}),true],[()=>Promise.reject(Object.assign(new Error('Down'),{status:503})),false],[()=>({...approval(),status:'unknown'}),false],[()=>({...approval({request_id:'other'}),status:'expired'}),false]]){
     const h=await open({approvals:[soon()]});try{
       h.server.detail=detail;await wait();await waitFor(()=>/Expired/.test(h.card()?.textContent),'the card expires');await tick();
@@ -144,8 +144,47 @@ test('at the time limit the list says that nothing ran only when the server conf
   }
 });
 test('a request that was approved elsewhere just before the limit leaves the list',async()=>{
-  const h=await open({approvals:[approval({expires_at:Date.now()/1000+.4})]});try{
+  const h=await open({approvals:[approval({expires_at:Date.now()/1000+1.5})]});try{
     h.server.detail=()=>({...approval(),status:'resolved_external'});h.server.items=[row('s','running'),row('t','completed')];
-    await waitFor(()=>!h.card(),'the card goes');await waitFor(()=>/Working/.test(h.row('s')?.textContent),'its row says what happens now');assert.ok(!h.row('s').closest('[hidden]'));
+    await new Promise(resolve=>setTimeout(resolve,1550));await waitFor(()=>!h.card(),'the card goes');await waitFor(()=>/Working/.test(h.row('s')?.textContent),'its row says what happens now');assert.ok(!h.row('s').closest('[hidden]'));
+  }finally{h.end();}
+});
+
+test('an expiry timer that fires early is set again, so the card still ends at its limit',async()=>{
+  const h=await open({approvals:[]}),timeout=h.win.setTimeout,early=[];try{
+    h.win.setTimeout=(fn,ms,...rest)=>ms>250 && ms<=700?(early.push(ms),timeout(fn,early.length===1?20:ms,...rest)):timeout(fn,ms,...rest);
+    h.server.approvals=[approval({expires_at:Date.now()/1000+.7})];h.server.items=[row('s','waiting_for_approval'),row('t','completed')];await h.poll();
+    await waitFor(()=>h.card(),'card shows');await new Promise(resolve=>setTimeout(resolve,60));assert.match(h.card().textContent,/Approval required/,'not before its limit');
+    await new Promise(resolve=>setTimeout(resolve,750));assert.match(h.card().textContent,/Expired/);assert.equal(h.named('Approve once',h.card()),undefined);
+  }finally{h.end();}
+});
+
+test('an end that could not be checked is checked again with the list, until the server answers',async()=>{
+  const h=await open({approvals:[approval({expires_at:Date.now()/1000+1.5})]});let asked=0;try{
+    h.server.detail=()=>{asked++;return Promise.reject(Object.assign(new Error('Down'),{status:503}));};
+    await new Promise(resolve=>setTimeout(resolve,1550));await waitFor(()=>/time limit has passed/.test(h.card()?.textContent),'the card expires');assert.equal(asked,1);
+    h.server.approvals=[];h.server.items=[row('s','running'),row('t','completed')];await h.poll();await waitFor(()=>asked===2,'checked again');assert.ok(h.card());
+    h.server.detail=()=>{asked++;return {...approval(),status:'resolved_external'};};await h.poll();await waitFor(()=>!h.card(),'the card goes');assert.ok(!h.row('s').closest('[hidden]'));
+    await h.poll();assert.equal(asked,3,'a settled request is not checked again');
+  }finally{h.end();}
+});
+test('a late answer to a decision never replaces a newer result from the server',async()=>{
+  for(const late of ['fails','works']){
+    const h=await open();let end;try{
+      h.server.decide=()=>new Promise((resolve,reject)=>{end=()=>late==='fails'?reject(Object.assign(new Error('Down'),{status:503})):resolve({status:'resolved'});});
+      h.named('Approve once',h.card()).click();await waitFor(()=>end,'the decision is sent');
+      h.server.approvals=[];h.server.detail=()=>({...approval(),status:'resolved_external',executable:false,choices:[]});
+      h.doc.querySelector('.approval-from').click();await waitFor(()=>h.doc.querySelector('.composer'),'the chat opens');
+      await waitFor(()=>/No longer pending/.test(h.card()?.textContent),'the chat shows the newer result');
+      end();await tick();await tick();assert.match(h.card().textContent,/No longer pending/,late);assert.equal(h.server.decisions.length,1);
+    }finally{h.end();}
+  }
+});
+test('a deletion that began in another tab shows on the open list',async()=>{
+  const h=await open({approvals:[]});try{
+    const page=extra=>({items:h.server.items,total:2,deletion_available:true,...extra});h.server.list=()=>page();await h.poll();
+    assert.equal(h.doc.querySelector('.pending-deletions button'),null);assert.equal(h.doc.querySelector('[data-delete-id=t]').disabled,false);
+    h.server.list=()=>page({pending_deletions:[{id:'t',status:'unconfirmed'}]});await h.poll();
+    assert.ok(h.doc.querySelector('.pending-deletions button'),'its status can be checked');assert.equal(h.doc.querySelector('[data-delete-id=t]').disabled,true);
   }finally{h.end();}
 });

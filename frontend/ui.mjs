@@ -687,13 +687,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       entry.note.textContent=phase==='ended'?entry.confirmed?'Hermes did not run the command.':'The time limit has passed. Open the chat to see what happened.':phase==='unknown'?'The decision was sent, but its result is not known. Open the chat to check. It is not sent again.':record?.state.error || entry.error;
       entry.note.hidden=!entry.note.textContent;entry.actions.hidden=!['pending','busy'].includes(phase);entry.again.hidden=phase!=='ended';
       for(const control of entry.actions.children)control.disabled=phase!=='pending';
-      if(phase==='ended' && !entry.asked){entry.asked=true;void confirmEnd(entry);}
+      if(phase==='ended' && !entry.asked)void confirmEnd(entry);
     }
     // The clock of this device ends the choice. Only the server knows if another app decided first.
     async function confirmEnd(entry) {
       const {item,key}=entry;let seen;
+      if(entry.asking || entry.confirmed)return;entry.asked=entry.asking=true;
       try{seen=await api.request(`/approvals/${encodeURIComponent(item.id)}`);}
       catch(error){if(current() && error.status===401)expiredSession();return;}
+      finally{entry.asking=false;}
       if(!current() || cards.get(key)!==entry || entry.phase!=='ended' || !['id','run_id','request_id'].every(field=>seen?.[field]===item[field]))return;
       if(seen.status==='expired'){entry.confirmed=true;draw(entry);}
       else if(['resolved','resolved_external','cancelled'].includes(seen.status)){drop(key);settle();element.dispatchEvent(new win.CustomEvent('decided'));}
@@ -712,11 +714,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!shown() || expired(item) || approvalDecisionStates.get(record.key)!==record){release();if(shown())draw(entry);return;}
       const generation=authGeneration,final={...item,executable:false,choices:[]};
       record.dispatched=status.dispatched=status.decisionStarted=true;
+      // The chat can read the final result while this answer is on its way. That result stays.
+      const mine=()=>approvalDecisionStates.get(record.key)===record && record.dispatched,left=()=>{if(shown()){drop(key);settle();}};
       try{
         await api.request(`/approvals/${encodeURIComponent(item.id)}/decision`,{method:'POST',body:{decision:choice}});
+        if(!mine()){left();return;}
         settleApprovalDecision(owner,item.session_id,item,'resolved');rememberHandledApproval(key,{...final,status:'resolved'},'resolved');
         approvalDispatchedResult(record,'resolved');if(current()){drop(key);settle();}
       }catch(error){
+        if(!mine()){if(error.status===401 && current() && generation===authGeneration)expiredSession();else left();return;}
         status.pending=status.decisionStarted=false;status.error=errorMessage(error);
         if([403,404,409].includes(error.status)){
           record.dispatched=status.dispatched=false;record.needsFreshAuthority=status.needsFreshAuthority=true;record.status='rejected';
@@ -748,7 +754,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       entry.card=h('section',{class:'card approval approval-card home-approval','data-approval-id':item.id,tabindex:'-1','aria-labelledby':`home-approval-${item.id}`},
         button([entry.title],()=>{if(current())void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));},'quiet approval-from'),
         entry.heading,entry.left,h('p',{class:'approval-title'},words.title),words.why?h('p',{class:'approval-why'},words.why):null,pre,entry.note,entry.again,entry.actions);
-      if(Number.isFinite(item.expires_at))entry.timer=win.setTimeout(()=>{if(current() && cards.get(key)===entry){draw(entry);settle();}},Math.min(2147483647,Math.max(1,Math.ceil(item.expires_at*1000-Date.now()))));
+      // A timer can fire early, and a far limit is longer than one timer, so it is set again until the limit.
+      const watch=()=>{entry.timer=win.setTimeout(()=>{
+        if(!current() || cards.get(key)!==entry)return;
+        if(!expired(item)){watch();return;}
+        draw(entry);settle();
+      },Math.min(2147483647,Math.max(1,Math.ceil(item.expires_at*1000-Date.now()))));};
+      if(Number.isFinite(item.expires_at))watch();
       return entry;
     }
     async function load(titles) {
@@ -772,7 +784,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       for(const [key,entry] of cards)if(!listed.has(key) && !['busy','unknown','ended'].includes(entry.phase))drop(key);
       settle();
     }
-    return {element,load,clear(){sequence++;for(const [key,entry] of cards)if(!['busy','unknown','ended'].includes(entry.phase))drop(key);settle();},
+    // An end that is not confirmed yet is asked for again with the list, a few at a time.
+    const recheck=()=>{for(const entry of [...cards.values()].filter(entry=>entry.phase==='ended' && !entry.confirmed).slice(0,10))void confirmEnd(entry);};
+    return {element,load,recheck,clear(){sequence++;for(const [key,entry] of cards)if(!['busy','unknown','ended'].includes(entry.phase))drop(key);settle();},
       destroy(){sequence++;for(const entry of cards.values())win.clearTimeout(entry.timer);cards.clear();}};
   }
   async function chats(version) {
@@ -799,6 +813,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     needs.element.addEventListener('decided',()=>{if(current())void poll(true);});
     // An update never takes a tap, an open row or a dialog away from the reader.
     const inUse=()=>pressing || doc.hidden || Boolean(list.querySelector('.actions-open,.swipe-dragging') || root.querySelector('[role=dialog]'));
+    // Deletions that another tab began and nobody has confirmed. True when one is new here.
+    function importDeletions(result) {
+      let added=false;
+      for(const item of Array.isArray(result.pending_deletions)?result.pending_deletions.slice(0,100):[]){
+        if(typeof item?.id!=='string' || !item.id || item.status!=='unconfirmed')continue;
+        const identity=deletionKey(owner,item.id);
+        if(!deletions.has(identity)){deletions.set(identity,'unconfirmed');added=true;}
+      }
+      return added;
+    }
     async function poll(now=false) {
       // A search, filter or page change brings its own results.
       if(!current() || polling || !committed || results.getAttribute('aria-busy')==='true' || !now && inUse())return;
@@ -806,6 +830,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       try{
         const result=await api.request(`/sessions?limit=30&offset=${at.offset}&q=${encodeURIComponent(at.query)}&kind=${at.kind}`);
         if(!current() || revision!==requestVersion || at!==committed || inUse())return;
+        needs.recheck();if(importDeletions(result))updatePendingDeletions();
         if(signatureOf(result)===shownAs){if((result.items || []).some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(result.items.map(session=>[session.id,session.title])));return;}
         const held=list.contains(doc.activeElement)?doc.activeElement:null,part=['.session-actions','.session-delete'].find(name=>held?.matches(name)),focused=held?.closest('.session-entry,.session-row'),id=focused && (focused.dataset.sessionId || focused.querySelector('.session-row')?.dataset.sessionId);
         const view=content.getBoundingClientRect(),find=wanted=>[...list.querySelectorAll('.session-row')].find(row=>row.dataset.sessionId===wanted);
@@ -840,11 +865,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           selection.offset=Math.max(0,Math.floor((result.total-1)/30)*30);
           result=await fetchPage();if(!latest())return;
         }
-        for(const item of Array.isArray(result.pending_deletions)?result.pending_deletions.slice(0,100):[]){
-          if(typeof item?.id!=='string' || !item.id || item.status!=='unconfirmed')continue;
-          const identity=deletionKey(owner,item.id);
-          if(!deletions.has(identity))deletions.set(identity,'unconfirmed');
-        }
+        importDeletions(result);
         state.offset=selection.offset;committed=selection;
         renderRows(result);
         updatePendingDeletions();
@@ -1122,14 +1143,28 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const messageBox=()=>h('textarea',{name:'message',rows:2,placeholder:'Message Hermes…','aria-label':'Message Hermes',maxlength:32000});
   // What a reopened chat shows until fresh data arrives: the last view to read
   // and scroll, and a box to go on writing in. Nothing in it can act.
+  // An empty box is one row. It opens for typing or a model choice. It closes after a
+  // click outside it, never on the press, so nothing moves under the finger.
+  function foldBox(composer,textarea) {
+    // An attribute, not :has(): that is checked again for each change in a long chat.
+    const row=()=>{composer.toggleAttribute('data-row',composer.dataset.open!=='true' && !textarea.value);};
+    const open=event=>{if(event.target.matches('textarea,select')){composer.dataset.open='true';row();}};
+    const close=event=>{if(!composer.contains(event.target))delete composer.dataset.open;row();};
+    row();textarea.addEventListener('input',row);
+    for(const type of ['focusin','change'])composer.addEventListener(type,open);
+    doc.addEventListener('click',close);
+    return {row,stop(){textarea.removeEventListener('input',row);for(const type of ['focusin','change'])composer.removeEventListener(type,open);doc.removeEventListener('click',close);}};
+  }
   function savedView(header,sessionId,owner,current) {
     const view=memory.view(owner,sessionId);if(!view)return null;
     view.className='messages saved-view';view.setAttribute('aria-label','Conversation');view.setAttribute('aria-busy','true');
     const draftKey=key(`draft:${sessionId}`),textarea=messageBox(),opened=watchOpened(view),stale=h('div',{class:'stale-view',role:'status',hidden:true});
     const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
     textarea.value=boxText(sessionId);textarea.addEventListener('input',typed);
-    content.replaceChildren(header,view,stale,h('form',{class:'composer','data-row':!textarea.value,onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
-      h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true}))));
+    const composer=h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
+      h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true})));
+    const fit=foldBox(composer,textarea),beforeBox=stopExtras;stopExtras=()=>{fit.stop();beforeBox?.();};
+    content.replaceChildren(header,view,stale,composer);
     view.scrollTop=view.scrollHeight;
     return {textarea,marks:()=>readingMarks(view),left:()=>view.scrollHeight-view.scrollTop,
       // Settles when the reader asks again or the connection comes back.
@@ -1140,7 +1175,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         view.removeAttribute('aria-busy');stale.replaceChildren(h('p',{},`This view may be out of date. ${errorMessage(error)}`),again);stale.hidden=false;
         if(bottom)view.scrollTop=view.scrollHeight;
       }),
-      open:openTurns(view),reopen:opened,leave(messages){textarea.removeEventListener('input',typed);opened(messages);}};
+      open:openTurns(view),reopen:opened,leave(messages){textarea.removeEventListener('input',typed);fit.stop();opened(messages);}};
   }
   // An answer is seen when it is finished and its page is visible, not when it arrives.
   // PUT, because repeating it is safe: it never submits, steers or stops work.
@@ -2977,16 +3012,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
     const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,send));
-    // An empty box is one row. It opens for typing or a model choice. It closes after a
-    // click outside it, never on the press, so nothing moves under the finger.
-    // An attribute, not :has(): that is checked again for each change in a long chat.
-    rowBox=()=>{composer.toggleAttribute('data-row',composer.dataset.open!=='true' && !textarea.value);};
-    const openBox=event=>{if(event.target.matches('textarea,select')){composer.dataset.open='true';rowBox();}};
-    const closeBox=event=>{if(!composer.contains(event.target))delete composer.dataset.open;rowBox();};
-    rowBox();textarea.addEventListener('input',rowBox);
-    for(const type of ['focusin','change'])composer.addEventListener(type,openBox);
-    doc.addEventListener('click',closeBox);
-    const beforeBox=stopExtras;stopExtras=()=>{doc.removeEventListener('click',closeBox);beforeBox?.();};
+    const fit=foldBox(composer,textarea),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
       lastTelemetry=data;

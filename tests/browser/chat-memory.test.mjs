@@ -248,3 +248,15 @@ test('steps that were open stay open when compression gave their turn other IDs'
     assert.deepEqual(states(),['true','false']);
   }finally{h.end();}
 });
+
+test('the message box of a saved view opens for typing, also when the fresh chat does not come',async()=>{
+  const h=await app();try{
+    await h.open();await h.ready();await h.leave();h.server.fail=503;await h.open();await waitFor(()=>h.$('.stale-view:not([hidden])'),'the refresh failed');
+    const row=()=>h.$('.composer').hasAttribute('data-row');assert.ok(h.saved());assert.equal(row(),true,'an empty box is one row');
+    h.box().dispatchEvent(new h.win.Event('focusin',{bubbles:true}));assert.equal(row(),false,'focus opens it');
+    h.doc.body.click();assert.equal(row(),true,'a click outside closes the empty box');
+    h.box().value='Line one\nLine two';h.box().dispatchEvent(new h.win.Event('input',{bubbles:true}));h.doc.body.click();assert.equal(row(),false,'a draft keeps it open');
+    h.server.fail=null;h.button('Retry opening session').click();await h.ready();assert.equal(h.box().value,'Line one\nLine two');assert.equal(row(),false);
+    h.box().value='';h.box().dispatchEvent(new h.win.Event('input',{bubbles:true}));h.doc.body.click();assert.equal(row(),true,'the fresh chat has one owner for its box');
+  }finally{h.end();}
+});

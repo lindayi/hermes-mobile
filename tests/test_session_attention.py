@@ -179,3 +179,41 @@ def test_sessions_that_need_the_owner_or_run_come_before_newer_pages(tmp_path):
         assert len(ids) == len(set(ids)) == first['total'], 'no session is lost or repeated between pages'
         assert ids.index('over') >= 30
         assert [item['id'] for item in page(0, '&q=Newer')['items']][:2] == ['n34', 'n33'], 'a search still filters'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('saved', [False, True])
+async def test_a_short_background_save_during_the_last_check_does_not_fail_the_list(tmp_path, monkeypatch, saved):
+    from backend import session_deletion as module
+    app, _ = setup(tmp_path)
+    journal, reads, writers = app.state.journal, [], []
+    original, pause = module.SessionDeletion._list_snapshot, module.asyncio.sleep
+
+    def snapshot(self, *args):
+        result = original(self, *args)
+        reads.append(1)
+        if len(reads) == 1:
+            writer = sqlite3.connect(journal.path, isolation_level=None, check_same_thread=False)
+            writer.execute('BEGIN EXCLUSIVE')
+            if saved:
+                writer.execute('CREATE TABLE synthetic_save(x)')
+            writers.append(writer)
+        return result
+
+    async def save_ends(delay):
+        while writers:
+            writer = writers.pop()
+            writer.execute('COMMIT')
+            writer.close()
+        await pause(0)
+
+    monkeypatch.setattr(module.SessionDeletion, '_list_snapshot', snapshot)
+    monkeypatch.setattr(module.asyncio, 'sleep', save_ends)
+    try:
+        page = await module.SessionDeletion(journal).read_list(
+            app.state.catalog, dict(id='owner', role='owner', profile='default'), 30, 0, '', 'all')
+    finally:
+        for writer in writers:
+            writer.close()
+    assert page['items']
+    assert len(reads) == (2 if saved else 1), 'a real change is still read again, once'

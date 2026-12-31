@@ -93,7 +93,9 @@ def test_stale_app_cannot_read_owner_history_or_dispatch_after_activation(family
         assert calls == []
         assert client.get(BASE+'/auth/me').status_code == 200
         login(client, app, 'owner')
-        assert client.get(BASE+'/sessions').json()['total'] == 2
+        response = client.get(BASE+'/sessions')
+        assert response.status_code == 200, response.text
+        assert response.json()['total'] == 2
     corrected = create_app(Settings(**json.loads(family['config'].read_text())))
     with TestClient(corrected, base_url=ORIGIN) as client:
         login(client, corrected)
