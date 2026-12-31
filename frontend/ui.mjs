@@ -1316,7 +1316,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!node){
         // The journal holds only the newest attempt, so only that one can be retried.
         for(const older of sentMessages.values())older.querySelector('.send-state button')?.remove();
-        node=renderMessage({role:'user',content:attempt.input,session_id:session.id});
+        node=renderMessage({role:'user',content:attempt.input,session_id:session.id});node.sentAt=Date.now()/1000;
         if(photos.length)node.append(h('div',{class:'message-photos','aria-label':'Attached photos'},...photos.map(photo=>{
           const src=photo.previewUrl || photo.metadata?.url;
           return src?h('img',{src,alt:'Attached photo'}):h('p',{class:'caption'},'Photo attached');
@@ -2912,7 +2912,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           after.querySelector('.tool-rows').append(...nodes.shift().querySelector('.tool-rows').children);refreshToolActivity(after);
         }
         for(const node of nodes)added.add(node);
-        if(after)after.after(...nodes);else messages.append(...nodes);
+        if(after)after.after(...nodes);else messages.prepend(...nodes);
       }
       approvalHistoryAnchors=null;folds.refresh({older:added});reflowBackground();renderApprovals();
     };
@@ -2928,14 +2928,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       // A run that started meanwhile comes first. The next check looks again.
       if(!current() || signal.aborted || unfinished())return;
-      synced=latestOf(page);gap=far;
-      if(gap){
-        keepPlace(messages,()=>messages.append(notice('history-gap','More new messages arrived than can be added here.','Reopen chat to see them',()=>openSession(session))));
-        return;
-      }
-      settleSavedSend(items);
-      const groups=saved.place(items,ownTurn);
-      if(groups.length)keepPlace(messages,()=>addNew(groups));
+      // From here on this check counts as done, so each new message is shown or the notice is.
+      synced=latestOf(page);
+      const missed=()=>{gap=true;keepPlace(messages,()=>messages.append(notice('history-gap','More new messages arrived than can be added here.','Reopen chat to see them',()=>openSession(session))));};
+      if(far || saved.size() && items.length && !saved.meets(items,ownTurn)){missed();return;}
+      try{
+        settleSavedSend(items);
+        const sent=new Map([...sentMessages.values()].map(node=>[node,node.sentAt]));
+        const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent});
+        if(groups.length)keepPlace(messages,()=>addNew(groups));
+      }catch(error){missed();throw error;}
     };
     connection.messages(addOutside);showContinued(result.continued_in);
     loadTelemetry();

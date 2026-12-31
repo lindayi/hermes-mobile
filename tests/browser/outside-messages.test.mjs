@@ -201,3 +201,94 @@ test('every uncertain message that history holds loses its copy, not only the ne
     assert.deepEqual(h.texts().slice(2),['First','Answer one','Second','Answer two']);assert.equal(h.doc.querySelector('[data-send-state]'),null);assert.equal(h.server.posts.length,2);
   }finally{h.end();}
 });
+const call=(id,name='terminal')=>({id,function:{name,arguments:'{}'}});
+test('steps that share a time and their words but not their calls are different steps',async()=>{
+  const h=await open(),same={timestamp:2000},previews=()=>h.doc.querySelectorAll('.messages .tool-preview').length;try{
+    for(const content of ['',null]){
+      const before=previews(),id=h.server.rows.length+1;
+      h.server.rows.push(row(id,'assistant',content,{...same,tool_calls:[call(`a${id}`)]}));await h.check();assert.equal(previews(),before+1);
+      h.server.rows.push(row(id+1,'assistant',content,{...same,tool_calls:[call(`b${id}`)]}));await h.check();assert.equal(previews(),before+2,'the second call is not a copy of the first');
+    }
+    const id=h.server.rows.length+1;h.server.rows.push(row(id,'tool','ok',{...same,tool_call_id:'x',name:'terminal',tool_name:'terminal'}));await h.check();const before=previews();
+    h.server.rows.push(row(id+1,'tool','ok',{...same,tool_call_id:'y',name:'terminal',tool_name:'terminal'}));await h.check();assert.equal(previews(),before+1,'nor is the result of another call');
+  }finally{h.end();}
+});
+test('a compression copy of a step is still recognised by all that the server returns',async()=>{
+  const step=[row(3,'user','Work'),row(4,'assistant',null,{tool_calls:[{...call('a'),summary:'Terminal'}]}),row(5,'tool','ok',{tool_call_id:'a',name:'terminal',tool_name:'terminal'}),row(6,'assistant','Done')];
+  const h=await open({rows:[...start(),...step]});try{
+    const steps=h.doc.querySelectorAll('.messages .tool-preview').length;
+    h.server.rows=[...start(),...step.map(item=>({...structuredClone(item),id:item.id+100})),row(200,'user','Next',{timestamp:2000})];await h.check();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','Work','Done','Next']);assert.equal(h.doc.querySelectorAll('.messages .tool-preview').length,steps);assert.equal(h.doc.querySelector('.history-gap'),null);
+  }finally{h.end();}
+});
+test('messages join an empty chat around one whose sending is uncertain',async()=>{
+  const now=Date.now()/1000,h=await open({rows:[]});try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();assert.ok(h.doc.querySelector('[data-send-state=uncertain]'));
+    h.server.rows=[row(1,'user','Earlier, on WhatsApp',{timestamp:now-60}),row(2,'assistant','Earlier reply',{timestamp:now+30}),row(3,'user','Later, on WhatsApp',{timestamp:now+60}),row(4,'assistant','Later reply',{timestamp:now+70})];await h.check();
+    assert.deepEqual(h.texts(),['Earlier, on WhatsApp','Earlier reply','Uncertain','Later, on WhatsApp','Later reply'],'a turn stays together');
+    h.server.rows.push(row(5,'user','Last',{timestamp:now+80}));await h.check();await h.check();assert.equal(h.texts().at(-1),'Last');assert.equal(h.texts().length,6);
+    assert.ok(h.doc.querySelector('[data-send-state=uncertain]'),'still marked');assert.equal(h.server.posts.length,1);
+    h.server.rows.push(row(6,'user','Uncertain',{timestamp:now,run_id:'r',idempotency_key:h.server.posts[0].idempotency_key}));await h.check();
+    assert.deepEqual(h.texts(),['Earlier, on WhatsApp','Earlier reply','Later, on WhatsApp','Later reply','Last','Uncertain'],'history decides once it holds the message');
+  }finally{h.end();}
+});
+test('a later message in a chat with history also goes after an uncertain one',async()=>{
+  const now=Date.now()/1000,h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();
+    h.server.rows.push(row(3,'user','Before',{timestamp:now-60}),row(4,'assistant','Reply before',{timestamp:now+30}));await h.check();
+    h.server.rows.push(row(5,'user','After',{timestamp:now+60}),row(6,'assistant','Reply after',{timestamp:now+61}));await h.check();
+    assert.deepEqual(h.texts().slice(2),['Before','Reply before','Uncertain','After','Reply after']);
+  }finally{h.end();}
+});
+test('a message that history puts before the first turn of an empty chat is shown there',async()=>{
+  const h=await open({rows:[],run:{id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1010}});try{
+    await h.emit('done',{status:'completed',output:'Answer here',updated_at:1015});h.server.run=null;
+    h.server.rows=[row(3,'user','On WhatsApp'),row(4,'assistant','Reply there'),row(10,'user','Ask here',{run_id:'r'}),row(11,'assistant','Answer here')];await h.check();await h.check();
+    assert.deepEqual(h.texts(),['On WhatsApp','Reply there','Ask here','Answer here']);
+  }finally{h.end();}
+});
+test('a message that history puts before a saved turn goes before its question, not into it',async()=>{
+  const h=await open({rows:[row(3,'user','Asked here before',{run_id:'p'}),row(4,'assistant','Answered before')]});try{
+    h.server.rows=[row(1,'user','On WhatsApp'),row(2,'assistant','Reply there'),row('journal:p:user','user','Asked here before',{run_id:'p',source:'journal',timestamp:1002.4}),row('journal:p:assistant','assistant','Answered before',{run_id:'p',source:'journal',timestamp:1004.6})];await h.check();
+    assert.deepEqual(h.texts(),['On WhatsApp','Reply there','Asked here before','Answered before']);
+  }finally{h.end();}
+});
+test('messages that cannot be linked to the chat on screen are announced, not dropped',async()=>{
+  const h=await open();try{
+    h.server.rows=[row(50,'user','Rewritten question'),row(51,'assistant','Rewritten answer')];await h.check();
+    assert.match(h.doc.querySelector('.history-gap')?.textContent || '',/More new messages/);assert.deepEqual(h.texts(),['Saved question','Saved answer']);
+  }finally{h.end();}
+});
+test('no check counts as done while a message was neither shown nor announced',async()=>{
+  // Every mix of saved, copied, new and own messages, whole or partly loaded. This is the rule itself.
+  const {trackSaved}=await import('../../frontend/outside-messages.mjs'),doc=new JSDOM('').window.document;
+  let seed=7;const random=count=>{seed=seed*1103515245+12345&0x7fffffff;return (seed>>8)%count;};
+  for(let round=0;round<600;round++){
+    const messages=doc.createElement('div'),saved=trackSaved(messages),own=new Map(),sent=new Map(),oldest=random(3)?0:random(4),items=[],shown=new Set(),covered=new Set();
+    const element=(data,name)=>{const node=doc.createElement('article');node.className='message';node.textContent=name;Object.assign(node.dataset,data);messages.append(node);return node;};
+    element({},'hint');let mine=null;
+    for(let i=0,count=random(9);i<count;i++){
+      const item=row(i+1,random(2)?'user':'assistant',['Yes','No',''][random(3)],{timestamp:1000+(i>>1)}),kind=random(4);
+      if(item.role==='user')mine=null;
+      if(i<oldest){items.push(item);covered.add(item);continue;}// the reader can load it from the top
+      if(kind===0 && item.role==='user'){mine=element({historyRun:`r${i}`},`own ${i}`);own.set(item.id,mine);covered.add(item);}
+      else if(mine && item.role!=='user')covered.add(item);
+      else if(kind===1){saved.note(item);element({historyId:String(item.id)},`saved ${i}`);covered.add(item);if(random(2))item.id+=100;}
+      items.push(item);
+    }
+    for(let i=random(3);i>0;i--)sent.set(element({},'sent'),1000+random(6));
+    const find=item=>own.get(item.id) || null,linked=saved.meets(items,find) || saved.size()===0;
+    if(!linked)continue;// the chat says so instead, as the test above shows
+    const known=new Set(items.filter(item=>saved.has(item)));
+    for(const {after,items:group} of saved.place(items,find,{oldest,sent}))for(const item of group){assert.ok(!shown.has(item) && !known.has(item),'once');assert.ok(after===null || after.parentElement===messages);shown.add(item);}
+    for(const item of items)assert.ok(shown.has(item) || known.has(item) || covered.has(item),`round ${round}: ${JSON.stringify(item)} of ${JSON.stringify(items)}`);
+  }
+});
+test('messages that cannot be drawn leave the notice, never a silent gap',async()=>{
+  const h=await open();try{
+    h.server.rows.push(row(3,'user','Fine'),row(4,'assistant','Reply'));
+    const real=h.win.Element.prototype.after;h.win.Element.prototype.after=function(...nodes){if(nodes.some(node=>/Fine/.test(node.textContent)))throw new Error('Synthetic drawing failure');return real.apply(this,nodes);};
+    await h.check();h.win.Element.prototype.after=real;await h.check();
+    assert.ok(/Fine/.test(h.messages().textContent) || h.doc.querySelector('.history-gap'));
+  }finally{h.end();}
+});
