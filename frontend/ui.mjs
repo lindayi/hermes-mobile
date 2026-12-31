@@ -150,6 +150,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   };
   // What the reader has in the box. Text that is on its way is in its record instead.
   const boxText=sessionId=>sends.get(draftOf.get(sessionId))?.state==='sending'?'':drafts.get(sessionId) ?? storage.get(key(`draft:${sessionId}`)) ?? '';
+  // Of that, what is not just the copy of a message that is still open.
+  const writtenText=(sessionId,text)=>sends.has(draftOf.get(sessionId))?'':text;
   const setDraft=(sessionId,text)=>{drafts.set(sessionId,text);storage.set(key(`draft:${sessionId}`),text);draftOf.set(sessionId,null);};
   // Text that was not sent goes back in front of anything typed since.
   const unsentText=(raw,typed)=>!typed.trim()?raw:!raw.trim() || typed.trim()===raw.trim()?typed:`${raw.trimEnd()}\n\n${typed}`;
@@ -1312,9 +1314,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const photoTray=h('div',{class:'photo-tray',hidden:true,'aria-label':'Selected photos'});
     const photoStatus=h('p',{class:'photo-status caption',role:'status','aria-live':'polite',hidden:true});
     const releasePhoto=async photo=>{if(photo.metadata)try{await api.request(`/sessions/${encodeURIComponent(session.id)}/attachments/${photo.metadata.id}`,{method:'DELETE'});}catch{}};
+    // Leaving the chat before its photos are uploaded cancels the message. The files stay.
+    const dropUploads=photos=>{for(const photo of photos)if(photo.metadata){void releasePhoto(photo);photo.metadata=null;photo.uploadKey=win.crypto.randomUUID();}};
     // Photos of an uncertain message stay as they are until its outcome is known.
     const lockedPhoto=photo=>sendsOf(session.id,'uncertain').some(record=>record.photos.includes(photo));
-    const clearPhotos=()=>{for(const photo of selectedPhotos){if(!lockedPhoto(photo))void releasePhoto(photo);dropPreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
+    const clearPhotos=()=>{for(const record of sendsOf(session.id,'sending'))if(record.attempt.upload_pending)dropUploads(record.photos);for(const photo of selectedPhotos){if(!lockedPhoto(photo))void releasePhoto(photo);dropPreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
     const renderPhotoSelection=()=>{
       photoTray.replaceChildren();
       selectedPhotos.forEach((photo,index)=>{
@@ -1433,7 +1437,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       return node;
     };
     const restoreText=(raw,onlyIfEmpty=false)=>{
-      const typed=textarea.value;
+      const typed=writtenText(session.id,textarea.value);
       // Text the reader found in the box and then changed is already their choice.
       if(!raw.trim() || typed.trim() && (onlyIfEmpty || openedText===raw.trim()))return false;
       const next=unsentText(raw,typed),shift=typed.trim()?next.length-typed.length:0,start=textarea.selectionStart+shift,end=textarea.selectionEnd+shift;
@@ -2676,14 +2680,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const openView=()=>owner===state.user?.id && currentSends?.owner===owner && currentSends.sessionId===session.id?currentSends:null;
       const notSent=()=>{
         const own=open();if(!own)return;
-        const view=openView(),typed=boxText(session.id);
+        const view=openView(),typed=writtenText(session.id,boxText(session.id));
         sends.delete(sendKey);clearAttempt(session.id,sendKey);
         if(view){view.rejected(own);return;}
         if(own.raw.trim())setDraft(session.id,unsentText(own.raw,typed));
         if(own.photos.length){for(const photo of own.photos)dropPreview(photo);own.state='returned';sends.set(sendKey,own);}
       };
-      // Leaving the chat before its photos are uploaded cancels the message. The files stay.
-      const dropUploads=()=>{for(const photo of submittedPhotos)if(photo.metadata){void releasePhoto(photo);photo.metadata=null;photo.uploadKey=win.crypto.randomUUID();}};
       showSent(record);
       messages.scrollTop=messages.scrollHeight;
       composerAction.set('sending');connection.run('sending');const token=connection.token();
@@ -2696,7 +2698,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             method:'POST',rawBody:photo.file,headers:{'Idempotency-Key':photo.uploadKey}});
           if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('Photo upload response was invalid.');
           photo.metadata=metadata;
-          if(!current()){dropUploads();notSent();return;}
+          if(!current()){dropUploads(submittedPhotos);notSent();return;}
         }
         // A text message says by itself that it is being sent.
         photoStatus.hidden=!submittedPhotos.length;
@@ -2719,7 +2721,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         // The status lines take room from the chat. A reader at the bottom keeps the bottom.
         const followed=version===routeVersion && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
         if(followed)(win.requestAnimationFrame || (next=>next()))(()=>{if(version===routeVersion)messages.scrollTop=messages.scrollHeight;});
-        if(rejectedBeforeAdmission){if(!runDispatched && !current())dropUploads();notSent();}
+        if(rejectedBeforeAdmission){if(!runDispatched && !current())dropUploads(submittedPhotos);notSent();}
         else{const own=open();if(own){own.state='uncertain';openView()?.uncertain(own);}}
         if(version===routeVersion){
           photoStatus.hidden=false;
