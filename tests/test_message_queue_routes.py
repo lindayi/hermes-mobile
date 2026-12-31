@@ -126,6 +126,26 @@ def test_another_user_cannot_see_or_change_a_queue(tmp_path):
         assert client.request('DELETE', QUEUE + '/' + item['id'], json={'revision': 1}).status_code == 404
 
 
+def test_a_request_key_tells_whether_that_message_was_accepted(tmp_path):
+    """For a device that lost the reply. Asking changes nothing and shows no text."""
+    with environment(tmp_path, upstream([])) as (app, client, user, _, _):
+        assert client.get(QUEUE + '?key=key-one').json()['receipt'] == {'idempotency_key': 'key-one', 'state': None}
+        item = add(client, 'one').json()['items'][0]
+        before = client.get(QUEUE).json()
+        assert client.get(QUEUE + '?key=key-one').json() == {
+            **before, 'receipt': {'idempotency_key': 'key-one', 'state': 'queued'}}
+        assert client.get(QUEUE + '?key=other').json()['receipt']['state'] is None
+        client.request('DELETE', QUEUE + '/' + item['id'], json={'revision': 1})
+        assert client.get(QUEUE + '?key=key-one').json()['receipt']['state'] == 'removed'
+        with closing(sqlite3.connect(app.state.journal.path)) as c, c:
+            c.execute("UPDATE message_queue_items SET state='sent'")
+        assert client.get(QUEUE + '?key=key-one').json()['receipt']['state'] == 'sent'
+        assert client.get(QUEUE + '?key=' + 'k' * 129).status_code == 422
+        with closing(sqlite3.connect(app.state.journal.path)) as c, c:
+            c.execute("UPDATE message_queue_items SET user_id='someone'")
+        assert client.get(QUEUE + '?key=key-one').json()['receipt']['state'] is None
+
+
 def test_deleted_chat_has_no_queue(tmp_path):
     with environment(tmp_path, upstream([])) as (app, client, user, rid, _):
         add(client, 'one')

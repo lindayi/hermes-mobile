@@ -216,11 +216,19 @@ class MessageQueue:
             view['waiting'] = dict(code=code, reason=WAITING[code])
         return view
 
-    def view(self, user, session_id):
+    def view(self, user, session_id, key=None):
+        """The list. With a request key also whether that request was accepted here."""
         with closing(self.journal.connect()) as c:
             c.execute('BEGIN')
             self.journal._require_session(c, user['id'], user['profile'], session_id)
-            return self._view(c, user, session_id, self._find(c, user, session_id))
+            queue = self._find(c, user, session_id)
+            view = self._view(c, user, session_id, queue)
+            if key is not None:
+                item = c.execute('SELECT queue_id,state FROM message_queue_items WHERE user_id=? AND request_key=?',
+                                 (user['id'], key)).fetchone()
+                known = item is not None and queue is not None and item['queue_id'] == queue['id']
+                view['receipt'] = {'idempotency_key': key, 'state': item['state'] if known else None}
+            return view
 
     # -- changes from a device ----------------------------------------------
 

@@ -141,10 +141,11 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
     reasoningElement.disabled = locked || reasoningElement.hidden;
     reasoningElement.value = appliedEffort && efforts.includes(appliedEffort) ? appliedEffort : '';
   }
+  // True only when this request itself brought a usable list.
   async function load() {
     try {
       const value = await api.request(`/sessions/${encodeURIComponent(sessionId)}/model-options`);
-      if (!current() || !validCatalog(value)) return;
+      if (!current() || !validCatalog(value)) return false;
       models = value.models.map(({id, provider, label, reasoning_efforts}) => ({
         id, provider, label, reasoning_efforts: [...reasoning_efforts]}));
       defaultModel = value.default
@@ -157,7 +158,8 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
       element.hidden = false;
       element.disabled = locked;
       onChange();
-    } catch { /* Unknown capabilities stay hidden, including authorization failures. */ }
+      return true;
+    } catch { return false; /* Unknown capabilities stay hidden, including authorization failures. */ }
   }
   void load();
 

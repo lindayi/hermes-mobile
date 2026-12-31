@@ -348,8 +348,8 @@ class Orchestrator:
                 or body.get('selection') is not None or 'revision' in body and 'selection' not in body):
             raise ValueError('Invalid queue request')
 
-    def queue_view(self, user, session_id):
-        return self.queue.view(user, session_id)
+    def queue_view(self, user, session_id, key=None):
+        return self.queue.view(user, session_id, key)
 
     async def queue_add(self, user, session_id, body):
         self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model'))

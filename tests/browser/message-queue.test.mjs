@@ -9,26 +9,30 @@ const tick=(ms=10)=>new Promise(resolve=>setTimeout(resolve,ms));
 const failure=(status,message='Synthetic refusal')=>Object.assign(new Error(message),{status});
 const running={id:'r1',session_id:'s1',status:'running',input:'First',created_at:100};
 
+const catalog=name=>({available:true,models:['fast','slow'].map(id=>({id,provider:'maker',label:id,reasoning_efforts:[]})),default:name && {model:name,provider:'maker'}});
+
 // One server for any number of open devices.
 function server({run=running,steering=true}={}) {
-  const s={items:[],paused:null,waiting:null,sent:null,revision:0,run,last:null,history:[],steering,calls:[],posts:[],fail:null,lose:false,number:0};
+  const s={items:[],paused:null,waiting:null,sent:null,revision:0,run,last:null,history:[],steering,calls:[],posts:[],fail:null,lose:false,number:0,receipts:{},models:null};
   s.view=extra=>({items:s.items.map(item=>({...item})),paused:s.paused,waiting:s.waiting,sent:s.sent,revision:s.revision,limit:20,...extra});
   s.request=async(path,options={})=>{
     const method=options.method || 'GET',body=options.body;s.calls.push(`${method} ${path}`);
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
-    if(path.startsWith('/sessions?'))return {items:[{id:'s1',title:'Chat one'}],total:1};
+    if(path.startsWith('/sessions?'))return {items:[{id:'s1',title:'Chat one'}],total:1,deletion_available:true};
     if(path.includes('/messages'))return {items:s.history,offset:0,total:s.history.length,run:s.run,last_run:s.run?null:s.last};
     if(path.endsWith('/controls'))return {steering:s.steering,attempts:[]};
     if(path.includes('/steer')){s.posts.push(['steer',body]);return {status:'accepted_unconfirmed',...body,id:'g'};}
     if(path==='/runs'){s.posts.push(['run',body]);return {...running,id:'direct',input:body.input,idempotency_key:body.idempotency_key};}
     if(path.startsWith('/runs/'))return s.run || s.last;
-    const match=path.match(/^\/sessions\/s1\/queue(?:\/([^/]+))?(?:\/(next))?$/);if(!match)return {items:[]};
-    if(method==='GET')return s.view();
+    if(path.endsWith('/model-options') && s.models)return s.models;
+    const [route,query]=path.split('?'),match=route.match(/^\/sessions\/s1\/queue(?:\/([^/]+))?(?:\/(next))?$/);if(!match)return {items:[]};
+    // The real server keeps the key of every message it accepted, also after it started or was removed.
+    if(method==='GET'){const key=new URLSearchParams(query).get('key');return s.view(key?{receipt:{idempotency_key:key,state:s.receipts[key] || null}}:{});}
     if(s.fail){const error=s.fail;s.fail=null;throw error;}
     s.posts.push([`${method} ${match[1] || ''}${match[2] || ''}`,body]);
     if(match[1]==='resume'){s.paused=null;s.revision++;return s.view();}
     if(!match[1]){
-      if(!s.items.some(item=>item.idempotency_key===body.idempotency_key)){s.items.push({id:`q${++s.number}`,input:body.input,selection:body.selection || null,idempotency_key:body.idempotency_key,revision:1,state:'queued',created_at:1});s.revision++;}
+      if(!s.items.some(item=>item.idempotency_key===body.idempotency_key)){s.items.push({id:`q${++s.number}`,input:body.input,selection:body.selection || null,idempotency_key:body.idempotency_key,revision:1,state:'queued',created_at:1});s.receipts[body.idempotency_key]='queued';s.revision++;}
       if(s.lose){s.lose=false;throw new Error('Response lost');}
       return s.view();
     }
@@ -156,10 +160,32 @@ using('a pause says why and Resume continues',{run:null},async(h,s)=>{
 });
 
 using('a message whose model is gone is saved with the model selected now, and only after saying so',{},async(h,s)=>{
+  s.models=catalog('slow');
   s.items=[{id:'q1',input:'Two',idempotency_key:'k',revision:1,state:'queued',selection:{model:'old',provider:'maker'}}];s.paused={code:'model',reason:'Paused because the model is not available.',item_id:'q1'};s.revision=3;await h.focus();
   assert.match(h.panel().querySelector('li').textContent,/old/);h.click('Edit queued message 1');
   assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/old is not available.*model selected now/);await tick();h.click('Save');await tick();
-  assert.deepEqual(s.posts.at(-1),['PATCH q1',{input:'Two',revision:1,selection:null}]);
+  assert.deepEqual(s.posts.at(-1),['PATCH q1',{input:'Two',revision:1,selection:null,default_model:{model:'slow',provider:'maker'}}]);
+});
+
+for(const [name,models,saved] of [['cannot be loaded',null,null],['names no default',{...catalog(null)},null],['does not have the saved choice either',catalog('slow'),{model:'old',provider:'maker'}]])
+test(`a message whose model is gone cannot be saved while the model list ${name}`,async()=>{
+  const s=server();s.models=models;s.items=[{id:'q1',input:'Two',idempotency_key:'k',revision:1,state:'queued',selection:{model:'old',provider:'maker'}}];
+  s.paused={code:'model',reason:'Paused because the model is not available.',item_id:'q1'};s.revision=3;
+  const h=await open(s,{storage:saved?{[`hermes:u:model-controls:${JSON.stringify(['u','s1'])}`]:JSON.stringify(saved)}:{}});
+  try{
+    h.click('Edit queued message 1');await tick();
+    assert.equal(h.named('Save').disabled,true);assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/no model to replace it.*choose a model/i);
+    h.click('Cancel');assert.equal(s.posts.length,0);
+    // Once a model is named the same message can be saved.
+    s.models=catalog('slow');h.win.localStorage.clear();h.click('Edit queued message 1');await tick();
+    if(!saved){assert.equal(h.named('Save').disabled,false);h.click('Save');await tick();assert.deepEqual(s.posts.at(-1)[1].default_model,{model:'slow',provider:'maker'});}
+  }finally{h.end();}
+});
+
+test('a list that loaded earlier does not count when it cannot be loaded now',async()=>{
+  const s=server();s.models=catalog('fast');s.items=[{id:'q1',input:'Two',idempotency_key:'k',revision:1,state:'queued',default_model:{model:'fast',provider:'maker'}}];
+  s.paused={code:'default',reason:'Paused because the default model has changed.',item_id:'q1'};s.revision=3;const h=await open(s);
+  try{s.models=null;h.click('Edit queued message 1');await tick();assert.equal(h.named('Save').disabled,true);}finally{h.end();}
 });
 
 test('the default model on screen goes with a message, and a changed default is accepted only by saving',async()=>{
@@ -211,4 +237,111 @@ test('the remembered view of a chat holds no queue to act on',async()=>{
     // Opening again shows the remembered view until the server answers.
     h.doc.querySelector('.session-row').click();await tick();assert.ok(h.doc.querySelector('.saved-view'));assert.equal(h.doc.querySelector('.message-queue'),null);assert.equal(h.named('Queue message'),null);
   }finally{h.end();}
+});
+
+const queueKey='hermes:u:queue:s1',draftKey='hermes:u:draft:s1';
+const stored=(h,name=queueKey)=>h.win.sessionStorage.getItem(name);
+const lost=(input,idempotency_key='k')=>({[queueKey]:JSON.stringify({input,idempotency_key}),[draftKey]:input});
+async function reopen(h){h.click('Chats');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();}
+// Holds the next Queue request until the test answers it.
+function holdPost(s){
+  const real=s.request,held=[];
+  s.request=(path,options)=>options?.method==='POST' && path==='/sessions/s1/queue'?new Promise((resolve,reject)=>held.push({body:options.body,accept:async()=>resolve(await real(path,options)),fail:reject})):real(path,options);
+  held.stop=()=>{s.request=real;};return held;
+}
+
+for(const state of ['sent','removed'])test(`a lost reply is settled by its key when the message was ${state} and other runs came after`,async()=>{
+  const s=server({run:null});s.last={...running,id:'later',status:'completed',input:'Something later'};s.receipts.k=state;
+  const h=await open(s,{storage:lost('Already accepted')});
+  try{
+    assert.ok(s.calls.includes('GET /sessions/s1/queue?key=k'));
+    assert.equal(h.box().value,'');assert.equal(stored(h),null);assert.equal(stored(h,draftKey),null);
+    h.type('Something new');assert.ok(h.named('Send message'));
+  }finally{h.end();}
+});
+
+test('an unconfirmed message cannot go out again by ordinary Send, only by Queue with its own key',async()=>{
+  const s=server({run:null}),h=await open(s,{storage:lost('Maybe accepted')});
+  try{
+    assert.equal(h.box().value,'Maybe accepted');assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));assert.match(h.status(),/Not confirmed/);
+    h.doc.querySelector('.composer').dispatchEvent(new h.win.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(s.posts.length,0);
+    h.type('Another message');assert.ok(h.named('Send message'),'other text is a message of its own');
+    h.type('Maybe accepted');h.click('Queue message');await tick();
+    assert.equal(s.posts.length,1);assert.equal(s.posts[0][1].idempotency_key,'k');assert.equal(h.box().value,'');assert.equal(stored(h),null);assert.equal(h.status(),'');
+  }finally{h.end();}
+});
+
+using('Send stays blocked while the outcome is open, and an expired sign-in does not settle it',{},async(h,s)=>{
+  s.fail=new Error('Network');await h.queue('Keep me');const key=JSON.parse(stored(h)).idempotency_key;
+  s.run=null;s.last={...running,status:'completed'};await h.done();
+  assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));
+  s.fail=failure(403,'Request origin could not be checked');h.click('Queue message');await tick();
+  assert.equal(JSON.parse(stored(h)).idempotency_key,key,'this answer says nothing about the first try');assert.equal(h.named('Send message'),null);
+  s.fail=failure(409,'The queue is full. A chat can hold 20 queued messages.');h.click('Queue message');await tick();
+  assert.equal(stored(h),null);assert.match(h.status(),/was not queued/);assert.ok(h.named('Send message'),'refused for certain, so it is an ordinary draft again');
+});
+
+using('Clear local drafts removes the unconfirmed copy, and its late reply changes nothing',{},async(h,s)=>{
+  const held=holdPost(s);await h.queue('Private words');assert.match(stored(h),/Private words/);
+  h.click('Settings');await tick();h.click('Clear local drafts');assert.equal(stored(h),null);
+  assert.equal(Object.values({...h.win.sessionStorage}).some(value=>value.includes('Private words')),false);
+  held.stop();h.click('Chats');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();
+  h.type('Private words');await held[0].accept();await tick();
+  assert.equal(h.box().value,'Private words','typed again after clearing, so it is a new draft');assert.equal(stored(h,draftKey),'Private words');
+});
+
+test('deleting a chat removes its unconfirmed copy',async()=>{
+  const s=server({run:null}),real=s.request;s.request=async(path,options)=>options?.method==='DELETE' && path==='/sessions/s1'?{id:'s1',deleted:true}:real(path,options);
+  const h=await open(s,{storage:{[queueKey]:JSON.stringify({input:'Private words',idempotency_key:'k'})}});
+  try{
+    h.click('Chats');await tick(50);h.click('Session actions: Chat one');h.click('Delete session: Chat one');await tick();
+    h.click('Delete session');await tick(50);
+    assert.equal(stored(h),null);
+  }finally{h.end();}
+});
+
+using('nothing is sent when the browser cannot keep the request',{},async(h,s)=>{
+  const set=h.win.Storage.prototype.setItem;h.win.Storage.prototype.setItem=function(name,value){if(name===queueKey)throw new Error('Quota');return set.call(this,name,value);};
+  await h.queue('Keep me');assert.equal(s.posts.length,0);assert.equal(h.box().value,'Keep me');assert.match(h.status(),/was not queued.*text is kept/i);
+  h.win.Storage.prototype.setItem=set;h.click('Queue message');await tick();assert.equal(s.posts.length,1);assert.deepEqual(h.rows(),['Keep me']);assert.equal(h.status(),'');
+});
+
+for(const outcome of ['accept','refuse'])using(`a reply to an earlier request (${outcome}) leaves a newer one alone`,{},async(h,s)=>{
+  const held=holdPost(s);await h.queue('Older');await reopen(h);await h.queue('Newer');
+  assert.equal(held.length,2);const newer=held[1].body.idempotency_key;assert.notEqual(newer,held[0].body.idempotency_key);
+  if(outcome==='accept')await held[0].accept();else held[0].fail(failure(409,'The queue is full.'));await tick();
+  assert.equal(JSON.parse(stored(h)).idempotency_key,newer);assert.equal(h.box().value,'Newer');assert.equal(stored(h,draftKey),'Newer');
+  held[1].fail(new Error('Response lost'));await tick();held.stop();h.click('Queue message');await tick();
+  assert.equal(s.posts.at(-1)[1].idempotency_key,newer,'the retry has the key of the request it repeats');
+});
+
+using('a reply that comes after the chat was opened again empties the box there',{},async(h,s)=>{
+  const held=holdPost(s);await h.queue('Two');await reopen(h);assert.equal(h.box().value,'Two');
+  held.stop();await held[0].accept();await tick();
+  assert.equal(h.box().value,'');assert.equal(stored(h),null);assert.equal(stored(h,draftKey),null);
+});
+
+using('keyboard focus stays on the action, or goes to one beside it',{},async(h,s)=>{
+  for(const text of ['One','Two','Three'])await h.queue(text);
+  const press=async name=>{const node=h.named(name);node.focus();assert.equal(h.doc.activeElement,node);node.click();assert.equal(h.doc.activeElement,h.doc.body,'the busy list has nothing to focus');await tick();return h.doc.activeElement.getAttribute('aria-label');};
+  assert.equal(await press('Send now, queued message 3'),'Send now, queued message 1','the same message at its new place');assert.deepEqual(h.rows(),['Three','One','Two']);
+  assert.equal(await press('Remove queued message 2'),'Remove queued message 2','the next message');
+  assert.equal(await press('Remove queued message 2'),'Remove queued message 1','the last one that is left');
+  s.paused={code:'failed',reason:'Paused because the last run failed.'};s.revision++;await h.focus();
+  assert.equal(await press('Resume queued messages'),'Send now, queued message 1');
+  h.named('Edit queued message 1').focus();h.click('Edit queued message 1');h.type('Changed',h.doc.querySelector('.queue-editor textarea'));h.click('Save');await tick();
+  assert.equal(h.doc.activeElement.getAttribute('aria-label'),'Edit queued message 1');
+  assert.equal(await press('Remove queued message 1'),h.box().getAttribute('aria-label'),'nothing is left in the list');
+});
+
+using('focus that moved elsewhere while a queue action ran is left there',{},async(h,s)=>{
+  await h.queue('One');const real=s.request;let release;s.request=(path,options)=>options?.method==='POST'?new Promise(resolve=>{release=()=>resolve(real(path,options));}):real(path,options);
+  const node=h.named('Send now, queued message 1');node.focus();node.click();h.box().focus();release();await tick();assert.equal(h.doc.activeElement,h.box());
+});
+
+using('a message queued elsewhere appears when a run starts and when it ends, also after an empty list',{run:null},async(h,s)=>{
+  const asked=()=>s.calls.filter(call=>call.startsWith('GET /sessions/s1/queue')).length;
+  await tick(50);const before=asked();h.type('Direct');h.click('Send message');await tick(50);assert.ok(asked()>before,'asked when the run started');assert.equal(h.panel().hidden,true);
+  s.run={...running,id:'direct',input:'Direct'};s.items=[{id:'q9',input:'From another device',idempotency_key:'x',revision:1,state:'queued'}];s.revision=9;
+  await h.done();await tick(400);assert.deepEqual(h.rows(),['From another device']);
 });

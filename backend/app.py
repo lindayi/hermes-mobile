@@ -944,8 +944,8 @@ def create_app(settings=None, *, gateway_client=None):
             raise HTTPException(422,str(exc) if 'unavailable' in str(exc) else 'Invalid queue request') from exc
 
     @app.get(BASE+'/sessions/{sid}/queue')
-    def queued_messages(sid:str,user=Depends(ready_user)):
-        return runtime_for(user).queue_view(user,sid)
+    def queued_messages(sid:str,key:str|None=Query(None,min_length=1,max_length=128),user=Depends(ready_user)):
+        return runtime_for(user).queue_view(user,sid,key)
 
     @app.post(BASE+'/sessions/{sid}/queue',status_code=201)
     async def queue_message(sid:str,request:Request,user=Depends(ready_user)):

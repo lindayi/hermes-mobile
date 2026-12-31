@@ -112,6 +112,15 @@ test('with the on-screen keyboard open the list leaves the composer and the chat
   assert.equal(await page.locator('.queue-editor').count(),0);assert.equal(state.items[0].input,'Changed');assert.deepEqual(errors,[]);
 });
 
+test('with a keyboard the focus follows the message, then goes to its neighbour',{timeout:60000},async t=>{
+  const {page,errors,named,box}=await phone(t,{items:queued(3)});await named('Edit queued message 1').waitFor();
+  const focused=()=>page.evaluate(()=>document.activeElement.getAttribute('aria-label')),press=async(name,expected)=>{
+    await named(name).focus();await page.keyboard.press('Enter');await page.waitForFunction(label=>document.activeElement?.getAttribute('aria-label')===label,expected);assert.equal(await focused(),expected);};
+  await press('Send now, queued message 3','Send now, queued message 1');assert.match(await page.locator('.queue-list li').first().textContent(),/Queued message 3/);
+  await press('Remove queued message 3','Remove queued message 2');await press('Remove queued message 1','Remove queued message 1');
+  await press('Remove queued message 1','Message Hermes');assert.equal(await box.evaluate(node=>node===document.activeElement),true);assert.deepEqual(errors,[]);
+});
+
 test('an item that starts moves from the list into the chat once',{timeout:60000},async t=>{
   const {page,state,errors,emit,left,proof}=await phone(t,{items:queued(2)});await page.locator('.message-queue').waitFor();await emit('delta',{text:'Working',observed_at:210});
   // The server starts the first item as soon as the run completes, before this page knows.

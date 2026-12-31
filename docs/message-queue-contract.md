@@ -10,7 +10,7 @@ All need the same user, profile, session ownership and deletion checks as
 
 | Route | Body |
 | --- | --- |
-| `GET /sessions/{sid}/queue` | |
+| `GET /sessions/{sid}/queue` | optional `?key=` with an `idempotency_key` |
 | `POST /sessions/{sid}/queue` | `input`, `idempotency_key`, and `selection` or `default_model` if known |
 | `PATCH /sessions/{sid}/queue/{item}` | `input`, `revision`, optional `selection` and `default_model` |
 | `DELETE /sessions/{sid}/queue/{item}` | `revision` |
@@ -20,6 +20,9 @@ All need the same user, profile, session ownership and deletion checks as
 Each answers with the whole list: `items`, `revision`, `limit`, `paused`,
 `waiting` and `sent`. `sent` names the run of the last item while that run is the
 latest in the chat. A lost race is 409 with a plain reason and changes nothing.
+With `key` the answer also has `receipt`: the key and the state of the message it
+was accepted for (`queued`, `sending`, `sent`, `removed`), or `null` if this chat
+has none. It stays available after the message started, for at least 30 days.
 
 ## Rules
 
@@ -65,6 +68,19 @@ does keep idempotency keys, but that cannot prove the outcome here. There is no 
 about a key without sending the request again, and a missing key proves nothing:
 finished keys go after 24 hours, belong to one access token, and are only in memory
 if their file cannot be opened. A changed chat history is refused without naming the run.
+
+## In the browser
+
+- The request is stored for the tab before it is sent. If that fails nothing is
+  sent and the text stays.
+- After a lost reply the app asks for the receipt of the key. Until the outcome is
+  known, ordinary Send is not offered for the same text. Queue is, with the same key.
+- Only an answer to the stored request may clear it. Clearing local drafts, deleting
+  the chat and signing out remove it, and a later reply then changes nothing.
+- The list is read again when a run starts and when it ends, also if it was empty.
+- After a queue action the keyboard focus returns to the same action of the same
+  message, else to a control beside it, else to the message box.
+- A message held for its model can be saved only once a fresh list names another.
 
 The tables are created with `IF NOT EXISTS` and older code ignores them, so a
 rollback needs no migration. Items then wait until the newer code returns.
