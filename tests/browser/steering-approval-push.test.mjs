@@ -8,6 +8,14 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{reso
 const waitFor=async(check,message='expected request was not made')=>{for(let i=0;i<50&&!check();i++)await tick();assert.ok(check(),message);};
 const fakeCredential=()=>({id:'cred',rawId:new Uint8Array([1]).buffer,type:'public-key',getClientExtensionResults:()=>({}),response:{clientDataJSON:new Uint8Array([2]).buffer,authenticatorData:new Uint8Array([3]).buffer,signature:new Uint8Array([4]).buffer,userHandle:null}});
 const approvalItem=()=>({id:'a',run_id:'r',request_id:'native-a',session_id:'s',run_session_id:'s',title:'Execute fixture',command:'echo fixture',target:'fixture target',expires_at:2000000000,executable:true,choices:['once','deny']});
+// Settings opens from the Sessions title row, so a chat is left first.
+const openSettings=async doc=>{
+  const find=()=>[...doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Settings');
+  if(!find())doc.querySelector('[data-view="chats"]').click();
+  await waitFor(find);find().click();
+};
+// An expired request offers no decision. Ask again only fills the message box.
+const expiredButtons=card=>[...card.querySelectorAll('button')].filter(node=>!node.closest('[hidden]')).map(node=>node.textContent);
 test('read-time pending detail past its deadline preserves a held explicit decision ACK',async()=>{
  const ack=deferred(),calls=[],dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/?notification=n'}),
   win=dom.window,doc=win.document,item={...approvalItem(),status:'pending'};
@@ -446,7 +454,7 @@ for(const status of ['pending','expired'])test(`approval notification opens exac
   }else{
    await waitFor(()=>doc.querySelector('[data-approval-id="a"]'));
    assert.match(doc.querySelector('[data-approval-id="a"]').textContent,/Expired/);
-   assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+   assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again']);
   }
  }finally{app.destroy();win.close();}
 });
@@ -533,7 +541,7 @@ test('a delayed pending approval detail is not actionable after its expiry',asyn
   detail.resolve({...approvalItem(),status:'pending',expires_at:Date.now()/1000-1});
   await waitFor(()=>doc.querySelector('[data-approval-id="a"]'));
   assert.match(doc.querySelector('[data-approval-id="a"] h3').textContent,/Expired/);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null,'a delayed pending detail cannot expose expired controls');
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again'],'a delayed pending detail cannot expose expired controls');
   list.resolve({items:[]});
   assert.equal(calls.some(path=>path.endsWith('/decision')),false);
  }finally{app.destroy();win.close();}
@@ -560,7 +568,7 @@ test('an open approval expires on time without affecting a parallel approval',as
   await waitFor(()=>/Expired/.test(doc.querySelector('[data-approval-id="a"] h3')?.textContent || ''),
     'the open approval must expire at its deadline');
   assert.match(doc.querySelector('[data-approval-id="a"] h3').textContent,/Expired/);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again']);
   assert.equal(doc.querySelectorAll('[data-approval-id="b"] button').length,2);
   assert.equal(calls.some(path=>path.endsWith('/decision')),false);
  }finally{app.destroy();win.close();}
@@ -603,15 +611,15 @@ test('a locally expired approval revalidates after external resolution without r
   assert.ok(expiry,'the mounted approval has a local expiry timer');
   timers.delete(expiry[0]);expiry[1].callback();
   assert.equal(card.querySelector('h3').textContent,'Expired');
-  assert.equal(card.querySelector('button'),null,'locally expired approvals stay non-actionable');
+  assert.deepEqual(expiredButtons(card),['Ask again'],'locally expired approvals stay non-actionable');
 
   await refresh(2);
   assert.equal(card.querySelector('h3').textContent,'Expired','a failed detail read keeps the safe local state');
-  assert.equal(card.querySelector('button'),null);
+  assert.deepEqual(expiredButtons(card),['Ask again']);
 
   await refresh(3);
   assert.equal(card.querySelector('h3').textContent,'Expired','stale pending detail cannot resurrect an expired approval');
-  assert.equal(card.querySelector('button'),null);
+  assert.deepEqual(expiredButtons(card),['Ask again']);
 
   await refresh(4);
   assert.equal(doc.querySelector('[data-approval-id="a"]'),card,'authoritative detail updates the existing card');
@@ -707,13 +715,13 @@ test(`held initial detail preserves local expiry provenance (${count}, ${status}
   assert.equal(expiries.length,count);
   for(const [id,timer] of expiries){timers.delete(id);timer.callback();}
   assert.equal(card.querySelector('h3').textContent,'Expired');
-  assert.equal(card.querySelector('button'),null);
+  assert.deepEqual(expiredButtons(card),['Ask again']);
   assert.equal(detailReads,1,'no refresh substitutes for the held initial fallback');
   detail.resolve({...items[0],status:stalePending?'pending':status,executable:stalePending,choices:stalePending?['once','deny']:[]});
   await tick();
   if(stalePending){
    assert.equal(card.querySelector('h3').textContent,'Expired','held stale pending cannot restore controls');
-   assert.equal(card.querySelector('button'),null);
+   assert.deepEqual(expiredButtons(card),['Ask again']);
    win.dispatchEvent(new win.Event('focus'));
    await waitFor(()=>detailReads===2);
    await tick();
@@ -758,7 +766,7 @@ test(`held approval detail is cancelled with no timers on ${departure} teardown`
    win.history.replaceState({},'','/hermes/');owner='another-owner';await app.start();
   }else app.destroy();
   assert.equal(signal.aborted,true,'leaving the identity must cancel its pending detail transport');
-  assert.equal(timers.size,0,'teardown clears deadlines synchronously');
+  assert.deepEqual([...timers.values()].map(timer=>timer.delay),departure==='destroy'?[]:[5000],'teardown clears deadlines synchronously; only the session list refresh is left');
   if(departure==='route')await waitFor(()=>!doc.querySelector('.conversation') && !doc.body.textContent.includes('Loading sessions'));
   const before=doc.body.textContent;
   detail.resolve({...approvalItem(),status:'pending'});
@@ -803,7 +811,7 @@ for(const distance of [10000,2147483647+10000])test(`early approval expiry callb
   now=item.expires_at*1000;fire(remaining);
   assert.equal(doc.querySelector('[data-approval-id="a"]'),card);
   assert.equal(card.querySelector('h3').textContent,'Expired');
-  assert.equal(card.querySelector('button'),null);
+  assert.deepEqual(expiredButtons(card),['Ask again']);
   assert.equal(calls.some(path=>path.endsWith('/decision')),false);
   assert.equal(timers.size,0,'expiry and target timers are cleared');
  }finally{app.destroy();assert.equal(timers.size,0);win.close();}
@@ -828,20 +836,20 @@ for(const [status,label] of Object.entries({
  try{
   await waitFor(()=>doc.querySelector('[data-approval-id="a"]'));
   assert.equal(doc.querySelector('[data-approval-id="a"] h3').textContent,label);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
-  doc.querySelector('[data-view="settings"]').click();
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),status==='expired'?['Ask again']:[]);
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
   await app.start();
   await waitFor(()=>doc.querySelector('[data-approval-id="a"]'));
   assert.equal(doc.querySelector('[data-approval-id="a"] h3').textContent,label);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),status==='expired'?['Ask again']:[]);
   if(status==='expired'){
    freshStatus='sending';win.history.replaceState({},'','/hermes/?notification=n');await app.start();
    await waitFor(()=>doc.querySelector('[data-approval-id="a"] h3')?.textContent==='Expired',
     `authoritative expiry changed on reentry; calls=${calls.join(',')} heading=${doc.querySelector('[data-approval-id="a"] h3')?.textContent}`);
-   assert.equal(doc.querySelector('[data-approval-id="a"] button'),null,
+   assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again'],
      'authoritative expiry remains terminal when a later detail says sending');
   }
   assert.equal(calls.some(path=>path.endsWith('/decision')),false);
@@ -1114,7 +1122,7 @@ for(const status of [404,409,410])test(`authoritative ${status} detail failure r
   assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
   assert.equal(doc.querySelector('[data-approval-id="b"] button.primary')!==null,true,
     'an unrelated approval stays actionable');
-  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval require your review.');
+  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval requires your review.');
   assert.equal(calls.filter(path=>path.endsWith('/decision')).length,0);
  }finally{app.destroy();win.close();}
 });
@@ -1149,7 +1157,7 @@ try{
  await waitFor(()=>doc.querySelector('[data-approval-id="a"] h3')?.textContent==='Approval unavailable');
  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
  assert.equal(doc.querySelector('[data-approval-id="b"] button.primary')!==null,true);
- assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval require your review.');
+ assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval requires your review.');
  if(outcome==='complete')credential.resolve(fakeCredential());
  else credential.reject(new win.DOMException('Passkey cancelled','NotAllowedError'));
  await tick();await tick();
@@ -1207,7 +1215,7 @@ test('a transient detail failure does not make a mounted approval unavailable',a
   await tick();
   assert.equal(doc.querySelector('[data-approval-id="a"] h3').textContent,'Approval required');
   assert.equal(doc.querySelectorAll('[data-approval-id="a"] button').length,2);
-  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval require your review.');
+  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval requires your review.');
  }finally{app.destroy();win.close();}
 });
 
@@ -1283,7 +1291,7 @@ test('a held unavailable detail cannot replace an acknowledged decision after sa
   return {items:[]};
  }},win);
  const reenter=async()=>{
-  doc.querySelector('[data-view="settings"]').click();
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1375,7 +1383,7 @@ for(const staleStatus of ['pending','sending','unknown'])test(`an initial ${stal
  return {items:[]};
  }},win);
  const reenter=async()=>{
- doc.querySelector('[data-view="settings"]').click();
+ await openSettings(doc);
  await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
  [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
  await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1466,7 +1474,7 @@ test('approval expiry during a held passkey ceremony prevents the decision POST'
   await tick();await tick();
   assert.equal(calls.filter(path=>path.endsWith('/decision')).length,0);
   assert.match(doc.querySelector('[data-approval-id="a"] h3').textContent,/Expired/);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again']);
  }finally{app.destroy();win.close();}
 });
 
@@ -1493,8 +1501,8 @@ test('an answered approval stays final on same-owner sign-in at the retained not
   doc.querySelector('[data-approval-id="a"] button.secondary').click();
   await waitFor(()=>calls.filter(path=>path.endsWith('/decision')).length===1);
   await tick();
-  doc.querySelector('[data-view="settings"]').click();await tick();
-  await waitFor(()=>doc.querySelector('button.danger'));
+  await openSettings(doc);await tick();
+  await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();await tick();
   assert.ok([...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
   await app.start();await tick();
@@ -1520,7 +1528,7 @@ test('a cached sending approval yields to fresh unknown on same-owner reentry',a
   return {items:[]};
  }},win);
  const reenter=async()=>{
-  doc.querySelector('[data-view="settings"]').click();
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1561,7 +1569,7 @@ for(const staleStatus of ['pending','sending','unknown'])test(`a held ${staleSta
   return {items:[]};
  }},win);
  const reenter=async()=>{
-  doc.querySelector('[data-view="settings"]').click();
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -2831,7 +2839,7 @@ test(`omitted placeholder uses exact detail truthfully (${outcome})`,async()=>{
    unknown:'Decision status unknown',resolved:'Resolved',resolved_external:'No longer pending',cancelled:'Cancelled',
    expired:'Expired',unavailable:'Approval unavailable',404:'Approval unavailable'};
   assert.equal(card.querySelector('h3').textContent,labels[outcome]);
-  assert.equal(card.querySelectorAll('button').length,outcome==='pending'?2:0);
+  assert.deepEqual(expiredButtons(card),outcome==='pending'?['Approve once','Deny']:outcome==='expired'?['Ask again']:[]);
   if(!['pending','details_unavailable'].includes(outcome)){
    assert.ok([...card.querySelectorAll('p')].filter(node=>!node.hidden)
     .every(node=>!/native client|No decision was sent/.test(node.textContent)));
@@ -3495,7 +3503,7 @@ test('final approval detail wins over pending list data in either response order
    await tick();await tick();
    const card=doc.querySelector('[data-approval-id="a"]');
    assert.match(card.querySelector('h3').textContent,/Expired/);
-   assert.equal(card.querySelector('button'),null);
+   assert.deepEqual(expiredButtons(card),['Ask again']);
    assert.equal(calls.filter(path=>path==='/approvals/a/decision').length,0);
   }finally{app.destroy();win.close();}
  }
@@ -3518,7 +3526,7 @@ for(const [status,label] of Object.entries({
  }},win);
  try{
   await waitFor(()=>doc.querySelector('[data-approval-id="a"] h3')?.textContent===label);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),status==='expired'?['Ask again']:[]);
   assert.equal(calls.filter(path=>path==='/approvals/a/decision').length,0);
  }finally{app.destroy();win.close();}
 });
@@ -3539,14 +3547,14 @@ for(const status of ['sending','unknown'])test(`fresh ${status} approval status 
  }},win);
  try{
   await waitFor(()=>doc.querySelector('[data-approval-id="a"] h3')?.textContent==='Expired');
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null,'local expiry has no decision controls');
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again'],'local expiry has no decision controls');
   const previousReads=calls.filter(path=>path==='/approvals/a').length;
   detail=item;win.dispatchEvent(new win.Event('focus'));
   await waitFor(()=>calls.filter(path=>path==='/approvals/a').length>previousReads);
   await tick();await tick();
   assert.equal(doc.querySelector('[data-approval-id="a"] h3').textContent,'Expired',
    'stale pending detail cannot resurrect local expiry');
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again']);
   approvals=[];detail={...item,status,executable:false,choices:[]};
   win.history.replaceState({},'','/hermes/?notification=n');
   await app.start();
@@ -3987,8 +3995,8 @@ test('late notification-target retries cannot cross a route, owner, or opaque ta
    retry.click();
    await waitFor(()=>oldTargetReads===2);
    if(departure==='route'){
-    doc.querySelector('[data-view="inbox"]').click();
-    await waitFor(()=>app.state.view==='inbox');
+    doc.querySelector('[data-view="scheduled"]').click();
+    await waitFor(()=>app.state.view==='scheduled');
    }else{
     if(departure==='owner')owner='another-owner';
     else win.history.replaceState({},'','/hermes/?notification=next');
@@ -4001,7 +4009,7 @@ test('late notification-target retries cannot cross a route, owner, or opaque ta
    assert.equal(oldTargetReads,priorReads,'detached retry controls cannot repeat a stale lookup');
    lateTarget.resolve({kind:'request',session_id:'old-chat',run_id:'old-run',run_session_id:'old-chat'});
    await tick();await tick();
-   if(departure==='route')assert.equal(app.state.view,'inbox');
+   if(departure==='route')assert.equal(app.state.view,'scheduled');
    else{
     assert.equal(doc.querySelector('.conversation-head h1').textContent,'New chat');
     assert.equal(doc.querySelector('[data-notification-run="old-run"]'),null);

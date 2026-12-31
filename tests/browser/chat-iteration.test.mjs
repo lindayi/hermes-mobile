@@ -16,9 +16,9 @@ async function setup(){
 test('monochrome controls keep accessible names and decorative icons hidden',async()=>{
  const h=await setup();try{
   for(const node of h.doc.querySelectorAll('.nav-icon,.session-symbol'))assert.ok(node.querySelector('svg[aria-hidden=true]'),'navigation uses a monochrome SVG');
-  assert.doesNotMatch(h.doc.querySelector('.session-run-status').textContent,/\p{Emoji_Presentation}|\uFE0F/u);
+  assert.doesNotMatch(h.doc.querySelector('.session-row').textContent,/\p{Emoji_Presentation}|\uFE0F/u);
   await h.open();
-  for(const name of ['Back to chats','Rename session','Expand editor']){
+  for(const name of ['Back to chats','Session details','Expand editor']){
    const button=h.doc.querySelector(`[aria-label="${name}"]`);assert.ok(button,name);
    const svg=button.querySelector('svg[aria-hidden=true]');assert.ok(svg,name+' has a decorative SVG');assert.equal(svg.getAttribute('stroke'),'currentColor');assert.equal(svg.getAttribute('focusable'),'false');
   }
@@ -41,7 +41,7 @@ test('history search starts collapsed, focuses on open and clears on Escape with
  }finally{h.close();}
 });
 test('history rows omit generic chat decoration but retain meaningful run status',async()=>{
- const h=await setup();try{const row=h.doc.querySelector('.session-row');assert.equal(row.querySelector('.session-symbol'),null);assert.equal(row.firstElementChild.className,'session-info');assert.equal(row.querySelector('strong').textContent,'Conversation');assert.ok(row.querySelector('.source'));assert.equal(row.querySelector('.session-run-status').getAttribute('aria-label'),'Status unavailable');}finally{h.close();}
+ const h=await setup();try{const row=h.doc.querySelector('.session-row');assert.equal(row.querySelector('.session-symbol'),null);assert.equal(row.firstElementChild.className,'session-info');assert.equal(row.querySelector('strong').textContent,'Conversation');assert.equal(row.querySelector('.session-run-status'),null);assert.doesNotMatch(row.textContent,/Working|Failed|Waiting|New answer/,'a session without a known run claims no status');}finally{h.close();}
 });
 test('closing empty search on a later page resets the rendered page as well as state',async()=>{
  const h=await setup();try{click(h.doc,'Next');await tick();h.doc.querySelector('[aria-controls="conversation-search"]').click();click(h.doc,'Close search');await tick();const url=new URL(h.calls.at(-1).path,'https://x');assert.equal(url.searchParams.get('offset'),'0');assert.equal([...h.doc.querySelectorAll('button')].find(b=>b.textContent==='Previous').disabled,true);}finally{h.close();}

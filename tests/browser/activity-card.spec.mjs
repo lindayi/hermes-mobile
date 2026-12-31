@@ -50,7 +50,8 @@ test('opening tall cards by pointer/keyboard explicitly reveals latest row from 
  await messages.evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'));});emit('tool',{name:'live1',tool_call_id:'one',status:'running',summary:'Live older-reader guard'});await page.locator('.live-message .tool-preview').waitFor({state:'attached'});await settle(page);assert.equal(await messages.evaluate(el=>el.scrollTop),0,'automatic updates preserve older reader');
  await summary.evaluate(el=>el.scrollIntoView({block:'center'}));await summary.click();await settle(page);await latestVisible(card,page);await mkdir(artifactURL(),{recursive:true});await page.screenshot({path:fileURLToPath(artifactURL('activity-card-tall-mobile.png'))});
 }));
-const colors={light:{success:'rgb(40, 115, 69)',failed:'rgb(168, 47, 52)',running:'rgb(40, 111, 168)'},dark:{success:'rgb(141, 204, 160)',failed:'rgb(255, 170, 170)',running:'rgb(140, 200, 244)'}};
+// A step's result is quiet: symbols and words carry it. Red is for a run that failed.
+const colors={light:{success:'rgb(93, 97, 102)',failed:'rgb(26, 28, 31)',running:'rgb(26, 28, 31)'},dark:{success:'rgb(160, 164, 169)',failed:'rgb(236, 237, 237)',running:'rgb(236, 237, 237)'}};
 function contrast(a,b){const luminance=s=>{const c=s.match(/\d+/g).slice(0,3).map(n=>{const v=Number(n)/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return c[0]*.2126+c[1]*.7152+c[2]*.0722;};const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
 test('semantic tool status colors and symbols match ongoing/latest heading in saved/live latest turn, light and dark',{timeout:45000},async()=>fixture(async({page,emit})=>{
  const saved=page.locator('.messages > .tool-activity'),live=page.locator('.live-message .tool-activity');
@@ -66,7 +67,7 @@ test('semantic tool status colors and symbols match ongoing/latest heading in sa
    const bg=await live.evaluate(el=>getComputedStyle(el).backgroundColor);assert.ok(contrast(expected,bg)>=4.5,`${theme} ${status} small text contrast`);assert.ok(await row.locator('.tool-status-symbol').evaluate(el=>!!el.textContent.trim() || !!el.querySelector('svg.progress-ring')),'outcome has a visible symbol');assert.equal(await row.locator('.tool-status-label').textContent(),{success:'Succeeded',failed:'Failed',running:'Running'}[status]);
   }
   for(const card of [saved,live])for(const selector of ['.activity-symbol','.activity-title'])assert.equal(await card.locator(selector).evaluate(el=>getComputedStyle(el).color),colors[theme].running);
-  assert.equal(await live.locator('.disclosure-icon').evaluate(el=>getComputedStyle(el).color),await page.locator('.technical-strip').evaluate(el=>getComputedStyle(el).color),'disclosure stays monochrome');
+  assert.equal(await live.locator('.disclosure-icon').evaluate(el=>getComputedStyle(el).color),await page.locator('.live-activity-heading').evaluate(el=>getComputedStyle(el).color),'disclosure stays monochrome');
   const send=await page.getByRole('button',{name:'Stop run'}).boundingBox();assert.ok(send.width>=44 && send.height>=44,'touch target retained');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow');
   await page.locator('.messages').evaluate(el=>el.scrollTop=el.scrollHeight);await settle(page);await latestVisible(live,page);
   await mkdir(artifactURL(),{recursive:true});await page.screenshot({path:fileURLToPath(artifactURL(`activity-card-${width}-${theme}.png`))});

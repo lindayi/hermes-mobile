@@ -109,7 +109,7 @@ test('real HTTP/SSE chat survives navigation, disconnect, cleared storage, and p
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
     const external=[];context.on('request',request=>{if(new URL(request.url()).origin!==new URL(f.url).origin)external.push(request.url());});
-    const open=async()=>{await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:session.title,exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});};
+    const open=async()=>{if(await page.getByRole('button',{name:'Back to chats',exact:true}).isVisible())await page.getByRole('button',{name:'Back to chats',exact:true}).click();else await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:session.title,exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});};
     const owns=()=>page.locator('.user-message').filter({hasText:prompt});
     const outputs=()=>page.getByText(answer,{exact:true});
     await page.goto(f.url);
@@ -126,7 +126,7 @@ test('real HTTP/SSE chat survives navigation, disconnect, cleared storage, and p
     await page.locator('.messages').evaluate(el=>{el.scrollTop=el.scrollHeight;});
     f.state.emit('tool',{event:'tool.started',tool:'terminal',tool_call_id:'fixture-tool',summary:'Run: isolated fixture'});
     await page.locator('.live-message .tool-preview[data-status=running]').waitFor({state:'attached'});
-    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByRole('button',{name:'Back to chats',exact:true}).click();
     await eventually(()=>f.state.clients.size===0,'leaving chat closes SSE');
     await open();
     await eventually(()=>f.state.connections.length===2,'reopening attaches to the same run');
@@ -163,7 +163,7 @@ test('real HTTP/SSE chat survives navigation, disconnect, cleared storage, and p
     f.state.persisted=true;
     // Even a stale pointer must not override the authoritative run:null snapshot.
     await page.evaluate(()=>localStorage.setItem('hermes:fixture-owner:run:lifecycle-session','fixture-run'));
-    await page.getByRole('button',{name:'Settings',exact:true}).click();await open();
+    await page.getByRole('button',{name:'Back to chats',exact:true}).click();await open();
     await page.getByText(answer,{exact:true}).waitFor();
     assert.equal(await owns().count(),1,'persisted history contains own prompt once');
     assert.equal(await outputs().count(),1,'persisted final answer is not duplicated by stale run');

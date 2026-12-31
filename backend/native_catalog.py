@@ -412,7 +412,9 @@ class NativeCatalog:
         connection.execute('PRAGMA query_only=ON')
         return connection
 
-    def sessions(self, profile, limit=50, offset=0, q='', kind='chats', *, excluded_ids=()):
+    def sessions(self, profile, limit=50, offset=0, q='', kind='chats', *, excluded_ids=(), first=()):
+        """Newest first. Each group of IDs in `first` comes before the rest, on every page."""
+        import json
         from contextlib import closing
         from backend.catalog_search import search_filter
         limit, offset = max(1, min(int(limit), 100)), max(0, int(offset))
@@ -420,9 +422,11 @@ class NativeCatalog:
             c.execute('BEGIN')
             columns = {row[1] for row in c.execute('PRAGMA table_info(sessions)')}
             where, params, check_deadline = search_filter(c, columns, kind=kind, q=q, excluded_ids=excluded_ids)
+            groups = [json.dumps(list(ids)) for ids in first]
+            rank = ''.join('id IN (SELECT value FROM json_each(?)) DESC,' for _ in groups)
             total = c.execute('SELECT count(*) FROM sessions ' + where, params).fetchone()[0]
             check_deadline()
-            rows = c.execute('SELECT id,title,source,started_at,last_activity_at,parent_session_id FROM sessions ' + where + ' ORDER BY COALESCE(last_activity_at,started_at) DESC,id LIMIT ? OFFSET ?', (*params, limit, offset)).fetchall()
+            rows = c.execute('SELECT id,title,source,started_at,last_activity_at,parent_session_id FROM sessions ' + where + ' ORDER BY ' + rank + 'COALESCE(last_activity_at,started_at) DESC,id LIMIT ? OFFSET ?', (*params, *groups, limit, offset)).fetchall()
             items = [dict(row, updated_at=row['last_activity_at'] or row['started_at']) for row in rows]
         check_deadline()
         return {'items': items, 'total': total}

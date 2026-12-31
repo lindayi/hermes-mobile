@@ -4,7 +4,7 @@ export function observeDisclosureReachability(messages, current=()=>true) {
  const doc=messages.ownerDocument,win=doc.defaultView;
  if(!win.ResizeObserver)return ()=>{};
  const selector='details:is(.tool-activity,.activity-summary,.delegation-result,.background-result,.process-history)';
- let active=null,protectedFold=false,bounds=null,disposed=false,suspended=false;
+ let active=null,protectedFold=false,bounds=null,place=0,disposed=false,suspended=false;
  const usable=()=>!disposed && !suspended && current() && messages.isConnected;
  const unzoomed=()=>Math.abs((win.visualViewport?.scale ?? 1)-1)<=.01;
  const sameSize=box=>bounds && box.width===bounds.width && box.height===bounds.height;
@@ -13,7 +13,12 @@ export function observeDisclosureReachability(messages, current=()=>true) {
   if(!usable())return;
   const box=messages.getBoundingClientRect();
   // Resize/reflow scroll events must not erase the pre-resize visibility snapshot.
-  if(!sameSize(box))return;
+  // A move to somewhere else than the clamped end is the reader's own, also in that frame.
+  if(!sameSize(box)){
+   if(messages.scrollTop!==place && messages.scrollTop<messages.scrollHeight-messages.clientHeight-1)protectedFold=false;
+   return;
+  }
+  place=messages.scrollTop;
   const fold=summary(),rect=fold?.getBoundingClientRect();
   protectedFold=!!rect && unzoomed() && rect.top>=box.top-1 && rect.bottom<=box.bottom+1 &&
    fold.contains(doc.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));

@@ -110,7 +110,7 @@ test('a chat that is gone or refused shows no old content',async()=>{
 test('signing out, an expired session, another account and deletion forget the view',async()=>{
   const opened=async h=>{await h.open();await h.ready();},hidden=async h=>{const release=h.pause();await h.open();assert.equal(h.saved(),null);assert.ok(h.$('.loading'));release();};
   let h=await app();try{ // sign out from the open chat, then the same account again
-    await opened(h);h.$('[data-view=settings]').click();await waitFor(()=>h.button('Sign out'));h.button('Sign out').click();await waitFor(()=>!h.$('.app-shell'));
+    await opened(h);await h.leave();h.button('Settings').click();await waitFor(()=>h.button('Sign out'));h.button('Sign out').click();await waitFor(()=>!h.$('.app-shell'));
     await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
   }finally{h.end();}
   h=await app();try{ // expired while the chat is open
@@ -246,5 +246,17 @@ test('steps that were open stay open when compression gave their turn other IDs'
     h.doc.querySelector('.turn-fold>button').click();assert.deepEqual(states(),['true','false']);await h.leave();
     h.server.items.s=h.server.items.s.map(item=>({...item,id:item.id+100}));await h.open();await h.ready();
     assert.deepEqual(states(),['true','false']);
+  }finally{h.end();}
+});
+
+test('the message box of a saved view opens for typing, also when the fresh chat does not come',async()=>{
+  const h=await app();try{
+    await h.open();await h.ready();await h.leave();h.server.fail=503;await h.open();await waitFor(()=>h.$('.stale-view:not([hidden])'),'the refresh failed');
+    const row=()=>h.$('.composer').hasAttribute('data-row');assert.ok(h.saved());assert.equal(row(),true,'an empty box is one row');
+    h.box().dispatchEvent(new h.win.Event('focusin',{bubbles:true}));assert.equal(row(),false,'focus opens it');
+    h.doc.body.click();assert.equal(row(),true,'a click outside closes the empty box');
+    h.box().value='Line one\nLine two';h.box().dispatchEvent(new h.win.Event('input',{bubbles:true}));h.doc.body.click();assert.equal(row(),false,'a draft keeps it open');
+    h.server.fail=null;h.button('Retry opening session').click();await h.ready();assert.equal(h.box().value,'Line one\nLine two');assert.equal(row(),false);
+    h.box().value='';h.box().dispatchEvent(new h.win.Event('input',{bubbles:true}));h.doc.body.click();assert.equal(row(),true,'the fresh chat has one owner for its box');
   }finally{h.end();}
 });

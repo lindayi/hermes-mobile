@@ -359,9 +359,9 @@ test('visual-only keyboard geometry fits shell, composer, rename and expanded ed
  await inside(page,'.editor-dialog',36,420);const editor=await inside(page,'.editor-dialog textarea',36,420);assert.ok(editor.height>=180);
  await inside(page,'.editor-dialog button',36,420);
  await page.getByRole('button',{name:'Done',exact:true}).click();
- await page.getByRole('button',{name:'Rename session'}).click();await inside(page,'.dialog',36,420);
+ await page.getByRole('button',{name:'Session details'}).click();await page.getByRole('button',{name:'Rename session'}).click();await inside(page,'.dialog',36,420);
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
  await page.evaluate(()=>changeViewport({height:844,offsetTop:0}));await settle(page);
- assert.equal((await inside(page,'.app-shell',0,844)).height,844);assert.equal(await page.locator('.bottom-nav').isVisible(),true);
+ assert.equal((await inside(page,'.app-shell',0,844)).height,844);assert.equal(await page.locator('.bottom-nav').isVisible(),false,'a chat keeps the whole phone');
  assert.equal(await text.inputValue(),'Keep my draft and selection');
 });

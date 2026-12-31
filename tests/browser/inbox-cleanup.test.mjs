@@ -25,14 +25,14 @@ async function setup({items,readCount,mutation}={}){
   }
   return {items:[]};
  }},win);
- control(doc,'Inbox').click();await tick();
+ control(doc,'Scheduled').click();await tick();
  return {doc,app,calls,setUser(id){user=id;},close(){app.destroy();win.close();}};
 }
 
 for(const label of ['Dismiss','Clear read','Open notification'])for(const departure of ['route','account'])test(`${label} completion cannot navigate after ${departure} changes`,async()=>{
  const gate=deferred(),h=await setup({mutation:()=>gate.promise});try{
   (label==='Open notification'?h.doc.querySelector('.inbox-item.unread summary'):control(h.doc,label)).click();await tick();if(label==='Clear read'){control(h.doc,'Confirm change').click();await tick();}
-  if(departure==='account'){h.setUser('bob');await h.app.start();}else{control(h.doc,'Chats').click();await tick();}
+  if(departure==='account'){h.setUser('bob');await h.app.start();}else{control(h.doc,'Sessions').click();await tick();}
   const inboxGets=h.calls.filter(c=>c.path==='/inbox').length;
   gate.resolve();await tick();
   assert.equal(h.calls.filter(c=>c.path==='/inbox').length,inboxGets,'stale completion must not refresh or navigate');
@@ -42,7 +42,7 @@ for(const label of ['Dismiss','Clear read','Open notification'])for(const depart
 
 test('stale clear confirmation must not mutate after navigation',async()=>{
  const h=await setup();try{
-  control(h.doc,'Clear read').click();await tick();control(h.doc,'Chats').click();await tick();
+  control(h.doc,'Clear read').click();await tick();control(h.doc,'Sessions').click();await tick();
   control(h.doc,'Confirm change').click();await tick();
   assert.equal(h.calls.some(c=>c.path==='/inbox/clear-read'),false);
   assert.equal(h.doc.querySelector('nav [aria-current=page]').dataset.view,'chats');

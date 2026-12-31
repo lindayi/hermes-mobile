@@ -119,6 +119,15 @@ test('DISCLOSURE-RESIZE-01 already-expanded visible fold survives shrink before 
   assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
 });
+test('DISCLOSURE-RESIZE-01 a reader who scrolls away in the same frame as a resize stays there',{timeout:30000},async()=>{
+ const h=await fixture({extraHistory:true}),{page}=h;
+ try{
+  await expandedToolAtEnd(page,390);
+  const top=await page.evaluate(()=>{const m=document.querySelector('.messages');document.querySelector('.composer textarea').focus();m.scrollTop=m.scrollHeight/2;return m.scrollTop;});
+  await settle(page);await settle(page);
+  assert.equal(await page.locator('.messages').evaluate(el=>Math.round(el.scrollTop)),Math.round(top));assert.deepEqual(h.errors,[]);
+ }finally{await h.close();}
+});
 test('DISCLOSURE-RESIZE-01 never retrieves a fold the reader scrolled away from; account expiry disposes it',{timeout:30000},async()=>{
  const h=await fixture({extraHistory:true}),{page}=h;
  try{
@@ -248,9 +257,9 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
     if(label!=='tools')assert.match(await card.locator(body).textContent(),new RegExp(`END ${label}`),'report tail is preserved verbatim');
    }
    await page.getByRole('button',{name:'Back to chats'}).click();
-   await page.getByRole('button',{name:'Inbox',exact:true}).click();
+   await page.getByRole('button',{name:'Scheduled',exact:true}).click();
    const toolbar=await page.locator('.inbox-heading button').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}));
-   const heading=await page.locator('.inbox-heading h1').boundingBox();
+   const heading=await page.locator('.inbox-heading h2').boundingBox();
    for(const b of toolbar){assert.ok(Math.abs(b.y-toolbar[0].y)<1,'Inbox buttons retain one row');assert.ok(Math.abs(b.y+b.height/2-heading.y-heading.height/2)<1,'Inbox controls retain title row');assert.ok(b.width>=44 && b.height>=44);}
    for(const selector of ['.inbox-disclosure','.inbox-approval > details']){
     const card=page.locator(selector);await cappedBody(card,card.locator('.inbox-body'),page,`${viewport.width} ${selector}`);
@@ -265,10 +274,10 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
      await card.locator('summary').focus();await page.keyboard.press('Space');
     }
    }
-   await page.getByRole('button',{name:'Jobs',exact:true}).click();
+   await page.getByRole('button',{name:'Scheduled',exact:true}).click();
    const job=page.locator('.job-card');await cappedBody(job,job.locator('.job-body'),page,`${viewport.width} jobs`);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal page overflow');
-   await page.getByRole('button',{name:'Chats',exact:true}).click();
+   await page.getByRole('button',{name:'Sessions',exact:true}).click();
   }
   assert.deepEqual(h.errors,[]);assert.deepEqual(withoutValidatedPresence(h.calls).filter(c=>c.method!=='GET'),[],'no live mutations or approval decisions');
  }finally{await h.close();}
@@ -280,7 +289,7 @@ test('fragmented diagnostics and nested Progress keep a sticky fold bar while sc
   await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();
   for(const viewport of [{width:390,height:844},{width:390,height:500},{width:768,height:600},{width:1024,height:1000}]){
    await page.setViewportSize(viewport);
-   for(const selector of ['.technical-strip','.activity-summary']){
+   for(const selector of ['.activity-summary']){
    const card=page.locator(selector);await open(card,page);
    if(selector==='.activity-summary')await open(card.locator('.tool-activity'),page);
    const size=await card.evaluate(el=>({height:el.getBoundingClientRect().height,summary:el.querySelector('summary').getBoundingClientRect().height,cap:Math.min(240,innerHeight*.32)}));

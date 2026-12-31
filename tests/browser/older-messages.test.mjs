@@ -74,7 +74,7 @@ test('an error stops the loading until the reader uses the button',async()=>{
 test('an expired session and a chat that was left end it',async()=>{
   let h=await open(350);try{h.server.fail=401;await h.wheel(300);await tick();assert.equal(h.doc.querySelector('.app-shell'),null);}finally{h.end();}
   h=await open(350);try{
-    const release=h.pause();await h.wheel(300);h.doc.querySelector('[data-view=inbox]').click();await tick();h.server.fail=503;release();await tick();
+    const release=h.pause();await h.wheel(300);h.doc.querySelector('[data-view=scheduled]').click();await tick();h.server.fail=503;release();await tick();
     assert.equal(h.note(),null);assert.equal(h.server.asked.length,1);
   }finally{h.end();}
 });
