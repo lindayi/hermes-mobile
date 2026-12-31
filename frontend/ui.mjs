@@ -1172,7 +1172,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const composer=h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
       h('div',{class:'composer-bottom'},button(icon('plus'),null,'quiet icon-button',{'aria-label':'Add photos',disabled:true}),button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true})));
     const fit=foldBox(composer,textarea),beforeBox=stopExtras;stopExtras=()=>{fit.stop();beforeBox?.();};
-    content.replaceChildren(header,view,stale,composer);
+    content.replaceChildren(header,view,stale,composer);fit.row();
     view.scrollTop=view.scrollHeight;
     return {textarea,marks:()=>readingMarks(view),left:()=>view.scrollHeight-view.scrollTop,
       // Settles when the reader asks again or the connection comes back.
@@ -3024,7 +3024,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const dialog=h('section',{class:'editor-dialog',role:'dialog','aria-modal':'true','aria-label':'Message editor','data-editor-dialog':true},h('h2',{},'Message editor'),textarea,done);
       const overlay=h('div',{class:'dialog-overlay editor-overlay'},dialog);
       const shell=root.querySelector('.app-shell');shell?.setAttribute('inert','');
-      closeEditor=(focus=true)=>{const a=textarea.selectionStart,b=textarea.selectionEnd;editorSlot.prepend(textarea);overlay.remove();shell?.removeAttribute('inert');closeEditor=null;messages.scrollTop=atBottom?messages.scrollHeight:scrollTop;if(focus && textarea.isConnected){textarea.focus();textarea.setSelectionRange(a,b);}};
+      closeEditor=(focus=true)=>{const a=textarea.selectionStart,b=textarea.selectionEnd;editorSlot.prepend(textarea);overlay.remove();rowBox();shell?.removeAttribute('inert');closeEditor=null;messages.scrollTop=atBottom?messages.scrollHeight:scrollTop;if(focus && textarea.isConnected){textarea.focus();textarea.setSelectionRange(a,b);}};
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeEditor?.();}if(event.key==='Tab'){if(event.shiftKey && doc.activeElement===textarea){event.preventDefault();done.focus();}else if(!event.shiftKey && doc.activeElement===done){event.preventDefault();textarea.focus();}}});
       root.append(overlay);textarea.focus();textarea.setSelectionRange(start,end);
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
@@ -3062,7 +3062,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // The fresh view takes the place of the saved one: same reader, same draft.
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),composer);
+    // Text has a height only in the page, so a saved draft is measured again here.
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),composer);rowBox();
     if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;

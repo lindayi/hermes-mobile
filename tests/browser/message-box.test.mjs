@@ -50,3 +50,16 @@ test('plus comes first, and the send button is strong only when there is somethi
     const bottom=h.$('.composer-bottom');assert.equal(bottom.firstElementChild,h.$('.composer button[aria-label="Add photos"]'));assert.ok(bottom.lastElementChild.matches('.send'));
   }finally{h.end();}
 });
+
+test('without field-sizing, a saved draft gets its full height when the chat opens and when the editor closes',async()=>{
+  const h=await open();try{
+    // Like a browser: text has a height only when it is in the page.
+    Object.defineProperty(h.win.HTMLTextAreaElement.prototype,'scrollHeight',{configurable:true,get(){return this.isConnected?this.closest('.editor-dialog')?600:this.value.split('\n').length*24+20:0;}});
+    const box=()=>h.$('.composer textarea'),press=name=>[...h.doc.querySelectorAll('button')].find(node=>(node.getAttribute('aria-label') || node.textContent)===name).click();
+    h.type('One\nTwo\nThree');assert.equal(box().style.height,'92px');
+    press('Back to chats');await waitFor(()=>h.$('.session-row'),'list opens');h.$('.session-row').click();await waitFor(()=>h.$('.composer .photo-input'),'chat opens again');await tick();
+    assert.equal(box().value,'One\nTwo\nThree');assert.equal(box().style.height,'92px','sized without a key or a tap');
+    press('Expand editor');const editor=h.$('.editor-dialog textarea');editor.value='One\nTwo';editor.dispatchEvent(new h.win.Event('input',{bubbles:true}));
+    h.$('.editor-dialog').dispatchEvent(new h.win.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(box().style.height,'68px','sized for the box, not for the editor');
+  }finally{h.end();}
+});
