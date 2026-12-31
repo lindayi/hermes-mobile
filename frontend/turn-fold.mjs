@@ -23,7 +23,7 @@ export function openTurns(view) {
 }
 
 export function observeTurnFolds(messages,disclosure,current=()=>true) {
-  const doc=messages.ownerDocument,win=doc.defaultView,folds=new Map(),runs=new WeakMap(),opened=new WeakSet();
+  const doc=messages.ownerDocument,win=doc.defaultView,folds=new Map(),failures=new Map(),runs=new WeakMap(),opened=new WeakSet();
   let frame=0,disposed=false,wanted=[];
   // Each turn is opened once. After that the reader decides.
   const wants=owner=>{
@@ -42,7 +42,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
       }else if(node.dataset.turnStart==='true')found.push(turn={owner:node,run:runs.get(node) || {},nodes:[]});
       // A finished subagent starts more work later. That work has its own line and time.
       else if(turn && node.matches('.delegation-result'))found.push(turn={owner:node,run:{},nodes:[]});
-      else turn?.nodes.push(node);
+      else if(!node.matches('.turn-failed'))turn?.nodes.push(node);
     }
     return found;
   }
@@ -101,9 +101,23 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
     if(turn.live){turn.owner.querySelector(':scope > .message-author').after(bar,kinds);turn.owner.querySelector(':scope > .live-activity-heading').hidden=true;}
     return fold;
   }
+  // A failed run says so in its own turn, after everything it did. A failed step alone does not.
+  function showFailures(found) {
+    const failed=new Set();
+    for(const {owner,run,nodes,live} of found){
+      if(run.status!=='failed')continue;
+      failed.add(owner);
+      let line=failures.get(owner);if(!line){line=doc.createElement('p');line.className='turn-failed';failures.set(owner,line);}
+      const reason=typeof run.error==='string'?run.error.trim():'',words=reason?`This request failed. ${reason}`:'This request failed.';
+      if(line.textContent!==words)line.textContent=words;
+      const last=live?owner.lastElementChild:nodes.findLast(node=>node.matches('.tool-activity,.activity-summary,.assistant-message')) || owner;
+      if(last!==line && last.nextElementSibling!==line)last.after(line);
+    }
+    for(const [owner,line] of failures)if(!failed.has(owner)){line.remove();failures.delete(owner);}
+  }
   function refresh({older=null,following=true}={}) {
-    const kept=new Set();
-    for(const turn of turns()){
+    const kept=new Set(),found=turns();showFailures(found);
+    for(const turn of found){
       const done=finished(turn);if(!done)continue;
       let fold=folds.get(turn.owner);kept.add(turn.owner);
       if(!fold){
@@ -126,7 +140,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
   // Holds the reader's place against the first thing on screen until released.
   function hold() {
     const view=messages.getBoundingClientRect(),anchor=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children]:[node]).find(node=>{
-      const box=node.getBoundingClientRect();return box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.live-activity-heading,.turn-fold,.turn-kinds');});
+      const box=node.getBoundingClientRect();return box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.live-activity-heading,.turn-fold,.turn-kinds,.turn-failed');});
     const top=anchor?.getBoundingClientRect().top;
     return ()=>{if(anchor?.getClientRects().length)messages.scrollTop+=anchor.getBoundingClientRect().top-top;};
   }

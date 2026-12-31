@@ -290,8 +290,8 @@ button{font-size:var(--m)}
 
 /* A chat uses the whole phone. Its header has Back and New chat. */
 @media(max-width:759px){.content.conversation~.bottom-nav{display:none}.content.conversation{padding-bottom:calc(8px + env(safe-area-inset-bottom))}}
-/* A normal connection needs no words, and Activity already shows the state of a run. */
-.conversation-status:is([data-state=idle],[data-state=queued],[data-state=submitted],[data-state=running],[data-state=waiting_for_approval],[data-state=waiting_for_clarification],[data-state=stopping]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* A normal connection needs no words. Activity shows the state of a run, and the chat says when one failed. */
+.conversation-status:is([data-state=idle],[data-state=queued],[data-state=submitted],[data-state=running],[data-state=waiting_for_approval],[data-state=waiting_for_clarification],[data-state=stopping],[data-state=failed]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* The hidden author name stays inside its message, so it cannot stretch the page. */
 .message-author,.conversation-head{position:relative}
 .message-author{margin-bottom:4px;min-height:0}.user-message .message-author{margin-bottom:0}
@@ -316,3 +316,21 @@ button{font-size:var(--m)}
 @media(min-width:375px){.inbox-heading button:not(.icon-button){padding-inline:10px}}
 .send{border-radius:var(--r)}
 .approval-notice{padding:6px 12px;border-radius:var(--r);background:var(--wait-bg);color:var(--wait);font-size:var(--s)}
+
+/* Red in a chat means one thing: the run failed. */
+.turn-failed{margin:8px 0 12px;color:var(--danger);font-size:var(--m);font-weight:600;overflow-wrap:anywhere}
+/* Settings are rows under short headings, not cards. */
+.settings-grid{display:block;max-width:640px}
+.settings-grid>.card{margin:0 0 28px;padding:0;border:0;border-radius:0;background:none}
+.settings-grid>.card>h2{margin:0 0 4px;font-size:var(--s);letter-spacing:0;line-height:1.4;color:var(--muted)}
+.settings-grid .setting-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 0;border:0;border-bottom:1px solid var(--border)}
+.settings-grid .setting-row>div{flex:1;min-width:0}.settings-grid .setting-row strong{display:block;font-weight:400;overflow-wrap:anywhere}.settings-grid .setting-row p{margin:2px 0 0}
+.settings-grid .setting-row>button{flex:none}
+.settings-grid>.card>.field{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;min-height:56px;margin:0;border-bottom:1px solid var(--border)}
+.settings-grid>.card>.field select{width:auto;max-width:60%}
+.settings-grid>.card>.field>span{font-weight:400}
+.settings-grid>.card>button{margin-top:12px}
+.settings-grid>.card.stack{gap:10px;align-items:flex-start;justify-items:start}.settings-grid>.card.stack>*{margin-block:0}.settings-grid .push-master{width:100%}
+/* A connection or failure word goes under the title, so it never takes the title's width. */
+.conversation-title{flex-direction:column;align-items:flex-start;justify-content:center;gap:0}.conversation-title h1{max-width:100%}.conversation-title .conversation-status{margin:0;max-width:100%;text-align:left}
+.conversation-head{height:auto;min-height:56px;padding-block:4px}

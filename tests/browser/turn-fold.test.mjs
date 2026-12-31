@@ -139,3 +139,23 @@ test('loading older messages folds whole older turns but not steps already on sc
     assert.deepEqual(h.expanded(),['false','true']);assert.deepEqual(h.labels(),['Worked for 1m 3s · 2 steps','Worked for 1m 3s · 2 steps']);
   }finally{h.end();}
 });
+
+test('a failed run says so in the chat, live and after reopening, and its steps stay open',async()=>{
+  const lines=h=>[...h.doc.querySelectorAll('.turn-failed')].map(node=>node.textContent);
+  const live=await open(running());try{
+    await live.emit('tool',tool('1'));assert.deepEqual(lines(live),[]);
+    await live.emit('done',{status:'failed',error:'The model did not answer.',updated_at:163});
+    assert.deepEqual(lines(live),['This request failed. The model did not answer.']);assert.deepEqual(live.labels(),[]);assert.ok(live.steps().every(step=>!live.folded(step)));
+  }finally{live.end();}
+  const saved=await open({items:[...savedTurn({run_status:'failed',run_created_at:100,run_updated_at:163}).slice(0,3),row(7,{role:'user',content:'Next',timestamp:200})],run:null});try{
+    assert.deepEqual(lines(saved),['This request failed.']);
+    const line=saved.doc.querySelector('.turn-failed'),next=[...saved.doc.querySelectorAll('.user-message')].at(-1);
+    assert.ok(line.compareDocumentPosition(next)&4,'it belongs to its own turn, before the next question');
+  }finally{saved.end();}
+});
+
+test('a completed or stopped run has no failure line, also when one of its steps failed',async()=>{
+  for(const status of ['completed','cancelled','unknown']){
+    const h=await open(running());try{await h.emit('tool',tool('1',{status:'failed'}));await h.emit('done',{...done,status});assert.equal(h.doc.querySelector('.turn-failed'),null,status);}finally{h.end();}
+  }
+});

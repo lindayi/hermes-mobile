@@ -15,7 +15,7 @@ export function markHistoryNode(node, message, sessionId) {
 }
 
 export function backgroundPlacement(messages, item, history) {
-  const native=(history || [...messages.children].filter(node=>!node.dataset.backgroundId && !node.classList.contains('background-omitted') && !node.matches('.turn-fold,.turn-kinds')))
+  const native=(history || [...messages.children].filter(node=>!node.dataset.backgroundId && !node.classList.contains('background-omitted') && !node.matches('.turn-fold,.turn-kinds,.turn-failed')))
     .flatMap(node=>node.matches?.('details.tool-activity') ? [...node.querySelector('.tool-rows').children] : [node]);
   const turns=native.filter(node=>node.dataset.turnStart==='true');
   const originSession=item.origin_session_id || item.session_id;

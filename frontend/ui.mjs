@@ -1304,7 +1304,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const previousHeight=messages.scrollHeight,previousTop=messages.scrollTop;
         const viewport=messages.getBoundingClientRect(),readerAnchor=[...messages.children].find(node=>{
           const rect=node.getBoundingClientRect();
-          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold,.turn-kinds');
+          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold,.turn-kinds,.turn-failed');
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
         settleSavedSend(page.items);
@@ -3008,7 +3008,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const selected=selection && !selection.isCollapsed ? {anchor:selection.anchorNode,start:selection.anchorOffset,focus:selection.focusNode,end:selection.focusOffset} : null;
       // Keep row references through group splits; native history is never
       // reordered, and re-reading every growing receipt sibling is quadratic.
-      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold,.turn-kinds')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
+      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold,.turn-kinds,.turn-failed')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
       const liveRuns=history.filter(node=>node.matches('.live-message'));
       // Resolve every retained prefix and split before recording anchors: a
       // later receipt can insert native text before an earlier receipt's anchor.
@@ -3095,7 +3095,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const viewport=messages.getBoundingClientRect();
         // Sticky live headings do not move with transcript content and cannot
         // anchor a reader when an earlier segment changes height.
-        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds'));
+        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds,.turn-failed'));
         const anchor=candidates.find(node=>{
           if(node===backgroundOmitted || node.dataset.backgroundId && !next.has(node.dataset.backgroundId))return false;
           const rect=node.getBoundingClientRect();return rect.bottom>viewport.top && rect.top<viewport.bottom;
