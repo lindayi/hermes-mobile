@@ -66,3 +66,11 @@ test('browser Back returns from a chat to the list and sends nothing',async()=>{
     assert.deepEqual(h.calls.filter(([method])=>!['GET','PUT'].includes(method) ).filter(([,path])=>path!=='/push/presence'),[]);
   }finally{h.end();}
 });
+
+test('the rows of a group are one block, apart from its heading',async()=>{
+  const h=await open([session('run','running'),session('today','completed',{updated_at:now-1}),session('also','completed',{updated_at:now-2})]);try{
+    for(const group of h.doc.querySelectorAll('.session-group')){
+      const [heading,rows,...rest]=group.children;assert.equal(heading.localName,'h2');assert.ok(rows.matches('.session-rows'));assert.deepEqual(rest,[]);assert.equal(rows.querySelectorAll('.session-row').length,rows.children.length);
+    }
+  }finally{h.end();}
+});

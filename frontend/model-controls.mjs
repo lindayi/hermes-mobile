@@ -226,5 +226,9 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
     const model = selectedModel();
     return model ? {model: model.id, provider: model.provider} : null;
   }
-  return {element, reasoningElement, selection, setLocked, destroy, canSubmit, effective};
+  // What the picker shows now, also while it is locked. Null is a saved choice that needs a new one.
+  function shown() {
+    return pendingSaved ? null : {model: selectedModel()?.label || 'Default', effort: appliedEffort};
+  }
+  return {element, reasoningElement, selection, shown, setLocked, destroy, canSubmit, effective};
 }

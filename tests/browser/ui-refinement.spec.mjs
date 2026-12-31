@@ -67,6 +67,28 @@ test('generated toolbar, swipe and folded process layout at 320/390/768/1280 in 
  assert.equal(withoutValidatedPresence(state.calls).some(c=>c.method!=='GET'),false);assert.deepEqual(state.errors,[]);
  }finally{await h.close();}
 });
+test('the empty message box keeps plus, text, model and send on one row at 320 px',{timeout:30000},async()=>{
+ const h=await fixture(),{page,state}=h;try{
+ await page.setViewportSize({width:320,height:700});await page.getByRole('button',{name:'First fixture chat',exact:true}).click();await page.locator('.composer .photo-input').waitFor({state:'attached'});
+ const model=page.locator('.composer .pick:not(.effort)');await model.waitFor();
+ const boxes=[];for(const part of [page.getByRole('button',{name:'Add photos',exact:true}),page.getByRole('textbox',{name:'Message Hermes'}),model,page.getByRole('button',{name:'Send message',exact:true})])boxes.push(await part.boundingBox());
+ for(const [i,b] of boxes.entries()){assert.ok(b.width>=44 && b.height>=44,JSON.stringify(b));assert.ok(Math.abs(b.y+b.height/2-boxes[0].y-boxes[0].height/2)<=1,'one row');if(i)assert.ok(b.x>=boxes[i-1].x+boxes[i-1].width-.5,'no overlap');}
+ assert.ok(boxes[3].x+boxes[3].width<=320);assert.ok(boxes[1].width>=90,'the text keeps most of the row');assert.deepEqual(state.errors,[]);
+ }finally{await h.close();}
+});
+test('a visible line separates sessions, and headings stand apart from titles',{timeout:30000},async()=>{
+ const h=await fixture({longList:true}),{page,state}=h;try{
+ const pixels=async clip=>{const data=(await page.screenshot({clip})).toString('base64');return page.evaluate(async data=>{const image=new Image();image.src='data:image/png;base64,'+data;await image.decode();const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;const c=canvas.getContext('2d');c.drawImage(image,0,0);const all=c.getImageData(0,0,image.width,image.height).data;return Array.from({length:image.height},(_,y)=>all[y*image.width*4]);},data);};
+ for(const theme of ['light','dark']){
+  await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await frames(page);
+  const second=await page.locator('.session-entry').nth(1).boundingBox(),column=await pixels({x:Math.round(second.x+second.width/2),y:Math.round(second.y)-4,width:1,height:9});
+  assert.ok(Math.max(...column)-Math.min(...column)>=12,`${theme}: a line is painted between two sessions: ${column}`);
+  const look=await page.evaluate(()=>{const size=(selector,property)=>getComputedStyle(document.querySelector(selector))[property];return {heading:size('.session-group h2','fontWeight'),title:size('.session-row strong','fontWeight'),color:size('.session-group h2','color')===size('.session-row strong','color')};});
+  assert.deepEqual(look,{heading:'600',title:'400',color:true});
+ }
+ assert.deepEqual(state.errors,[]);
+ }finally{await h.close();}
+});
 test('Chromium touch swipe reveals only, cancellation does not reveal, and vertical pan scrolls naturally',{timeout:30000},async()=>{
  const h=await fixture({longList:true}),{page,state}=h;try{
  const cdp=await page.context().newCDPSession(page),row=page.getByRole('button',{name:'First fixture chat',exact:true}),remove=page.locator('[data-delete-id=s1]');

@@ -1306,6 +1306,8 @@ test('generated long approval details are keyboard-scrollable before decision',{
  assert.ok(before.height>before.client,'the long action text has a scrollable viewport');
  for(let step=0;step<Math.ceil((before.height-before.client)/8);step++)await page.keyboard.press('ArrowDown');
  assert.ok(await preview.evaluate((node,top)=>node.scrollTop>top,before.top),'ArrowDown moves the focused action text');
+ // The browser animates a key scroll, so the last key returns before the text stops.
+ await preview.evaluate(async node=>{for(let i=0;i<100 && node.scrollTop+node.clientHeight<node.scrollHeight-1;i++)await new Promise(done=>setTimeout(done,20));});
  const endState=await preview.evaluate((node,marker)=>{
  const text=node.firstChild,offset=text.textContent.lastIndexOf(marker),range=document.createRange();
  range.setStart(text,offset);range.setEnd(text,offset+marker.length);

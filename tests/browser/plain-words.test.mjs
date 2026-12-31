@@ -1,7 +1,7 @@
 // Approval reasons and job schedules in plain words. Anything uncertain keeps the native text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const {approvalWords,commandLines,scheduleWords}=await import('../../frontend/plain-words.mjs').catch(()=>({}));
+const {approvalWords,commandLines,scheduleWords,modelName}=await import('../../frontend/plain-words.mjs').catch(()=>({}));
 const time=(h,m)=>new Date(2024,0,1,h,m).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
 
 test('a known rule gives a plain action and reason',()=>{
@@ -47,4 +47,9 @@ test('a schedule that is not certain stays as native text',()=>{
   assert.equal(scheduleWords({kind:'cron',expr:'*/7 * * * *'}),'*/7 * * * *');
   assert.equal(scheduleWords({kind:'once',display:'once at 2027-01-05 09:00'}),'once at 2027-01-05 09:00');
   for(const value of [null,undefined,'',{}])assert.equal(scheduleWords(value),'Schedule unavailable');
+});
+
+test('a model has a short name, and a name that is not known stays as it is',()=>{
+  for(const [id,name] of [['claude-opus-5.6','Opus 5.6'],['claude-sonnet-4-6','Sonnet 4.6'],['claude-opus-5.5-fast','Opus 5.5 Fast'],['gpt-5.5','GPT-5.5'],['gpt-5.5-codex','GPT-5.5 Codex'],['gemini-2.5-flash','Gemini 2.5 Flash'],
+    ['claude-haiku-4-5-20251001','claude-haiku-4-5-20251001'],['Model A','Model A'],['vendor/custom_model:7b','vendor/custom_model:7b'],['claude','claude']])assert.equal(modelName(id),name,id);
 });
