@@ -60,7 +60,7 @@ test('stalled status reads are abortable and navigation cancels all recovery wor
   await h.open();h.streams[0].error();await h.fireTimer();
   assert.ok(signal,'status recovery has an abort signal');
   assert.ok(h.timers.size,'stalled request has a deadline');
-  await h.navigate();assert.equal(signal.aborted,true);assert.equal(h.timers.size,0);
+  await h.navigate();assert.equal(signal.aborted,true);assert.deepEqual([...h.timers.values()].map(timer=>timer.delay),[5000],'only the list refresh is left');
   const count=h.calls.length;h.win.dispatchEvent(new h.win.Event('pageshow'));await tick();assert.equal(h.calls.length,count);
  }finally{h.close();}
 });

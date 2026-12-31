@@ -242,7 +242,7 @@ test('a turn that ran here is not shown again when its saved answer gets another
 for(const status of ['completed','running'])test(`an earlier message that is accepted as ${status} after a newer one was sent still gets its whole turn`,async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
-    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Sessions' || node.textContent.trim()==='Sessions').click();await tick();
     h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
     h.say('Second');await tick();assert.equal(answers.length,2);
     answers[0]({id:'r1',status,...(status==='completed'?{output:'Answer one'}:{}),created_at:1010,updated_at:1012});await tick();
@@ -292,7 +292,7 @@ for(const outcome of ['fails again','starts now','had already run'])test(`a retr
 test('an answer that is shown before history has it shows its pictures too',async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
-    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Sessions' || node.textContent.trim()==='Sessions').click();await tick();
     h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();h.say('Second');await tick();
     answers[0]({id:'r1',status:'completed',output:'Here: MEDIA:/tmp/chart.png',created_at:1010,updated_at:1012});await tick();
     assert.match(decodeURIComponent(h.doc.querySelector('.messages .model-image img')?.getAttribute('src') || ''),/\/sessions\/s\/messages\/journal:r1:assistant\/images\/0$/);

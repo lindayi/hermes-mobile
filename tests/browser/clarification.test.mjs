@@ -215,7 +215,7 @@ test('late answer acknowledgement preserves newer run and clarification state',a
       }));
       await tick();
       const status=()=>h.doc.querySelector('.live-activity-heading [role=status]').textContent;
-      const expected=scenario==='new-question'?'waiting_for_clarification':scenario;
+      const expected={completed:'completed',stopping:'Stopping','new-question':'Waiting for an answer'}[scenario];
       assert.equal(status(),expected);
       h.gate.resolve();
       await tick();
