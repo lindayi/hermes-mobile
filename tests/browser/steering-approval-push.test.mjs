@@ -8,6 +8,14 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{reso
 const waitFor=async(check,message='expected request was not made')=>{for(let i=0;i<50&&!check();i++)await tick();assert.ok(check(),message);};
 const fakeCredential=()=>({id:'cred',rawId:new Uint8Array([1]).buffer,type:'public-key',getClientExtensionResults:()=>({}),response:{clientDataJSON:new Uint8Array([2]).buffer,authenticatorData:new Uint8Array([3]).buffer,signature:new Uint8Array([4]).buffer,userHandle:null}});
 const approvalItem=()=>({id:'a',run_id:'r',request_id:'native-a',session_id:'s',run_session_id:'s',title:'Execute fixture',command:'echo fixture',target:'fixture target',expires_at:2000000000,executable:true,choices:['once','deny']});
+// Settings opens from the Sessions title row, so a chat is left first.
+const openSettings=async doc=>{
+  const find=()=>[...doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Settings');
+  if(!find())doc.querySelector('[data-view="chats"]').click();
+  await waitFor(find);find().click();
+};
+// An expired request offers no decision. Ask again only fills the message box.
+const expiredButtons=card=>[...card.querySelectorAll('button')].filter(node=>!node.closest('[hidden]')).map(node=>node.textContent);
 test('read-time pending detail past its deadline preserves a held explicit decision ACK',async()=>{
  const ack=deferred(),calls=[],dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/?notification=n'}),
   win=dom.window,doc=win.document,item={...approvalItem(),status:'pending'};
@@ -446,7 +454,7 @@ for(const status of ['pending','expired'])test(`approval notification opens exac
   }else{
    await waitFor(()=>doc.querySelector('[data-approval-id="a"]'));
    assert.match(doc.querySelector('[data-approval-id="a"]').textContent,/Expired/);
-   assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+   assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again']);
   }
  }finally{app.destroy();win.close();}
 });
@@ -533,7 +541,7 @@ test('a delayed pending approval detail is not actionable after its expiry',asyn
   detail.resolve({...approvalItem(),status:'pending',expires_at:Date.now()/1000-1});
   await waitFor(()=>doc.querySelector('[data-approval-id="a"]'));
   assert.match(doc.querySelector('[data-approval-id="a"] h3').textContent,/Expired/);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null,'a delayed pending detail cannot expose expired controls');
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again'],'a delayed pending detail cannot expose expired controls');
   list.resolve({items:[]});
   assert.equal(calls.some(path=>path.endsWith('/decision')),false);
  }finally{app.destroy();win.close();}
@@ -560,7 +568,7 @@ test('an open approval expires on time without affecting a parallel approval',as
   await waitFor(()=>/Expired/.test(doc.querySelector('[data-approval-id="a"] h3')?.textContent || ''),
     'the open approval must expire at its deadline');
   assert.match(doc.querySelector('[data-approval-id="a"] h3').textContent,/Expired/);
-  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
+  assert.deepEqual(expiredButtons(doc.querySelector('[data-approval-id="a"]')),['Ask again']);
   assert.equal(doc.querySelectorAll('[data-approval-id="b"] button').length,2);
   assert.equal(calls.some(path=>path.endsWith('/decision')),false);
  }finally{app.destroy();win.close();}
@@ -603,20 +611,20 @@ test('a locally expired approval revalidates after external resolution without r
   assert.ok(expiry,'the mounted approval has a local expiry timer');
   timers.delete(expiry[0]);expiry[1].callback();
   assert.equal(card.querySelector('h3').textContent,'Expired');
-  assert.equal(card.querySelector('button'),null,'locally expired approvals stay non-actionable');
+  assert.deepEqual(expiredButtons(card),['Ask again'],'locally expired approvals stay non-actionable');
 
   await refresh(2);
   assert.equal(card.querySelector('h3').textContent,'Expired','a failed detail read keeps the safe local state');
-  assert.equal(card.querySelector('button'),null);
+  assert.deepEqual(expiredButtons(card),['Ask again']);
 
   await refresh(3);
   assert.equal(card.querySelector('h3').textContent,'Expired','stale pending detail cannot resurrect an expired approval');
-  assert.equal(card.querySelector('button'),null);
+  assert.deepEqual(expiredButtons(card),['Ask again']);
 
   await refresh(4);
   assert.equal(doc.querySelector('[data-approval-id="a"]'),card,'authoritative detail updates the existing card');
   assert.equal(card.querySelector('h3').textContent,'Resolved');
-  assert.equal(card.querySelector('button'),null);
+  assert.deepEqual(expiredButtons(card),['Ask again']);
   assert.equal(doc.querySelector('.approval-notice').hidden,true);
   assert.equal(calls.some(path=>path.endsWith('/decision') || path.startsWith('/auth/verify')),false,
     'status reconciliation never decides or verifies an approval');
@@ -829,7 +837,7 @@ for(const [status,label] of Object.entries({
   await waitFor(()=>doc.querySelector('[data-approval-id="a"]'));
   assert.equal(doc.querySelector('[data-approval-id="a"] h3').textContent,label);
   assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
-  doc.querySelector('[data-view="settings"]').click();
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1283,7 +1291,7 @@ test('a held unavailable detail cannot replace an acknowledged decision after sa
   return {items:[]};
  }},win);
  const reenter=async()=>{
-  doc.querySelector('[data-view="settings"]').click();
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1375,7 +1383,7 @@ for(const staleStatus of ['pending','sending','unknown'])test(`an initial ${stal
  return {items:[]};
  }},win);
  const reenter=async()=>{
- doc.querySelector('[data-view="settings"]').click();
+ await openSettings(doc);
  await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
  [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
  await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1493,7 +1501,7 @@ test('an answered approval stays final on same-owner sign-in at the retained not
   doc.querySelector('[data-approval-id="a"] button.secondary').click();
   await waitFor(()=>calls.filter(path=>path.endsWith('/decision')).length===1);
   await tick();
-  doc.querySelector('[data-view="settings"]').click();await tick();
+  await openSettings(doc);await tick();
   await waitFor(()=>doc.querySelector('button.danger'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();await tick();
   assert.ok([...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1520,7 +1528,7 @@ test('a cached sending approval yields to fresh unknown on same-owner reentry',a
   return {items:[]};
  }},win);
  const reenter=async()=>{
-  doc.querySelector('[data-view="settings"]').click();
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -1561,7 +1569,7 @@ for(const staleStatus of ['pending','sending','unknown'])test(`a held ${staleSta
   return {items:[]};
  }},win);
  const reenter=async()=>{
-  doc.querySelector('[data-view="settings"]').click();
+  await openSettings(doc);
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();
   await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
@@ -3987,8 +3995,8 @@ test('late notification-target retries cannot cross a route, owner, or opaque ta
    retry.click();
    await waitFor(()=>oldTargetReads===2);
    if(departure==='route'){
-    doc.querySelector('[data-view="inbox"]').click();
-    await waitFor(()=>app.state.view==='inbox');
+    doc.querySelector('[data-view="scheduled"]').click();
+    await waitFor(()=>app.state.view==='scheduled');
    }else{
     if(departure==='owner')owner='another-owner';
     else win.history.replaceState({},'','/hermes/?notification=next');

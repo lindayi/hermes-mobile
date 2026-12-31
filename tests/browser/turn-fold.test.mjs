@@ -49,9 +49,9 @@ test('steps fold into one line when the turn finishes, and open on a tap',async(
   const h=await open(running());try{
     await work(h);assert.deepEqual(h.labels(),[],'a running turn is never folded');assert.ok(h.steps().every(step=>!h.folded(step)));
     await h.emit('done',done);
-    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s]','The answer']);assert.deepEqual(h.expanded(),['false']);
+    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','The answer']);assert.deepEqual(h.expanded(),['false']);
     h.lines()[0].click();assert.deepEqual(h.expanded(),['true']);assert.equal(h.steps().length,4);assert.ok(h.steps().every(step=>!h.folded(step)));
-    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s]','activity-summary','tool-activity','activity-summary','tool-activity','The answer']);
+    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','activity-summary','tool-activity','activity-summary','tool-activity','The answer']);
     h.lines()[0].click();assert.deepEqual(h.expanded(),['false']);assert.ok(h.steps().every(h.folded));
   }finally{h.end();}
 });
@@ -61,17 +61,17 @@ test('the same turn looks the same after reopening, from replay and from saved h
   for(const snapshot of [
     {items:[],run:{id:'r',session_id:'s',status:'completed',input:'Ask',created_at:100,updated_at:163,output:'The answer'},tool_replay:{run_id:'r',cursor:3,events}},
     {items:savedTurn(recorded),run:null},
-  ]){const h=await open(snapshot);try{assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s]','The answer']);assert.deepEqual(h.expanded(),['false']);
+  ]){const h=await open(snapshot);try{assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','The answer']);assert.deepEqual(h.expanded(),['false']);
     h.lines()[0].click();assert.equal(h.seen().at(-1),'The answer');assert.ok(h.seen().length>4);}finally{h.end();}}
 });
 
 test('a duration uses recorded times only',async()=>{
   for(const [user,answer,label] of [
-    [{},{},'Worked for 1m 2s'],[{},{timestamp:undefined},'Finished steps'],[{timestamp:undefined},{},'Finished steps'],
-    [{timestamp:162.4},{},'Finished steps'],[{},{timestamp:90},'Finished steps'],
-    [{run_status:'completed',run_created_at:100,run_updated_at:3825},{},'Worked for 1h 2m'],[{run_status:'completed',run_created_at:100,run_updated_at:100.2},{},'Worked for less than 1s'],
+    [{},{},'Worked for 1m 2s · 2 steps'],[{},{timestamp:undefined},'Finished 2 steps'],[{timestamp:undefined},{},'Finished 2 steps'],
+    [{timestamp:162.4},{},'Finished 2 steps'],[{},{timestamp:90},'Finished 2 steps'],
+    [{run_status:'completed',run_created_at:100,run_updated_at:3825},{},'Worked for 1h 2m · 2 steps'],[{run_status:'completed',run_created_at:100,run_updated_at:100.2},{},'Worked for less than 1s · 2 steps'],
   ]){const h=await open({items:savedTurn(user,answer),run:null});try{assert.deepEqual(h.labels(),[label],JSON.stringify([user,answer]));}finally{h.end();}}
-  const h=await open(running());try{await work(h);await h.emit('done',{status:'completed',output:'The answer'});assert.deepEqual(h.labels(),['Finished steps']);}finally{h.end();}
+  const h=await open(running());try{await work(h);await h.emit('done',{status:'completed',output:'The answer'});assert.deepEqual(h.labels(),['Finished 2 steps']);}finally{h.end();}
 });
 
 for(const end of [{status:'failed',error:'Broken'},{status:'cancelled'},{status:'stopped'},{status:'unknown'},{status:'completed',output:'  '}])test(`a turn that ended ${end.status}${end.output?' without an answer':''} keeps its steps in view`,async()=>{
@@ -82,8 +82,10 @@ for(const end of [{status:'failed',error:'Broken'},{status:'cancelled'},{status:
 test('a saved turn without a final answer is not folded',async()=>{
   const h=await open({items:savedTurn().slice(0,5),run:null});try{assert.deepEqual(h.labels(),[]);assert.ok(h.steps().every(step=>!h.folded(step)));}finally{h.end();}
 });
-test('a failed step is named on the line',async()=>{
-  const h=await open(running());try{await h.emit('tool',tool('1',{status:'failed'}));await h.emit('done',done);assert.deepEqual(h.labels(),['Worked for 1m 3s · 1 step failed']);}finally{h.end();}
+test('a failed step is counted inside the line, not on it',async()=>{
+  const h=await open(running());try{await h.emit('tool',tool('1',{status:'failed'}));await h.emit('done',done);assert.deepEqual(h.labels(),['Worked for 1m 3s · 1 step']);
+    const kinds=h.doc.querySelector('.turn-kinds');assert.equal(kinds.hidden,true);h.lines()[0].click();assert.equal(kinds.hidden,false);assert.match(kinds.textContent,/1 step did not work/);
+  }finally{h.end();}
 });
 
 const readers={
@@ -94,7 +96,7 @@ const readers={
 };
 for(const [name,act] of Object.entries(readers))test(`the steps stay open when the reader ${name}`,async()=>{
   const h=await open(running());try{await work(h);act(h);await tick();await h.emit('done',done);
-    assert.deepEqual(h.labels(),['Worked for 1m 3s']);assert.deepEqual(h.expanded(),['true']);assert.ok(h.steps().every(step=>!h.folded(step)));
+    assert.deepEqual(h.labels(),['Worked for 1m 3s · 2 steps']);assert.deepEqual(h.expanded(),['true']);assert.ok(h.steps().every(step=>!h.folded(step)));
   }finally{h.end();}
 });
 
@@ -105,16 +107,16 @@ test('decisions, questions and background results stay in view and in place',asy
     await h.approve({id:'a',run_id:'r',request_id:'n',session_id:'s',run_session_id:'s',status:'pending',title:'Run',command:'x',target:'y',expires_at:4000000000,executable:true,choices:['once','deny']});
     await h.emit('clarification',{run_id:'r',session_id:'s',question_id:'a'.repeat(32),question:'Which one?',status:'answered',answer:'This',updated_at:125,created_at:124});
     await h.emit('delta',{text:'Before ',observed_at:130});await h.emit('delta',{text:'after',observed_at:140});await h.emit('tool',tool('2',{observed_at:145}));await h.emit('done',done);
-    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s]','approval-card','clarification-card','The answer']);
+    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','approval-card','clarification-card','The answer']);
     await h.background([report('b',135)]);
-    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s]','approval-card','clarification-card','background-result','The answer'],'a late split joins the fold');
+    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','approval-card','clarification-card','background-result','The answer'],'a late split joins the fold');
     h.lines()[0].click();const parts=[...h.live().children].map(node=>node.querySelector?.('.markdown')?.textContent || '');
     assert.ok(parts.findIndex(text=>text==='Before ')<parts.findIndex(text=>text.includes('Report')) && parts.findIndex(text=>text.includes('Report'))<parts.findIndex(text=>text==='after'));
   }finally{h.end();}
 });
 test('a background result in a saved turn keeps its place and its exact label',async()=>{
   const h=await open({items:savedTurn(recorded),run:null});try{await h.background([report('b',115)]);
-    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s]','background-result','The answer']);
+    assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','background-result','The answer']);
     assert.equal(h.doc.querySelector('.background-placement').hidden,true,'the line is not a turn segment');
     h.lines()[0].click();const order=[...h.messages.children],card=h.doc.querySelector('.background-result');
     assert.ok(order.indexOf(card)>order.indexOf(h.steps()[0]) && order.indexOf(card)<order.indexOf(h.steps().at(-1)));
@@ -124,7 +126,7 @@ test('a background result in a saved turn keeps its place and its exact label',a
 test('work started by a subagent result has its own line and time',async()=>{
   const more=savedTurn().slice(1).map(item=>({...item,id:item.id+20,timestamp:item.timestamp+7200,...(item.id===6?{content:'Follow-up'}:{})}));
   const h=await open({items:[...savedTurn(recorded),row(8,{role:'tool',kind:'delegation',name:'delegate_task',status:'success',content:'Report',timestamp:7300}),...more],run:null});try{
-    assert.deepEqual(h.labels(),['Worked for 1m 3s','Worked for 1m 2s'],'waiting for the subagent is not work');
+    assert.deepEqual(h.labels(),['Worked for 1m 3s · 2 steps','Worked for 1m 2s · 2 steps'],'waiting for the subagent is not work');
     assert.ok(!h.folded(h.doc.querySelector('.delegation-result')));assert.ok(h.steps().every(h.folded));
   }finally{h.end();}
 });
@@ -134,6 +136,6 @@ test('loading older messages folds whole older turns but not steps already on sc
   const seam=savedTurn(recorded);
   const h=await open({items:seam.slice(2),run:null,offset:8,total:12},{items:[...older,...seam.slice(0,2)],offset:0,total:12});try{
     assert.deepEqual(h.labels(),[],'the start of this turn is not loaded');await h.older();
-    assert.deepEqual(h.expanded(),['false','true']);assert.deepEqual(h.labels(),['Worked for 1m 3s','Worked for 1m 3s']);
+    assert.deepEqual(h.expanded(),['false','true']);assert.deepEqual(h.labels(),['Worked for 1m 3s · 2 steps','Worked for 1m 3s · 2 steps']);
   }finally{h.end();}
 });

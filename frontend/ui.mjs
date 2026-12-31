@@ -12,7 +12,7 @@ import {atBottom,keepPlace} from './reading-place.mjs';
 import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
-import {scheduleWords,sessionGroup,sessionLine} from './plain-words.mjs';
+import {approvalWords,commandLines,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -116,7 +116,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function leaveConversation(){
     keepView?.();keepView=null;
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
-    currentModelSync=null;currentSends=null;closeEditor?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
+    currentModelSync=null;currentSends=null;closeEditor?.(false);reader?.close(false);closeDetails?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
     for(const [key,record] of approvalDecisionStates)if(record.owner===state.user?.id
         && !record.dispatched && !record.needsFreshAuthority && !record.rejectedUnavailable){
       record.state.pending=false;record.state.decisionStarted=false;
@@ -220,7 +220,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -669,6 +669,94 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const target=params.get('notification') || params.get('inbox');
     if(target){const item=deliveries.status==='fulfilled' && deliveries.value.items?.find(item=>item.id===target);const card=item?.approval_id && pendingApproval(item)?approvalCard(item):[...section.querySelectorAll('[data-inbox-id]')].find(el=>el.dataset.inboxId===target);card?.scrollIntoView?.({block:'center'});if(card?.matches('.approval'))card.focus();}
   }
+  // Requests that wait for the owner, above the sessions. A decision here uses the same
+  // passkey check and the same record as the card in the chat, so neither sends twice.
+  function needsPanel(version,changed) {
+    const owner=state.user?.id,element=h('section',{class:'needs','aria-label':'Approvals that need you',hidden:true}),cards=new Map();
+    const current=()=>!destroyed && version===routeVersion && owner===state.user?.id;
+    const expired=item=>Number.isFinite(item.expires_at) && item.expires_at*1000<=Date.now();
+    const recordKey=item=>approvalDecisionKey(owner,item.session_id,item),recordOf=item=>approvalDecisionStates.get(recordKey(item));
+    let sequence=0;
+    const drop=key=>{const entry=cards.get(key);if(!entry)return;win.clearTimeout(entry.timer);cards.delete(key);entry.card.remove();if(reader?.key===key)reader.close();};
+    const settle=()=>{element.hidden=!cards.size;changed(new Set([...cards.values()].filter(entry=>entry.phase!=='ended').map(entry=>entry.item.session_id)));};
+    function draw(entry) {
+      const record=recordOf(entry.item),phase=record?.state.uncertain?'unknown':record?.needsFreshAuthority?'checking':record?.state.pending?'busy':expired(entry.item)?'ended':'pending';
+      entry.phase=phase;entry.heading.textContent={pending:'Approval required',busy:'Decision pending',unknown:'Decision status unknown',checking:'Checking this request',ended:'Expired'}[phase];
+      entry.left.hidden=phase!=='pending';if(phase!=='pending' && reader?.key===entry.key)reader.close();
+      entry.note.textContent=phase==='ended'?'Hermes did not run the command.':phase==='unknown'?'The decision was sent, but its result is not known. Open the chat to check. It is not sent again.':record?.state.error || entry.error;
+      entry.note.hidden=!entry.note.textContent;entry.actions.hidden=!['pending','busy'].includes(phase);
+      for(const control of entry.actions.children)control.disabled=phase!=='pending';
+    }
+    async function decide(entry,choice) {
+      const {item,key}=entry,shown=()=>current() && cards.get(key)===entry;
+      if(!shown() || expired(item) || handledApprovals.has(key) || recordOf(item))return;
+      const identity=approvalDecisionIdentity(owner,item.session_id,item),status={pending:true,decisionStarted:false,uncertain:false,error:''};
+      const record={...identity,identity,key:recordKey(item),state:status,dispatched:false,needsFreshAuthority:false,status:'verifying'};
+      const release=()=>{status.pending=false;if(approvalDecisionStates.get(record.key)===record)approvalDecisionStates.delete(record.key);};
+      if(!retainApprovalDecision(record.key,record)){entry.error='Too many unresolved approval decisions are active. Resolve one before deciding again.';draw(entry);return;}
+      entry.error='';draw(entry);
+      try{await ceremony('verify');}
+      catch(error){release();if(!shown())return;if(error.status===401){expiredSession();return;}entry.error=errorMessage(error);draw(entry);return;}
+      // Leaving the list, a changed request and the time limit all end it before anything is sent.
+      if(!shown() || expired(item) || approvalDecisionStates.get(record.key)!==record){release();if(shown())draw(entry);return;}
+      const generation=authGeneration,final={...item,executable:false,choices:[]};
+      record.dispatched=status.dispatched=status.decisionStarted=true;
+      try{
+        await api.request(`/approvals/${encodeURIComponent(item.id)}/decision`,{method:'POST',body:{decision:choice}});
+        settleApprovalDecision(owner,item.session_id,item,'resolved');rememberHandledApproval(key,{...final,status:'resolved'},'resolved');
+        approvalDispatchedResult(record,'resolved');if(current()){drop(key);settle();}
+      }catch(error){
+        status.pending=status.decisionStarted=false;status.error=errorMessage(error);
+        if([403,404,409].includes(error.status)){
+          record.dispatched=status.dispatched=false;record.needsFreshAuthority=status.needsFreshAuthority=true;record.status='rejected';
+          record.retryAuthorityRevision=++approvalDecisionAuthorityRevision;approvalDispatchedResult(record,'rejected',status.error);
+          entry.error=error.status===403?'Passkey verification expired. Verify again before deciding.':'This request changed. Check it again before you decide.';
+        }else{
+          status.uncertain=true;record.status='unknown';rememberHandledApproval(key,{...final,status:'unknown'},'unknown');approvalDispatchedResult(record,'unknown');
+        }
+        if(error.status===401){if(current() && generation===authGeneration)expiredSession();return;}
+        if(shown())draw(entry);
+      }
+      if(current())element.dispatchEvent(new win.CustomEvent('decided'));
+    }
+    function create(item,key,signature) {
+      const words=approvalWords(item),command=typeof item.command==='string'?item.command:item.action,long=commandLines(command)>6;
+      const entry={item,key,signature,error:'',timer:null,heading:h('h3',{id:`home-approval-${item.id}`}),note:h('p',{class:'approval-note',role:'status'}),
+        left:h('p',{class:'approval-expires'},Number.isFinite(item.expires_at)?countdown(item):null)};
+      entry.title=h('span',{});
+      entry.actions=h('div',{class:'actions'},long?button('Review command',()=>openReader({key,item,command,approve:()=>void decide(entry,'once'),deny:()=>void decide(entry,'deny')}),'primary')
+        :button('Approve once',()=>void decide(entry,'once'),'primary'),button('Deny',()=>void decide(entry,'deny'),'secondary'));
+      const pre=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},command);pre.toggleAttribute('data-cut',long);
+      entry.card=h('section',{class:'card approval approval-card home-approval','data-approval-id':item.id,tabindex:'-1','aria-labelledby':`home-approval-${item.id}`},
+        button([entry.title],()=>{if(current())void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));},'quiet approval-from'),
+        entry.heading,entry.left,h('p',{class:'approval-title'},words.title),words.why?h('p',{class:'approval-why'},words.why):null,pre,entry.note,entry.actions);
+      if(Number.isFinite(item.expires_at))entry.timer=win.setTimeout(()=>{if(current() && cards.get(key)===entry){draw(entry);settle();}},Math.min(2147483647,Math.max(1,Math.ceil(item.expires_at*1000-Date.now()))));
+      return entry;
+    }
+    async function load(titles) {
+      const mine=++sequence,authority=approvalDecisionAuthorityRevision;let result;
+      // Without this read the row still says that the session waits.
+      try{result=await api.request('/approvals');}catch(error){if(current() && mine===sequence && error.status===401)expiredSession();return;}
+      if(!current() || mine!==sequence)return;
+      const listed=new Set();
+      for(const item of Array.isArray(result?.items)?result.items:[]){
+        const text=typeof item?.command==='string'?item.command:item?.action;
+        if(!item?.id || !item.run_id || !item.request_id || !item.session_id || item.inbox_visible===true || item.status!=='pending' || expired(item) || item.executable!==true
+          || !Array.isArray(item.choices) || !['once','deny'].every(choice=>item.choices.includes(choice)) || typeof text!=='string' || !text.trim())continue;
+        const key=approvalKey(item),signature=JSON.stringify(item),record=recordOf(item);
+        if(handledApprovals.has(key) && !record?.state.uncertain)continue;
+        if(record?.needsFreshAuthority && !record.dispatched && record.retryAuthorityRevision<=authority)approvalDecisionStates.delete(record.key);
+        listed.add(key);let entry=cards.get(key);
+        if(entry && entry.signature!==signature){drop(key);entry=null;}
+        if(!entry){entry=create(item,key,signature);cards.set(key,entry);element.append(entry.card);}
+        entry.title.textContent=titles.get(item.session_id) || 'Open chat';draw(entry);
+      }
+      for(const [key,entry] of cards)if(!listed.has(key) && !['busy','unknown','ended'].includes(entry.phase))drop(key);
+      settle();
+    }
+    return {element,load,clear(){sequence++;for(const [key,entry] of cards)if(!['busy','unknown','ended'].includes(entry.phase))drop(key);settle();},
+      destroy(){sequence++;for(const entry of cards.values())win.clearTimeout(entry.timer);cards.clear();}};
+  }
   async function chats(version) {
     const owner=state.user?.id;
     const current=()=>!destroyed && version===routeVersion && owner===state.user?.id && state.view==='chats';
@@ -683,6 +771,35 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const previous=button('Previous',()=>{if(!current())return;state.offset=Math.max(0,state.offset-30);void refresh();},'quiet',{disabled:true});
     const next=button('Next',()=>{if(!current())return;state.offset+=30;void refresh();},'quiet',{disabled:true});
     const describe=selection=>`${selection.kind[0].toUpperCase()+selection.kind.slice(1)}${selection.query ? ` matching “${selection.query}”` : ''} · Page ${Math.floor(selection.offset/30)+1}`;
+    let carded=new Set(),shownAs='',pollTimer=null,pressing=false,polling=false;
+    const signatureOf=result=>JSON.stringify([Math.floor(Date.now()/60000),result.total,result.items,result.deletion_available]);
+    const hideCarded=()=>{
+      for(const row of list.querySelectorAll('.session-row'))(row.closest('.session-entry') || row).hidden=carded.has(row.dataset.sessionId);
+      for(const group of list.querySelectorAll('.session-group'))group.hidden=[...group.querySelectorAll('.session-row')].every(row=>(row.closest('.session-entry') || row).hidden);
+    };
+    const needs=needsPanel(version,ids=>{carded=ids;hideCarded();});
+    needs.element.addEventListener('decided',()=>{if(current())void poll(true);});
+    // An update never takes a tap, an open row or a dialog away from the reader.
+    const inUse=()=>pressing || doc.hidden || Boolean(list.querySelector('.actions-open,.swipe-dragging') || root.querySelector('[role=dialog]'));
+    async function poll(now=false) {
+      if(!current() || polling || !committed || !now && inUse())return;
+      const revision=requestVersion,at=committed;polling=true;
+      try{
+        const result=await api.request(`/sessions?limit=30&offset=${at.offset}&q=${encodeURIComponent(at.query)}&kind=${at.kind}`);
+        if(!current() || revision!==requestVersion || inUse())return;
+        if(signatureOf(result)===shownAs){if((result.items || []).some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(result.items.map(session=>[session.id,session.title])));return;}
+        const focused=list.contains(doc.activeElement)?doc.activeElement.closest('.session-entry,.session-row'):null,id=focused && (focused.dataset.sessionId || focused.querySelector('.session-row')?.dataset.sessionId);
+        const view=content.getBoundingClientRect(),find=wanted=>[...list.querySelectorAll('.session-row')].find(row=>row.dataset.sessionId===wanted);
+        const anchor=content.scrollTop>0?[...list.querySelectorAll('.session-row')].find(row=>{const box=row.getBoundingClientRect();return box.height && box.bottom>view.top;}):null,top=anchor?.getBoundingClientRect().top;
+        renderRows(result);updatePendingDeletions();count.textContent=`${result.total ?? result.items?.length ?? 0} sessions`;next.disabled=at.offset+30>=(result.total ?? 0);
+        if(id)find(id)?.focus({preventScroll:true});
+        const moved=anchor && find(anchor.dataset.sessionId);if(moved)content.scrollTop+=moved.getBoundingClientRect().top-top;
+      }catch(error){if(current() && error.status===401)expiredSession();}
+      finally{polling=false;}
+    }
+    const again=()=>{pollTimer=win.setTimeout(()=>{if(!current())return;void poll().finally(()=>{if(current())again();});},5000);};
+    const press=()=>{pressing=true;},lift=()=>{win.setTimeout(()=>{pressing=false;},50);},shown=()=>{if(!doc.hidden)void poll();};
+    list.addEventListener('pointerdown',press);for(const name of ['pointerup','pointercancel'])win.addEventListener(name,lift);doc.addEventListener('visibilitychange',shown);
     function lockStaleDeletes(message) {
       for(const control of list.querySelectorAll('[data-delete-id]')){
         control.dataset.listStale='true';control.dataset.locked='true';control.disabled=true;control.title=message;
@@ -744,14 +861,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     },'quiet icon-button filter-toggle',{'aria-label':'Filter sessions',title:`Filter sessions: ${state.kind[0].toUpperCase()+state.kind.slice(1)}`,'aria-controls':'conversation-filter','aria-expanded':'false','data-active':String(state.kind!=='all')});
     const filter=h('div',{id:'conversation-filter',class:'session-filter',role:'group','aria-label':'Session filter',hidden:true,onkeydown:e=>{if(e.key==='Escape'){e.preventDefault();closeFilter(true);}}},...['chats','all','cron','tests'].map(value=>button(value[0].toUpperCase()+value.slice(1),()=>{if(!current())return;state.kind=value;state.query=search.value;state.offset=0;for(const control of filter.children)control.setAttribute('aria-pressed',String(control.dataset.kind===value));filterToggle.title=`Filter sessions: ${value[0].toUpperCase()+value.slice(1)}`;filterToggle.dataset.active=String(value!=='all');closeFilter(true);void refresh();},'filter-segment',{'data-kind':value,'aria-pressed':String(state.kind===value)})));
     const outsideFilter=e=>{if(!filter.contains(e.target) && !filterToggle.contains(e.target))closeFilter();};
-    doc.addEventListener('pointerdown',outsideFilter);stopExtras=()=>{requestVersion++;doc.removeEventListener('pointerdown',outsideFilter);swipe?.destroy();};
+    doc.addEventListener('pointerdown',outsideFilter);stopExtras=()=>{requestVersion++;doc.removeEventListener('pointerdown',outsideFilter);swipe?.destroy();
+      win.clearTimeout(pollTimer);needs.destroy();for(const name of ['pointerup','pointercancel'])win.removeEventListener(name,lift);doc.removeEventListener('visibilitychange',shown);};
     function renderRows(result) {
     swipe?.destroy();swipe=createSessionSwipe(doc,win);
     const visibleItems=(result.items || []).filter(session=>deletions.get(deletionKey(owner,session.id))!=='deleted');
     const entries=visibleItems.map(session => {
       const rowRevision=requestVersion;
       const rowCurrent=()=>current() && rowRevision===requestVersion && control.isConnected;
-      const control = button('',()=>{if(current() && control.isConnected)void action(null,()=>openSession(session));},'session-row',{'aria-label':session.title || 'Untitled session'});
+      const control = button('',()=>{if(current() && control.isConnected)void action(null,()=>openSession(session));},'session-row',{'aria-label':session.title || 'Untitled session','data-session-id':session.id});
       const status=typeof session.run_status==='string'?session.run_status:'unknown',line=sessionLine(session);
       const words=h('span',{class:'session-meta','data-state':line.state},
         line.state==='working'?h('span',{class:'session-run-status','data-state':status,'aria-hidden':'true'},statusSymbol(status==='queued'?'queued':'running')):null,
@@ -772,12 +890,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const groups=new Map([['Needs you',[]],['Working',[]]]);
     visibleItems.forEach((session,i)=>{const name=sessionGroup(session);if(!groups.has(name))groups.set(name,[]);groups.get(name).push(entries[i]);});
     list.replaceChildren(...[...groups].filter(([,rows])=>rows.length).map(([name,rows])=>h('section',{class:'session-group'},h('h2',{},name),...rows)));
+    shownAs=signatureOf(result);hideCarded();
+    if(visibleItems.some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(visibleItems.map(session=>[session.id,session.title])));else needs.clear();
     if(!visibleItems.length)list.append(empty('No sessions',state.query ? 'No sessions match this search and filter.' : 'No sessions in this filter.'));
     }
     content.replaceChildren(h('div',{class:'page-heading conversation-list-heading'},h('div',{},h('h1',{},'Sessions')),h('div',{class:'history-toolbar'},searchToggle,filterToggle,button(icon('account'),()=>{if(current())void navigate('settings');},'quiet icon-button',{'aria-label':'Settings',title:'Settings'}),filter)),searchForm,
-      h('p',{id:'session-action-help',class:'sr-only'},'Swipe left to reveal Delete, or use Session actions, right-click, or Shift+F10. Deletion requires confirmation.'),pendingDeletionPanel(version),results,
+      h('p',{id:'session-action-help',class:'sr-only'},'Swipe left to reveal Delete, or use Session actions, right-click, or Shift+F10. Deletion requires confirmation.'),pendingDeletionPanel(version),needs.element,results,
       h('div',{class:'pagination'},previous,count,next));
-    await refresh();
+    again();await refresh();
   }
   function pendingDeletionPanel(version) {
     const owner=state.user?.id;
@@ -1028,7 +1148,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     state.view='chats';state.session=session;
     markTab('chats');enterChat(session.id);
     const title=session.title || (resolveTitle?'Session':'Untitled session');
-    const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>navigate('chats'),'quiet',{'aria-label':'Back to chats'}),h('div',{class:'conversation-title'},h('h1',{title},title),button(icon('edit'),()=>renameSession(session),'quiet',{'aria-label':'Rename session',disabled:resolveTitle})),h('span',{class:'conversation-status',role:'status','aria-live':'polite'}));
+    // Model and context live in details, so the chat keeps the space.
+    const facts=h('section',{class:'session-facts','aria-label':'Model and context',hidden:true});
+    const rename=button('Rename',()=>{closeDetails?.();renameSession(session);},'secondary',{'aria-label':'Rename session',disabled:resolveTitle});
+    const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>navigate('chats'),'quiet',{'aria-label':'Back to chats'}),h('div',{class:'conversation-title'},h('h1',{title},title),h('span',{class:'conversation-status',role:'status','aria-live':'polite'})),
+      button(icon('newchat'),e=>action(e.currentTarget,async()=>{
+        const here=()=>!destroyed && version===routeVersion && header.isConnected;if(!here())return;
+        const created=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});if(here())await openSession(created);
+      }),'quiet icon-button',{'aria-label':'New chat',title:'New chat'}),
+      button(icon('info'),()=>{
+        if(version!==routeVersion || closeDetails)return;
+        closeDetails=openSheet('Session details',close=>[h('h2',{},session.title || 'Untitled session'),facts,
+          h('div',{class:'actions'},rename,button('Close',()=>close(),'quiet'))],()=>{closeDetails=null;});
+      },'quiet icon-button',{'aria-label':'Session details',title:'Session details'}));
     content.classList.add('conversation');
     const viewOwner=JSON.stringify([owner,state.user?.profile]),early=notificationTarget?null:savedView(header,session.id,viewOwner,current);
     if(!early)content.replaceChildren(header,h('p',{class:'loading'},'Loading…'));
@@ -1039,7 +1171,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(metadata?.id!==session.id || (metadata.title!==null && typeof metadata.title!=='string'))throw new Error('Session metadata unavailable.');
         session.title=metadata.title;
         const heading=header.querySelector('h1');heading.textContent=heading.title=session.title || 'Untitled session';
-        header.querySelector('[aria-label="Rename session"]').disabled=false;
+        rename.disabled=false;
         break;
       } catch(error) {
         if(!current())return;
@@ -1172,7 +1304,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const previousHeight=messages.scrollHeight,previousTop=messages.scrollTop;
         const viewport=messages.getBoundingClientRect(),readerAnchor=[...messages.children].find(node=>{
           const rect=node.getBoundingClientRect();
-          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold');
+          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold,.turn-kinds');
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
         settleSavedSend(page.items);
@@ -1483,7 +1615,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       approvalListIncomplete=false;
     const approvalDataFields=[
       'id','run_id','run_session_id','request_id','session_id','status','title','command','action',
-      'target','expires_at','executable','choices','error','details_unavailable'
+      'target','expires_at','executable','choices','error','details_unavailable',
+      'description','pattern_key','pattern_keys'
     ];
     const sameApprovalIdentity=(left,right)=>left?.id===right?.id && left.run_id===right.run_id
       && left.request_id===right.request_id && left.session_id===right.session_id
@@ -1752,16 +1885,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           actionState={pending:false,decisionStarted:false,uncertain:false,error:''};
         approvalActionStates.set(key,actionState);
         const heading=h('h3',{id:`approval-title-${item.id}`});
-        const title=h('p',{},typeof item.title==='string'?item.title:'');title.hidden=!title.textContent.trim();
         const commandText=typeof item.command==='string'?item.command:typeof item.action==='string'?item.action:'';
         const command=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},commandText);command.hidden=!commandText;
+        const words=approvalWords(item),long=commandLines(commandText)>6;command.toggleAttribute('data-cut',long);
+        const title=h('p',{class:'approval-title'},typeof item.title==='string' && item.title.trim() || (commandText?words.title:''));title.hidden=!title.textContent.trim();
+        const why=h('p',{class:'approval-why'},commandText?words.why:'');why.hidden=!why.textContent;
+        const ended=h('div',{class:'approval-ended',hidden:true}),askAgain=()=>button('Ask again',()=>{
+          if(!current())return;const box=content.querySelector('.composer textarea');if(!box)return;
+          box.value=[box.value.trimEnd(),'The approval request expired. Please ask me again.'].filter(Boolean).join('\n');
+          box.dispatchEvent(new win.Event('input',{bubbles:true}));box.focus();
+        },'secondary');
+        if(reader?.key===key && reader.command!==commandText)reader.close();
         const targetText=typeof item.target==='string'?item.target:'';
         const target=h('p',{},targetText?['Target: ',targetText]:[]);target.hidden=!targetText;
         const error=h('p',{class:'inline-error',role:'alert'});
         const itemError=h('p',{class:'caption'},typeof item.error==='string'?item.error:'');
         itemError.hidden=typeof item.error!=='string' || !item.error;
-        const expires=h('p',{class:'caption'},Number.isFinite(item.expires_at)?['Expires: ',date(item.expires_at)]:[]);
-        expires.hidden=!Number.isFinite(item.expires_at) || status!=='pending';
+        const expires=h('p',{class:'approval-expires'},Number.isFinite(item.expires_at) && status==='pending'?countdown(item):null);
         const detailsUnavailable=h('p',{class:'caption'},'No decision was sent. Review this action in the native client.');
         detailsUnavailable.hidden=item.details_unavailable!==true;
         const decisions=h('div',{class:'actions'});
@@ -1865,13 +2005,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         };
         let approve=null,deny=null;
         if(canDecide){
-          approve=button('Approve once',()=>void decide('once'),'primary');
+          approve=long?button('Review command',()=>openReader({key,item,command:commandText,
+            approve:()=>void approvalCardViews.get(key)?.decide('once'),deny:()=>void approvalCardViews.get(key)?.decide('deny')}),'primary')
+            :button('Approve once',()=>void decide('once'),'primary');
           deny=button('Deny',()=>void decide('deny'),'secondary');
           decisions.append(approve,deny);
         }
-        view={item,heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions,approve,deny,canDecide};
+        view={item,heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions,approve,deny,canDecide,decide,ended,askAgain};
         approvalCardViews.set(key,view);
-        card.replaceChildren(heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions);
+        card.replaceChildren(heading,expires,title,why,command,target,error,itemError,detailsUnavailable,ended,decisions);
       }
       const labels={pending:'Approval required',expired:'Expired',resolved:'Resolved',
         resolved_external:'No longer pending',cancelled:'Cancelled',unknown:'Decision status unknown',
@@ -1883,6 +2025,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       view.error.textContent=actionState.error;view.error.hidden=!actionState.error;
       view.itemError.hidden=typeof item.error!=='string' || !item.error;
       view.expires.hidden=!Number.isFinite(item.expires_at) || effectiveStatus!=='pending';
+      if(view.expires.hidden)view.expires.replaceChildren();
+      const ran=effectiveStatus!=='expired' || !view.command.textContent;
+      if(ran)view.ended.replaceChildren();
+      else if(!view.ended.childNodes.length)view.ended.append(h('p',{},'Hermes did not run the command.'),view.askAgain());
+      view.ended.hidden=ran;
+      if(reader?.key===key && effectiveStatus!=='pending')reader.close();
       view.detailsUnavailable.hidden=item.details_unavailable!==true && effectiveStatus!=='details_unavailable';
       view.detailsUnavailable.textContent=actionState.needsFreshAuthority
         ?'Approval status needs to be checked again. No decision is in flight.'
@@ -2764,7 +2912,6 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
     const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,send));
-    const technical=h('details',{class:'technical-strip',hidden:true});
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
       lastTelemetry=data;
@@ -2789,14 +2936,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       const usage=[number(data.usage?.input_tokens)?`input: ${data.usage.input_tokens}`:null,number(data.usage?.output_tokens)?`output: ${data.usage.output_tokens}`:null].filter(Boolean);
       if(usage.length)details.push(`Session lifetime ${usage.join(' · ')}`);
-      technical.hidden=!summary.length && !details.length;
-      technical.replaceChildren(...(technical.hidden?[]:[h('summary',{class:'technical-summary'},summary.join(' · ') || 'Session lifetime usage'),...details.map(text=>h('p',{},text))]));
+      facts.hidden=!summary.length && !details.length;
+      facts.replaceChildren(...(facts.hidden?[]:[h('p',{class:'technical-summary'},summary.join(' · ') || 'Session lifetime usage'),...details.map(text=>h('p',{},text))]));
     };
     const jump=button('',null,'jump-latest',{hidden:true});
     // The fresh view takes the place of the saved one: same reader, same draft.
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),technical,composer);
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),composer);
     if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
@@ -2816,7 +2963,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const selected=selection && !selection.isCollapsed ? {anchor:selection.anchorNode,start:selection.anchorOffset,focus:selection.focusNode,end:selection.focusOffset} : null;
       // Keep row references through group splits; native history is never
       // reordered, and re-reading every growing receipt sibling is quadratic.
-      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
+      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold,.turn-kinds')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
       const liveRuns=history.filter(node=>node.matches('.live-message'));
       // Resolve every retained prefix and split before recording anchors: a
       // later receipt can insert native text before an earlier receipt's anchor.
@@ -2903,7 +3050,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const viewport=messages.getBoundingClientRect();
         // Sticky live headings do not move with transcript content and cannot
         // anchor a reader when an earlier segment changes height.
-        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold'));
+        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds'));
         const anchor=candidates.find(node=>{
           if(node===backgroundOmitted || node.dataset.backgroundId && !next.has(node.dataset.backgroundId))return false;
           const rect=node.getBoundingClientRect();return rect.bottom>viewport.top && rect.top<viewport.bottom;
@@ -3666,6 +3813,45 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(!win.EventSource)connectionInfo('Live updates are unavailable. Checking the saved run automatically.',false);
     schedule();
   }
+  let leftTimer=null,reader=null,closeDetails=null;
+  function tickLeft() {
+    const nodes=root.querySelectorAll('[data-expires-at]');
+    for(const node of nodes){const text=timeLeft(Number(node.dataset.expiresAt));if(node.textContent!==text)node.textContent=text;}
+    if(!nodes.length && leftTimer!==null){win.clearInterval(leftTimer);leftTimer=null;}
+  }
+  const countdown=item=>{
+    if(leftTimer===null)leftTimer=win.setInterval(tickLeft,1000);
+    return h('time',{class:'approval-left','data-expires-at':String(item.expires_at)},timeLeft(item.expires_at));
+  };
+  // The full command, with the only Approve button that a long command has.
+  // It closes when the request behind it changes, so nobody approves other text.
+  function openReader({key,item,command,approve,deny}) {
+    reader?.close(false);
+    const words=approvalWords(item),payload=h('pre',{class:'review-payload',tabindex:'0',role:'region','aria-label':'Full command'},command),entry={key,command};
+    const choose=fn=>()=>{entry.close();fn();};
+    entry.close=openSheet('Review command',close=>[
+      h('div',{class:'approval-tag'},h('span',{},'Approval required'),Number.isFinite(item.expires_at)?countdown(item):null),
+      h('h2',{},words.title),words.why?h('p',{class:'approval-why'},words.why):null,payload,
+      h('div',{class:'actions'},button('Approve once',choose(approve),'primary'),button('Deny',choose(deny),'secondary'),button('Close',()=>close(),'quiet'))],
+      ()=>{if(reader===entry)reader=null;},payload);
+    reader=entry;
+  }
+  // Focus stays inside a sheet and returns to the control that opened it.
+  function openSheet(label,nodes,closed,focus) {
+    const previous=doc.activeElement,shell=root.querySelector('.app-shell');let open=true;
+    const close=(restore=true)=>{
+      if(!open)return;open=false;overlay.remove();shell?.removeAttribute('inert');closed?.();
+      if(restore && previous?.isConnected)previous.focus({preventScroll:true});
+    };
+    const dialog=h('section',{class:'dialog sheet',role:'dialog','aria-modal':'true','aria-label':label},...nodes(close)),overlay=h('div',{class:'dialog-overlay sheet-overlay'},dialog);
+    overlay.addEventListener('click',event=>{if(event.target===overlay)close();});
+    overlay.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){event.preventDefault();close();}
+      if(event.key==='Tab'){const controls=[...dialog.querySelectorAll('button,[tabindex="0"]')].filter(node=>!node.disabled),first=controls[0],last=controls.at(-1);
+        if(event.shiftKey && doc.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey && doc.activeElement===last){event.preventDefault();first.focus();}}
+    });
+    shell?.setAttribute('inert','');root.append(overlay);(focus || dialog.querySelector('button'))?.focus({preventScroll:true});return close;
+  }
   function renameSession(session) {
     const version=routeVersion,owner=state.user?.id,previous=doc.activeElement,connection=headerState;
     const current=()=>version===routeVersion && owner===state.user?.id && state.session===session && overlay.isConnected;
@@ -3973,5 +4159,5 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     catch(error) { if(destroyed || version!==routeVersion)return;state.user = null; showAuth(); if (error.status !== 401) inform(errorMessage(error),true); }
   }
   await start();
-  return {state,start,destroy(){destroyed=true;win.removeEventListener('popstate',onBack);routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
+  return {state,start,destroy(){destroyed=true;win.clearInterval(leftTimer);reader?.close(false);closeDetails?.(false);win.removeEventListener('popstate',onBack);routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
 }

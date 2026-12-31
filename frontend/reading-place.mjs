@@ -9,7 +9,7 @@ export function holdPlace(messages) {
   for(let depth=0;depth<6 && nodes.length;depth++){
     const node=[...nodes].find(node=>{
       const box=node.getBoundingClientRect();
-      return box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.turn-fold,.live-activity-heading,.message-author');
+      return box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.turn-fold,.turn-kinds,.live-activity-heading,.message-author');
     });
     if(!node)break;
     const top=node.getBoundingClientRect().top;marks.unshift({node,top});

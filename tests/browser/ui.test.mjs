@@ -1078,7 +1078,7 @@ test('native private context is hidden and tool history is collapsed instead of 
   assert.match(doc.body.textContent,/Progress/);assert.match(doc.body.textContent,/Your answer/);
   assert.ok(doc.querySelector('.tool-preview'));
   assert.ok(doc.querySelector('details.tool-activity .tool-rows'),'tool disclosure contains actual status rows');
-  click(doc,'Rename session');await tick();
+  click(doc,'Session details');click(doc,'Rename session');await tick();
   assert.ok(doc.querySelector('input[name="title"]'));
 });
 

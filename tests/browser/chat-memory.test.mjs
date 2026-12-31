@@ -110,7 +110,7 @@ test('a chat that is gone or refused shows no old content',async()=>{
 test('signing out, an expired session, another account and deletion forget the view',async()=>{
   const opened=async h=>{await h.open();await h.ready();},hidden=async h=>{const release=h.pause();await h.open();assert.equal(h.saved(),null);assert.ok(h.$('.loading'));release();};
   let h=await app();try{ // sign out from the open chat, then the same account again
-    await opened(h);h.$('[data-view=settings]').click();await waitFor(()=>h.button('Sign out'));h.button('Sign out').click();await waitFor(()=>!h.$('.app-shell'));
+    await opened(h);await h.leave();h.button('Settings').click();await waitFor(()=>h.button('Sign out'));h.button('Sign out').click();await waitFor(()=>!h.$('.app-shell'));
     await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
   }finally{h.end();}
   h=await app();try{ // expired while the chat is open

@@ -1,5 +1,6 @@
 // A finished turn reads as one line and an answer. Steps are marked, never
 // moved: background results and approvals are placed against the same nodes.
+import {stepKinds} from './plain-words.mjs';
 const STEPS='.tool-activity:not([hidden]),.activity-summary,.assistant-message[data-turn-step]';
 const DONE=new Set(['completed','done']);
 
@@ -50,6 +51,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
       || nodes.indexOf(answer)<nodes.lastIndexOf(steps.at(-1)) || steps.some(node=>node.querySelector('.tool-preview[data-status=running]')))return null;
     return {steps,answer};
   }
+  const rowsOf=steps=>steps.flatMap(node=>[...node.querySelectorAll('.tool-preview')]);
   function label({owner,run},{steps,answer}) {
     let time=workedFor(run.started,run.finished);
     if(!time && run.started==null){
@@ -58,8 +60,8 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
       const times=[start,...steps.map(at).filter(Number.isFinite),end];
       if(end-start>=1 && times.every((value,i)=>!i || value>=times[i-1]))time=workedFor(start,end);
     }
-    const failed=steps.flatMap(node=>[...node.querySelectorAll('.tool-preview')]).filter(row=>['failed','mixed'].includes(row.dataset.status)).length;
-    return `${time?`Worked for ${time}`:'Finished steps'}${failed?` · ${failed} step${failed===1?'':'s'} failed`:''}`;
+    const count=rowsOf(steps).length,words=`${count} step${count===1?'':'s'}`;
+    return time?`Worked for ${time}${count?` · ${words}`:''}`:count?`Finished ${words}`:'Finished steps';
   }
   function reading(steps,following) {
     const selection=win.getSelection(),range=selection && !selection.isCollapsed && selection.rangeCount?selection.getRangeAt(0):null,view=messages.getBoundingClientRect();
@@ -70,7 +72,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
     });
   }
   const show=fold=>{
-    fold.button.setAttribute('aria-expanded',String(fold.open));
+    fold.button.setAttribute('aria-expanded',String(fold.open));fold.kinds.hidden=!fold.open || !fold.kinds.textContent;
     for(const node of fold.steps){node.toggleAttribute('data-step-folded',!fold.open);node.toggleAttribute('data-step-open',fold.open);}
   };
   const clear=nodes=>{for(const node of nodes){node.removeAttribute('data-step-folded');node.removeAttribute('data-step-open');}};
@@ -85,14 +87,15 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
   };
   const schedule=()=>{if(!disposed && !frame && [...folds.values()].some(fold=>fold.open))frame=win.requestAnimationFrame?.(stick) || 0;};
   function create(turn) {
-    const name=doc.createElement('span'),button=doc.createElement('button'),bar=doc.createElement('div'),fold={bar,button,name,steps:[],open:false};
+    const name=doc.createElement('span'),button=doc.createElement('button'),bar=doc.createElement('div'),kinds=doc.createElement('p'),fold={bar,button,name,kinds,steps:[],open:false};
+    kinds.className='turn-kinds';kinds.hidden=true;
     button.type='button';button.append(disclosure(),name);bar.className='turn-fold';bar.append(button);
     button.addEventListener('click',()=>{
       if(!current())return;
       const top=bar.getBoundingClientRect().top;fold.open=!fold.open;show(fold);stick();
       messages.scrollTop+=bar.getBoundingClientRect().top-top;
     });
-    if(turn.live){turn.owner.querySelector(':scope > .message-author').after(bar);turn.owner.querySelector(':scope > .live-activity-heading').hidden=true;}
+    if(turn.live){turn.owner.querySelector(':scope > .message-author').after(bar,kinds);turn.owner.querySelector(':scope > .live-activity-heading').hidden=true;}
     return fold;
   }
   function refresh({older=null,following=true}={}) {
@@ -104,13 +107,15 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
         fold=create(turn);folds.set(turn.owner,fold);
         fold.open=wants(turn.owner) || (older?done.steps.some(node=>!older.has(node)):!!turn.live && reading(done.steps,following));
       }
-      if(!turn.live && !fold.bar.isConnected)done.steps[0].before(fold.bar);
+      if(!turn.live && !fold.bar.isConnected)done.steps[0].before(fold.bar,fold.kinds);
       clear(fold.steps.filter(node=>!done.steps.includes(node)));fold.steps=done.steps;
       const next=label(turn,done);if(fold.name.textContent!==next)fold.name.textContent=next;
+      const kinds=stepKinds(rowsOf(done.steps).map(row=>({name:row.querySelector('.tool-name')?.textContent || '',status:row.dataset.status}))).join(' · ');
+      if(fold.kinds.textContent!==kinds)fold.kinds.textContent=kinds;
       show(fold);
     }
     for(const [owner,fold] of folds)if(!kept.has(owner)){
-      clear(fold.steps);fold.bar.remove();folds.delete(owner);
+      clear(fold.steps);fold.bar.remove();fold.kinds.remove();folds.delete(owner);
       const heading=owner.querySelector(':scope > .live-activity-heading');if(heading)heading.hidden=false;
     }
     stick();
@@ -118,7 +123,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
   // Holds the reader's place against the first thing on screen until released.
   function hold() {
     const view=messages.getBoundingClientRect(),anchor=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children]:[node]).find(node=>{
-      const box=node.getBoundingClientRect();return box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.live-activity-heading,.turn-fold');});
+      const box=node.getBoundingClientRect();return box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.live-activity-heading,.turn-fold,.turn-kinds');});
     const top=anchor?.getBoundingClientRect().top;
     return ()=>{if(anchor?.getClientRects().length)messages.scrollTop+=anchor.getBoundingClientRect().top-top;};
   }

@@ -170,7 +170,7 @@ test('a chat that continues in a newer session says so and never switches by its
 test('a reply that arrives after leaving, or an expired session, changes nothing else',async()=>{
   const h=await open();try{
     let release;h.server.hold=new Promise(resolve=>{release=resolve;});h.server.rows.push(row(3,'user','Too late'));h.checks.shift().fn();await tick();
-    h.doc.querySelector('[data-view=inbox]').click();await tick();h.server.hold=null;release();await tick();await tick();assert.doesNotMatch(h.doc.body.textContent,/Too late/);
+    h.doc.querySelector('[data-view=scheduled]').click();await tick();h.server.hold=null;release();await tick();await tick();assert.doesNotMatch(h.doc.body.textContent,/Too late/);
   }finally{h.end();}
 });
 

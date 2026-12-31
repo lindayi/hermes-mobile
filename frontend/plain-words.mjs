@@ -98,3 +98,34 @@ export function sessionLine(session,now=Date.now()) {
   const lead=status==='failed'?'Failed':status==='unknown' && session.run?.id?'Status unavailable':facts.unread===true?'New answer':'';
   return {state:lead==='New answer'?'unread':lead?'problem':'idle',lead,rest:[age(session.updated_at,now),from].filter(Boolean)};
 }
+
+// Time left for a decision. A far date is a date, not a countdown.
+export function timeLeft(expires,now=Date.now()) {
+  if(!Number.isFinite(expires))return '';
+  const seconds=Math.max(0,Math.ceil(expires-now/1000));
+  if(seconds>3600)return `Expires ${new Date(expires*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}`;
+  return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')} left`;
+}
+
+// What the finished steps were. A count of calls, never a claim about different files.
+const KINDS=[
+  [/^terminal$/,'Ran 1 command',n=>`Ran ${n} commands`],
+  [/^execute_code$/,'Ran 1 script',n=>`Ran ${n} scripts`],
+  [/^read_file$/,'Read 1 file',n=>`Read files ${n} times`],
+  [/^(write_file|patch)$/,'Changed 1 file',n=>`Changed files ${n} times`],
+  [/^search_files$/,'Searched files once',n=>`Searched files ${n} times`],
+  [/^web_search$/,'Searched the web once',n=>`Searched the web ${n} times`],
+  [/^(web_extract|browser_[a-z_]+)$/,'Used the web once',n=>`Used the web ${n} times`],
+  [/^(delegate_task|Subagent result)$/,'Used subagents once',n=>`Used subagents ${n} times`],
+];
+export function stepKinds(rows) {
+  const counts=KINDS.map(()=>0);let other=0,failed=0;
+  for(const {name,status} of rows){
+    const at=KINDS.findIndex(([rule])=>rule.test(name));if(at<0)other++;else counts[at]++;
+    if(status==='failed' || status==='mixed')failed++;
+  }
+  const words=counts.flatMap((n,i)=>n?[n===1?KINDS[i][1]:KINDS[i][2](n)]:[]);
+  if(other)words.push(`${other} other step${other===1?'':'s'}`);
+  if(failed)words.push(`${failed} step${failed===1?'':'s'} did not work`);
+  return words;
+}
