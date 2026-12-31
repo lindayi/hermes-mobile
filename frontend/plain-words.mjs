@@ -129,3 +129,12 @@ export function stepKinds(rows) {
   if(failed)words.push(`${failed} step${failed===1?'':'s'} did not work`);
   return words;
 }
+
+// The short name of a model, for a small label. A name with another form stays as it is.
+export function modelName(id) {
+  const words=text=>text.split('-').filter(Boolean).map(word=>word[0].toUpperCase()+word.slice(1)),text=String(id ?? '');
+  const claude=/^claude-([a-z]+)-(\d{1,2})(?:[.-](\d{1,2}))?((?:-[a-z]+)*)$/.exec(text);
+  if(claude)return [...words(claude[1]),claude[3]===undefined?claude[2]:`${claude[2]}.${claude[3]}`,...words(claude[4])].join(' ');
+  const other=/^(gpt|gemini)-(\d+(?:\.\d+)?)((?:-[a-z]+)*)$/.exec(text);
+  return other?[other[1]==='gpt'?`GPT-${other[2]}`:`Gemini ${other[2]}`,...words(other[3])].join(' '):text;
+}

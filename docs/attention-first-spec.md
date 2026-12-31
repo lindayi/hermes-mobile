@@ -80,6 +80,8 @@ arguments, results or private text are added.
    The source shows only when it is not this app.
 3. The list updates while it is visible. An update does not move the reader, close
    an open row, or take focus.
+4. Each day is one block under its own heading. The heading has the size of a title
+   and more weight. A line separates the sessions in a block. A dot marks a new answer.
 
 ### Approvals and questions
 
@@ -96,7 +98,10 @@ arguments, results or private text are added.
 ### Chat
 
 1. The header has back, the title on up to two lines, New chat and details. Model
-   and context are in details. The empty message box is one row.
+   and context are in details. The empty message box is one row: plus, text, the
+   short model name and a round send button. In use, the text is on top and plus,
+   model, effort and send are below it. The native lists keep the full model names.
+   Send is strong only when there is something to send.
 2. A finished turn shows "Worked for 6m 12s" and the number of steps. It opens to a
    count for each kind of step, then to the full list. Failed steps are counted
    inside. A failed run says so outside the fold, in red.

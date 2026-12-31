@@ -61,15 +61,9 @@
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 .editor-overlay{padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
 .editor-dialog{display:flex;flex-direction:column;gap:12px;width:min(100%,900px);height:100%;max-height:100%;min-height:0;background:var(--surface);padding:16px;border:1px solid var(--border);border-radius:var(--card)}
-.model-control-button .model-label{min-width:0;overflow:hidden;text-overflow:ellipsis}.model-control-button svg{flex:none}
-.model-control-button{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:44px;max-width:min(48vw,220px);height:44px;padding:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--s);text-align:left}
-select.model-control-button{display:block;appearance:auto;min-width:44px;min-height:44px;padding:8px 18px 8px 6px;font-size:max(16px,var(--m));text-overflow:ellipsis;border:1px solid var(--border);background-color:var(--surface);color:var(--text)}
-select.model-control-button:not(.reasoning-control){flex:0 1 30vw;width:min(30vw,160px);max-width:min(30vw,160px)}
-select.model-control-button.reasoning-control{flex:0 1 24vw;width:min(24vw,120px);max-width:min(24vw,120px)}
 .editor-dialog h2{font-size:var(--xl);margin:0;flex:none}.editor-dialog textarea{flex:1;min-height:0;resize:none}.editor-dialog button{align-self:flex-end;flex:none;min-height:44px}
 .editor-overlay{height:100dvh;align-items:stretch}.technical-strip{flex:none;font-size:var(--s);color:var(--muted);overflow-wrap:anywhere}.technical-summary{min-height:44px;display:flex;align-items:center;cursor:pointer;line-height:1.35}.technical-strip p{margin:0 0 6px}.approval-notice{flex:none;padding:8px 12px;background:var(--tint);border-radius:var(--r);font-size:var(--s)}.session-run-status{flex:none;margin-left:auto;font-size:var(--m)}.composer-bottom .send{margin-left:auto}
 .confirmation-copy{white-space:pre-wrap;overflow-wrap:anywhere}
-@media(max-width:359px){.composer-bottom{gap:4px}select.model-control-button:not(.reasoning-control){flex-basis:27vw;width:27vw;max-width:27vw}select.model-control-button.reasoning-control{flex-basis:22vw;width:22vw;max-width:22vw}}
 .pending-deletion-id{overflow-wrap:anywhere}
 .session-entry{position:relative;overflow:hidden;border-bottom:1px solid var(--border)}.session-entry .session-row{position:relative;z-index:1;width:100%;min-width:0;border-bottom:0;touch-action:pan-y;background:var(--bg);transform:translate3d(0,0,0);transition:transform 240ms cubic-bezier(.2,.7,.2,1);user-select:none;-webkit-user-select:none}.session-entry.swipe-dragging .session-row{will-change:transform}.session-delete{position:absolute;right:0;top:0;bottom:0;width:76px;min-height:44px;background:#b3261e;color:#fff;border-radius:var(--r);padding:8px;font-size:var(--m)}.session-delete[aria-hidden=true]{pointer-events:none}.session-delete:hover{background:#8e2429}
 /* Accessible in the tab/VoiceOver order without persistent row chrome. */
@@ -159,8 +153,7 @@ select.model-control-button.reasoning-control{flex:0 1 24vw;width:min(24vw,120px
 @media(max-width:759px){
  [data-keyboard=open] .bottom-nav,[data-keyboard=open] .steering-help{display:none}
  [data-keyboard=open] .content.conversation{padding-bottom:4px}
- [data-keyboard=open] .composer{padding:6px 10px}
- [data-keyboard=open] .composer textarea{min-height:48px;max-height:min(90px,calc(var(--app-viewport-height,100dvh)*.22))}
+ [data-keyboard=open] .composer textarea{max-height:min(90px,calc(var(--app-viewport-height,100dvh)*.22))}
 }
 
 .tool-preview{display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:2px 7px;min-width:0;max-width:100%;font-size:var(--s);line-height:1.4;color:var(--muted);margin:4px 0;padding:3px 0}
@@ -295,18 +288,6 @@ button{font-size:var(--m)}
 /* The hidden author name stays inside its message, so it cannot stretch the page. */
 .message-author,.conversation-head{position:relative}
 .message-author{margin-bottom:4px;min-height:0}.user-message .message-author{margin-bottom:0}
-/* The empty message box is one row. Older browsers keep two text rows. */
-@supports(field-sizing:content){.composer textarea{field-sizing:content;min-height:44px}}
-.composer textarea{padding:10px 4px;line-height:1.4}
-.composer[data-row]{display:flex;flex-wrap:wrap;align-items:center;gap:0;padding:4px}
-.composer[data-row]>*{order:1;flex:1 0 100%}
-.composer[data-row]>.composer-editor{order:0;flex:1 1 0;min-width:0;padding-left:6px;grid-template-columns:minmax(0,1fr)}
-.composer[data-row]>.composer-bottom{order:0;flex:none;gap:0}
-.composer[data-row] select.model-control-button:not(.reasoning-control){flex:none;width:92px;max-width:92px;padding:8px 0 8px 4px;border-color:transparent;background-color:transparent;color:var(--muted)}
-/* On a very narrow phone the model shows when typing starts. */
-@media(max-width:359px){.composer[data-row] select.model-control-button{display:none}}
-.composer[data-row] :is(.composer-editor>button,.reasoning-control){display:none}
-.composer[data-row] textarea{min-height:44px;height:44px;padding-inline:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .approval-card .actions .primary{flex:1 1 auto;padding-inline:12px}.approval-card .actions .secondary{flex:0 1 auto;min-width:88px}
 /* The feedback line keeps its place, so a refresh never moves the rows. */
 .session-results>.list-feedback{min-height:1.5em}.session-results .session-group:first-child{margin-top:0}
@@ -314,7 +295,6 @@ button{font-size:var(--m)}
 .tool-activity>summary{border-radius:calc(var(--r) - 1px)}
 /* A 320 px screen has room for the words only. */
 @media(min-width:375px){.inbox-heading button:not(.icon-button){padding-inline:10px}}
-.send{border-radius:var(--r)}
 .approval-notice{padding:6px 12px;border-radius:var(--r);background:var(--wait-bg);color:var(--wait);font-size:var(--s)}
 
 /* Red in a chat means one thing: the run failed. */
@@ -334,3 +314,33 @@ button{font-size:var(--m)}
 /* A connection or failure word goes under the title, so it never takes the title's width. */
 .conversation-title{flex-direction:column;align-items:flex-start;justify-content:center;gap:0}.conversation-title h1{max-width:100%}.conversation-title .conversation-status{margin:0;max-width:100%;text-align:left}
 .conversation-head{height:auto;min-height:calc(56px + env(safe-area-inset-top));padding-top:calc(4px + env(safe-area-inset-top));padding-bottom:4px}
+
+/* The message box. Empty: plus, text, model and send share one row. In use: the text is on top, the controls below it. */
+.composer{position:relative;padding:5px 3px 3px;border:1px solid var(--edge);border-radius:26px;background:var(--surface)}
+.composer:focus-within{border-color:var(--focus);box-shadow:0 0 0 .5px var(--focus)}
+.composer-editor{gap:0;padding-left:13px}
+.composer textarea{field-sizing:content;min-height:44px;padding:10px 0;line-height:1.4}.composer textarea::placeholder{color:var(--muted);opacity:1}
+.composer>:is(.photo-tray,.photo-status,.steering-help,.steering-status,.steering-retries){margin-inline:13px}
+.composer-bottom{gap:0;justify-content:flex-start}.composer .icon-button{flex:none;width:44px;height:44px;padding:0;border-radius:var(--round)}
+.composer .send{flex:none;border-radius:var(--round)}
+/* A round button still takes a tap in its corners. */
+.composer :is(.send,.icon-button){position:relative}.composer :is(.send,.icon-button)::before{content:"";position:absolute;inset:0}
+.composer:not([data-ready]) .send{background:var(--sand);color:var(--muted)}
+.pick{position:relative;display:inline-flex;align-items:center;gap:2px;flex:0 1 auto;min-width:44px;height:44px;padding:0 8px;border-radius:var(--round);font-size:var(--s);color:var(--muted);white-space:nowrap}.pick[hidden]{display:none}.pick[data-locked]{opacity:.45}
+.pick>span{min-width:0;overflow:hidden;text-overflow:ellipsis}.pick>svg{flex:none;width:14px;height:14px}.pick:focus-within{outline:2px solid var(--focus);outline-offset:-2px}
+.pick>select{position:absolute;inset:0;width:100%;height:100%;min-height:44px;margin:0;padding:0;opacity:0;font-size:16px;cursor:pointer}
+.composer[data-row]{display:flex;flex-wrap:wrap;align-items:center;padding:3px}
+.composer[data-row]>*{order:4;flex:1 0 calc(100% - 26px)}
+.composer[data-row]>.composer-editor{order:1;flex:1 1 0;min-width:0;padding:0 0 0 4px;grid-template-columns:minmax(0,1fr)}
+.composer[data-row]>.composer-bottom{display:contents}.composer[data-row] .pick{order:2;max-width:40%}.composer[data-row] .send{order:3;margin:0}
+.composer[data-row] :is(.composer-editor>button,.effort){display:none}
+.composer[data-row] textarea{height:44px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* On a very narrow phone the model shows when typing starts. */
+@media(max-width:359px){.composer[data-row] .pick{display:none}}
+/* Each day is one block under its own heading, and a line separates its sessions. */
+.session-group{margin-top:0}.session-group:not([hidden])~.session-group{margin-top:26px}.session-group>h2{margin:0 0 8px;font-size:var(--l);font-weight:600;letter-spacing:-.01em;line-height:1.3;color:var(--text)}
+.session-rows{overflow:hidden;border:1px solid var(--border);border-radius:var(--card);background:var(--surface)}
+/* The first line that shows hides under the edge, also when the sessions before it are hidden. */
+.session-rows>*{isolation:isolate;margin-top:-1px;border:0;border-top:1px solid var(--edge);border-radius:0}
+.session-rows .session-row{padding:11px 14px;background:var(--surface)}.session-rows .session-row:focus-visible{outline-offset:-3px}.session-rows .session-delete{border-radius:0}
+.session-row[data-unread=true] .session-lead::before{content:"";display:inline-block;width:7px;height:7px;margin:0 6px 1px 0;border-radius:50%;background:var(--text)}
