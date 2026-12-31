@@ -11,7 +11,7 @@ All need the same user, profile, session ownership and deletion checks as
 | Route | Body |
 | --- | --- |
 | `GET /sessions/{sid}/queue` | optional `?key=` with an `idempotency_key` |
-| `POST /sessions/{sid}/queue` | `input`, `idempotency_key`, and `selection` or `default_model` if known |
+| `POST /sessions/{sid}/queue` | `input`, `idempotency_key`, and `selection`, `default_model` or both if known |
 | `PATCH /sessions/{sid}/queue/{item}` | `input`, `revision`, optional `selection` and `default_model` |
 | `DELETE /sessions/{sid}/queue/{item}` | `revision` |
 | `POST /sessions/{sid}/queue/{item}/next` | `revision` |
@@ -44,8 +44,14 @@ has none. It stays available after the message started, for at least 30 days.
    default. It is checked after the chat has loaded, and the request names it, so
    a later change of the default cannot switch it. If it is no longer valid, or
    the default has changed, the queue pauses. Only saving the item again accepts
-   another model. An edit cannot remove the model without naming another. A model
-   that was not known when the item was queued cannot be checked or named.
+   another model. An edit cannot remove the model without naming another.
+   If the request names no model, the server reads the default itself and keeps it
+   with the item. If it cannot read one, it refuses with 422 and the text stays in
+   the browser. `default_model` beside a `selection` with the same model says that only
+   the effort was chosen: the item is still for the default, which is checked again.
+   The exception is an account without model controls (every member, and an owner
+   whose app does not use the private listener). It sees no model and can choose none,
+   so its items name none and run on the default of the moment they start.
 5. Capacity, a deployment, an open deletion or an unreachable Hermes only delay
    an item. They never fail it.
 6. A disabled account never starts an item. Disabling waits while a start is being

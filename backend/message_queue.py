@@ -251,8 +251,9 @@ class MessageQueue:
                 raise RunConflict('Idempotency key already used for another queued message')
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
-    def add(self, user, session_id, text, key, selection=None, default_model=None):
-        saved, default = _dumps(selection), _dumps(default_model)
+    def add(self, user, session_id, text, key, selection=None, default_model=None, *, read_default=None):
+        """read_default is the default the server found for a request that names no model."""
+        saved, default = _dumps(selection), _dumps(default_model or read_default)
         digest = self._digest(user, session_id, text, selection, default_model)
         now = time.time()
         with closing(self.journal.connect()) as c, c:

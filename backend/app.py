@@ -736,16 +736,21 @@ def create_app(settings=None, *, gateway_client=None):
             raise IntegrationUnavailable('Verified native session deletion is unavailable')
         return await deletion.reconcile(user,sid,runtime_for(user).gateway)
 
+    def has_model_controls(user):
+        """Whether this account can ever read and choose models. Says nothing about right now."""
+        client=runtime_for(user).gateway
+        return (user['role']=='owner' and user['profile']=='default'
+                and Path(catalog.profiles['default'])==MODEL_OWNER_HOME
+                and isinstance(client,GatewayClient)
+                and str(client.client.base_url).rstrip('/')=='http://127.0.0.1:18642')
+
     @app.get(BASE+'/sessions/{sid}/model-options')
     async def model_options(sid:str,user=Depends(ready_user)):
         journal.require_session(user['id'],user['profile'],sid)
         catalog.messages(user['profile'],sid,limit=1)
         from .model_controls import options, UNAVAILABLE, standalone_owner_verified
         client=runtime_for(user).gateway
-        if (user['role']!='owner' or user['profile']!='default'
-                or Path(catalog.profiles['default'])!=MODEL_OWNER_HOME
-                or not isinstance(client,GatewayClient)
-                or str(client.client.base_url).rstrip('/')!='http://127.0.0.1:18642'):
+        if not has_model_controls(user):
             return dict(UNAVAILABLE)
         if not await asyncio.to_thread(standalone_owner_verified):
             return dict(UNAVAILABLE)
@@ -928,6 +933,7 @@ def create_app(settings=None, *, gateway_client=None):
     for runtime in runtimes.values():
         # Queued messages start without a request, so they need all of these.
         runtime.model_options=model_options
+        runtime.has_model_controls=has_model_controls
         runtime.queue_user=queue_user
         runtime.queue_authority=queue_authority
 

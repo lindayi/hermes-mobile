@@ -813,7 +813,7 @@ async def test_a_refused_start_does_not_make_other_chats_judge_old_runs_again(be
         await until(lambda: bench.rows("SELECT seen_run FROM message_queues WHERE session_id='other'")[0]['seen_run'] == run)
         raise NativeRunRejected('refused')
     bench.gateway.sending = refuse
-    await bench.queue('two')
+    await bench.queue('two', selection={'model': 'slow', 'provider': 'maker'})
     await until(lambda: (bench.view()['paused'] or {}).get('code') == 'refused')
     assert bench.view('other')['paused']['code'] == 'model', 'the failure before Resume counted already'
 
@@ -1006,6 +1006,99 @@ async def test_a_default_that_changes_late_is_never_used_silently(bench, moment)
             assert bench.gateway.starts[1][1:] == ('two', fast), 'the message runs on the model it was queued with'
     finally:
         await bench.close()
+
+
+def current_default(name, available=True):
+    """The same two models, one of them the default. The list can also be out of reach."""
+    async def options(sid, user):
+        if not available:
+            return {'available': False, 'models': [], 'default': None}
+        return {'available': True, 'default': name and {'model': name, 'provider': 'maker'}, 'models': [
+            {'id': model, 'provider': 'maker', 'reasoning_efforts': ['low']} for model in ('fast', 'slow')]}
+    return options
+
+
+@live
+async def test_a_message_that_names_no_model_keeps_the_default_of_that_moment(bench):
+    fast = {'model': 'fast', 'provider': 'maker'}
+    bench.runtime.model_options = current_default('fast')
+    await bench.send('first')
+    saved = await bench.queue('two')
+    assert saved['items'][0]['default_model'] == fast and saved['items'][0]['selection'] is None
+    bench.runtime.model_options = current_default('slow')
+    # The same request again is still the same request, whatever the default is now.
+    assert (await bench.queue('two'))['items'] == saved['items']
+    await bench.gateway.finish(1)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'default')
+    assert bench.gateway.texts == ['first'] and bench.texts() == ['two']
+    bench.runtime.model_options = current_default('fast')
+    await bench.runtime.queue_resume(USER, 'chat')
+    await until(lambda: len(bench.gateway.starts) == 2)
+    assert bench.gateway.starts[1][1:] == ('two', fast)
+
+
+@pytest.mark.parametrize('trouble', ['closed list', 'no answer', 'no default'])
+@pytest.mark.asyncio
+async def test_a_default_that_cannot_be_read_is_refused_and_a_named_model_still_works(bench, trouble):
+    async def silent(sid, user):
+        raise IntegrationUnavailable('Hermes is not reachable')
+    try:
+        await bench.send('first')
+        bench.runtime.model_options = (silent if trouble == 'no answer' else current_default(None)
+                                       if trouble == 'no default' else current_default('fast', available=False))
+        with pytest.raises(ValueError, match='default model is unavailable'):
+            await bench.queue('two')
+        assert bench.texts() == []
+        if trouble == 'no default':
+            assert (await bench.queue('two', selection={'model': 'fast', 'provider': 'maker'}))['items'][0]['input'] == 'two'
+    finally:
+        await bench.close()
+
+
+@live
+async def test_an_account_without_model_controls_can_queue(bench):
+    bench.runtime.model_options = current_default('fast', available=False)
+    bench.runtime.has_model_controls = lambda user: False
+    await bench.send('first')
+    item = (await bench.queue('two'))['items'][0]
+    assert item['selection'] is None and item['default_model'] is None
+    await bench.gateway.finish(1)
+    await until(lambda: len(bench.gateway.starts) == 2)
+    assert bench.gateway.starts[1][1:] == ('two', {})
+
+
+@live
+async def test_only_an_effort_was_chosen_so_a_changed_default_still_pauses(bench):
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    chosen = {**fast, 'reasoning_effort': 'low'}
+    bench.runtime.model_options = current_default('fast')
+    await bench.send('first')
+    view = await bench.queue('two', selection=chosen, default_model=fast)
+    await bench.queue('three', selection=chosen, default_model=fast)
+    assert view['items'][0]['selection'] == chosen and view['items'][0]['default_model'] == fast
+    await bench.gateway.finish(1)
+    await until(lambda: len(bench.gateway.starts) == 2)
+    assert bench.gateway.starts[1][1:] == ('two', chosen)
+    bench.runtime.model_options = current_default('slow')
+    await bench.gateway.finish(2)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'default')
+    assert bench.gateway.texts == ['first', 'two']
+    item = bench.view()['items'][0]
+    await bench.runtime.queue_edit(USER, 'chat', item['id'], {
+        'input': 'three', 'revision': item['revision'], 'selection': {**slow, 'reasoning_effort': 'low'}, 'default_model': slow})
+    await until(lambda: len(bench.gateway.starts) == 3)
+    assert bench.gateway.starts[2][1:] == ('three', {**slow, 'reasoning_effort': 'low'})
+
+
+@live
+async def test_a_default_beside_a_choice_must_be_the_same_model_with_an_effort(bench):
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    bench.runtime.model_options = current_default('fast')
+    await bench.send('first')
+    for selection in (fast, {**slow, 'reasoning_effort': 'low'}, 'low'):
+        with pytest.raises(ValueError, match='Invalid'):
+            await bench.queue('two', selection=selection, default_model=fast)
+    assert bench.texts() == []
 
 
 @live

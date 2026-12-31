@@ -97,6 +97,8 @@ class Orchestrator:
         self.queue_user = lambda user_id: {'id': user_id, 'profile': self.profile}
         # And this with one that keeps the row from changing while it is open.
         self.queue_authority = lambda user_id: nullcontext(self.queue_user(user_id))
+        # And this with whether the account can ever choose a model.
+        self.has_model_controls = lambda user: hasattr(self, 'model_options')
         with closing(journal.connect()) as c, c:
             c.execute('''CREATE TABLE IF NOT EXISTS orchestration_approvals(
                 id TEXT PRIMARY KEY, run_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -156,7 +158,7 @@ class Orchestrator:
             raise ModelChoiceUnavailable('Reasoning effort is unavailable for this model')
 
     async def _check_default(self, user, session_id, default_model):
-        """A queued message without a choice still means the default the user saw."""
+        """A queued message without a chosen model still means the default the user saw."""
         if default_model is None:
             return
         if not hasattr(self,'model_options'):
@@ -166,6 +168,18 @@ class Orchestrator:
             raise ModelOptionsUnavailable('Model selection is unavailable')
         if choices.get('default') != default_model:
             raise DefaultModelChanged('The default model shown here has changed and is unavailable. Check the model, then try again.')
+
+    async def _read_default(self, user, session_id):
+        """The default for a queued message that names no model. None only without model controls."""
+        if not self.has_model_controls(user):
+            return None
+        try:
+            choices=await self.model_options(session_id,user)
+        except IntegrationUnavailable:
+            choices={}
+        if not choices.get('available') or not choices.get('default'):
+            raise ModelOptionsUnavailable('The default model is unavailable for a check right now. Choose a model, or try again later.')
+        return choices['default']
 
     async def submit(self, user, body, *, queue_item=None):
         limits = {'session_id': 200, 'input': 100000, 'idempotency_key': 128}
@@ -344,11 +358,13 @@ class Orchestrator:
                 raise ValueError('Invalid queue request')
         if 'revision' in body and type(body['revision']) is not int:
             raise ValueError('Invalid queue request')
-        default = body.get('default_model')
+        default, selection = body.get('default_model'), Orchestrator._selection(body.get('selection'))
         if default is not None and (
                 not isinstance(default, dict) or set(default) != {'model', 'provider'}
                 or any(not isinstance(value, str) or not value or len(value) > 200 for value in default.values())
-                or body.get('selection') is not None or 'revision' in body and 'selection' not in body):
+                # Beside a choice it says that only the effort was chosen.
+                or selection is not None and selection != {**default, 'reasoning_effort': selection.get('reasoning_effort')}
+                or 'revision' in body and 'selection' not in body):
             raise ValueError('Invalid queue request')
 
     def queue_view(self, user, session_id, key=None):
@@ -364,7 +380,8 @@ class Orchestrator:
         self.gateway.require_execution()
         await self._check_selection(user, session_id, selection)
         await self._check_default(user, session_id, default)
-        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default)
+        found = await self._read_default(user, session_id) if selection is None and default is None else None
+        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default, read_default=found)
         self._queue_wake.set()
         return view
 

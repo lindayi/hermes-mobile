@@ -220,9 +220,10 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
     return {...{model: model.id, provider: model.provider},
       ...(appliedEffort ? {reasoning_effort: appliedEffort} : {})};
   }
-  // The default on screen, when nothing else is chosen. A message that waits keeps it.
+  // The default on screen, while no model is chosen. A message that waits keeps it,
+  // also beside a chosen effort: it is still a message for the default model.
   function shownDefault() {
-    if (!current() || appliedModel || appliedEffort || !defaultModel) return null;
+    if (!current() || appliedModel || !defaultModel) return null;
     return {model: defaultModel.id, provider: defaultModel.provider};
   }
   const canSubmit = () => current() && !pendingSaved;

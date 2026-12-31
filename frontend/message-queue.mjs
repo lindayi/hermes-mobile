@@ -13,7 +13,7 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     const node=button(content,()=>void change(run),'quiet',{'aria-label':name,title:label,'data-queue-action':action});
     node.addEventListener('mousedown',event=>event.preventDefault());node.disabled=busy;return node;
   };
-  const modelLabel=item=>item.selection?[item.selection.model,item.selection.reasoning_effort].filter(Boolean).join(' · '):item.default_model?`Default — ${item.default_model.model}`:'';
+  const modelLabel=item=>{const named=item.selection || item.default_model;return named?`${item.default_model?'Default — ':''}${[named.model,named.reasoning_effort].filter(Boolean).join(' · ')}`:'';};
   const row=(item,index)=>{
     const starting=item.state==='sending',number=index+1,url=`${path}/${encodeURIComponent(item.id)}`;
     const detail=starting?'Starting…':modelLabel(item);

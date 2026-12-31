@@ -32,7 +32,7 @@ function server({run=running,steering=true}={}) {
     s.posts.push([`${method} ${match[1] || ''}${match[2] || ''}`,body]);
     if(match[1]==='resume'){s.paused=null;s.revision++;return s.view();}
     if(!match[1]){
-      if(!s.items.some(item=>item.idempotency_key===body.idempotency_key)){s.items.push({id:`q${++s.number}`,input:body.input,selection:body.selection || null,idempotency_key:body.idempotency_key,revision:1,state:'queued',created_at:1});s.receipts[body.idempotency_key]='queued';s.revision++;}
+      if(!s.items.some(item=>item.idempotency_key===body.idempotency_key)){s.items.push({id:`q${++s.number}`,input:body.input,selection:body.selection || null,default_model:body.default_model || null,idempotency_key:body.idempotency_key,revision:1,state:'queued',created_at:1});s.receipts[body.idempotency_key]='queued';s.revision++;}
       if(s.lose){s.lose=false;throw new Error('Response lost');}
       return s.view();
     }
@@ -197,6 +197,25 @@ test('the default model on screen goes with a message, and a changed default is 
     name='slow';s.items[0].default_model={model:'fast',provider:'maker'};s.paused={code:'default',reason:'Paused because the default model has changed.',item_id:'q1'};s.revision++;await h.focus();
     h.click('Edit queued message 1');assert.equal(h.named('Save').disabled,true);await tick();assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/default model was fast.*model selected now: Default — slow/);
     h.click('Save');await tick();assert.deepEqual(s.posts.at(-1),['PATCH q1',{input:'Two',revision:1,selection:null,default_model:{model:'slow',provider:'maker'}}]);
+  }finally{h.end();}
+});
+
+test('a message with only another effort still counts as one for the default model',async()=>{
+  const s=server();s.models={...catalog('fast'),models:['fast','slow'].map(id=>({id,provider:'maker',label:id,reasoning_efforts:['low','high']}))};const h=await open(s);
+  const pick=(name,value)=>{const field=h.doc.querySelector(name);assert.ok(field);field.value=value;field.dispatchEvent(new h.win.Event('change',{bubbles:true}));};
+  const effort='.reasoning-control',model='.model-control-button:not(.reasoning-control)',fast={model:'fast',provider:'maker'};
+  try{
+    pick(effort,'low');await h.queue('Two');
+    assert.deepEqual(s.posts.at(-1)[1],{input:'Two',idempotency_key:s.posts.at(-1)[1].idempotency_key,selection:{...fast,reasoning_effort:'low'},default_model:fast});
+    assert.match(h.panel().querySelector('li').textContent,/Default — fast · low/);
+    // The default changes. Accepting the new one keeps the chosen effort.
+    s.models.default={model:'slow',provider:'maker'};s.paused={code:'default',reason:'Paused because the default model has changed.',item_id:'q1'};s.revision++;await h.focus();
+    h.click('Edit queued message 1');await tick();assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/default model was fast.*Default — slow · low/);
+    h.click('Save');await tick();const slow={model:'slow',provider:'maker'};
+    assert.deepEqual(s.posts.at(-1),['PATCH q1',{input:'Two',revision:1,selection:{...slow,reasoning_effort:'low'},default_model:slow}]);
+    // A model that was chosen by name is not the default, even if it is the same one.
+    const option=[...h.doc.querySelector(model).options].find(node=>node.textContent==='slow (maker)');pick(model,option.value);pick(effort,'low');await h.queue('Three');
+    assert.deepEqual(s.posts.at(-1)[1].selection,{...slow,reasoning_effort:'low'});assert.equal('default_model' in s.posts.at(-1)[1],false);
   }finally{h.end();}
 });
 

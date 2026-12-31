@@ -205,6 +205,31 @@ def test_a_restarted_app_sends_the_next_item_with_its_saved_model(tmp_path, monk
     assert len(posts) == 1
 
 
+@pytest.mark.parametrize('account,reply', [('without', 201), ('ready', 201), ('unreadable', 422), ('unreachable', 422)])
+def test_a_message_without_a_model_needs_a_default_that_can_be_checked(tmp_path, monkeypatch, account, reply):
+    from backend import app as app_module, model_controls
+    from backend.hermes_client import IntegrationUnavailable
+    fast = {'model': 'fast', 'provider': 'maker'}
+    async def options(client):
+        if account == 'unreachable':
+            raise IntegrationUnavailable('Hermes API unavailable or rejected this operation')
+        if account == 'unreadable':
+            return dict(model_controls.UNAVAILABLE)
+        return {'available': True, 'default': fast, 'models': [{'id': 'fast', 'provider': 'maker', 'reasoning_efforts': []}]}
+    monkeypatch.setattr(model_controls, 'options', options)
+    monkeypatch.setattr(model_controls, 'standalone_owner_verified', lambda: True)
+    if account != 'without':
+        monkeypatch.setattr(app_module, 'MODEL_OWNER_HOME', tmp_path / 'home')
+    with environment(tmp_path, upstream([])) as (app, client, _, _, _):
+        app.state.gateway.client.base_url = httpx.URL('http://127.0.0.1:18642')
+        answer = add(client, 'one')
+        assert answer.status_code == reply
+        items = client.get(QUEUE).json()['items']
+        assert [item['default_model'] for item in items] == {'without': [None], 'ready': [fast]}.get(account, [])
+        if reply == 422:
+            assert 'default model is unavailable' in answer.json()['detail']
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('refuse', [False, True])
 async def test_the_client_asks_last_and_sends_nothing_when_refused(refuse):

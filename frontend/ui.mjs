@@ -2918,7 +2918,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(attempt?.input!==input){
         if(!modelControls.canSubmit()){queueSaid('Saved model choice could not be checked. Reload before queueing.');return;}
         const selection=modelControls.selection(),shown=modelControls.shownDefault();
-        attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:shown?{default_model:shown}:{})};
+        attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:{}),...(shown?{default_model:shown}:{})};
       }
       // The same key goes with every try of the same text, also after a reload. Without
       // a stored key a lost reply could not be told from a new message.
