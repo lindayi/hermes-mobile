@@ -1322,6 +1322,20 @@ test('generated long approval details are keyboard-scrollable before decision',{
  assert.equal(calls.filter(call=>call.p.endsWith('/decision')).length,0,'keyboard review does not decide');
 }));
 
+test('a command that wraps past six lines at the real width is approved only from the reader',{timeout:30000},()=>fixture(async({page,control,calls,mount})=>{
+ // Six source lines of 38 characters: short by any fixed count, too long on a narrow phone.
+ const command=Array.from({length:6},(_,index)=>`echo ${index} `.padEnd(38,'x')).join('\n');
+ const item=approvalRecord({command});control.approvals=[item];control.approvalDetail=item;
+ await page.setViewportSize({width:800,height:844});await mount(page);
+ await page.getByRole('button',{name:'First conversation',exact:true}).click();
+ const card=page.locator('.approval-card'),approve=card.getByRole('button',{name:'Approve once',exact:true}),review=card.getByRole('button',{name:'Review command',exact:true});
+ await approve.waitFor();assert.equal(await review.count(),0,'all of it shows on a wide screen');
+ await page.setViewportSize({width:320,height:844});await review.waitFor();assert.equal(await approve.count(),0,'a narrow screen wraps it');
+ await page.setViewportSize({width:800,height:844});await approve.waitFor();
+ await page.evaluate(()=>{document.documentElement.style.fontSize='40px';});await review.waitFor();assert.equal(await approve.count(),0,'large text wraps it');
+ assert.equal(calls.filter(call=>call.p.endsWith('/decision')||call.p.startsWith('/auth/verify')).length,0);
+}));
+
 test('manual older-history loading repositions an already rendered approval card',{timeout:30000},()=>fixture(async({page,control,calls})=>{
  control.approvals=[approvalRecord()];control.realHistory=approvalHistory();
  let release;control.requestReadPath='history';control.requestReadHold=new Promise(resolve=>release=resolve);
@@ -2438,8 +2452,9 @@ test('approval controls retain pending and card-scoped errors across focus refre
  await mount(page,'?notification=notice-target');await page.getByRole('button',{name:'Approve once'}).waitFor();
  await page.waitForTimeout(100);
  const preview=page.locator('.review-payload');
- await preview.evaluate(node=>{node.style.width='10px';node.style.height='8px';node.style.overflow='auto';node.scrollTop=8;});
- const previewScroll=await preview.evaluate(node=>node.scrollTop);
+ // Sideways, because a command that is cut off in height is approved only from the reader.
+ await preview.evaluate(node=>{node.style.width='60px';node.style.whiteSpace='pre';node.style.overflow='auto';node.scrollLeft=8;});
+ const previewScroll=await preview.evaluate(node=>node.scrollLeft);assert.equal(previewScroll,8);
  const approve=page.getByRole('button',{name:'Approve once'}),cardElement=await page.locator('.approval-card').elementHandle();
  await holdPasskey(page);
  await approve.focus();
@@ -2450,7 +2465,7 @@ test('approval controls retain pending and card-scoped errors across focus refre
  await page.evaluate(()=>dispatchEvent(new Event('focus')));await page.waitForTimeout(80);
  const focusAfterRefresh=await cardElement.evaluate(node=>({connected:node.isConnected,active:document.activeElement===node}));
  assert.ok(focusAfterRefresh.connected && focusAfterRefresh.active,`an unchanged refresh preserves keyboard focus: ${JSON.stringify(focusAfterRefresh)}`);
- assert.equal(await preview.evaluate(node=>node.scrollTop),previewScroll,'an unchanged refresh preserves preview scroll');
+ assert.equal(await preview.evaluate(node=>node.scrollLeft),previewScroll,'an unchanged refresh preserves preview scroll');
  assert.equal(await page.getByRole('button',{name:'Approve once'}).isDisabled(),true,'focus refresh must not enable duplicate approval while passkey is pending');
  await page.evaluate(()=>cancelPasskey());
  await page.locator('.approval-card').getByText(/Passkey request cancelled or not allowed/).waitFor();

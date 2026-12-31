@@ -116,3 +116,11 @@ test('no later rule drops the iPhone safe area from the chat header or the botto
   assert.match(last('.conversation-head',/^(min-)?height:(?!auto)/),/safe-area-inset-top/);
   assert.match(last('.bottom-nav',/^padding(-bottom|-block)?:/),/safe-area-inset-bottom/);
 });
+
+test('the time left comes back when the passkey check is cancelled',async()=>{
+  const h=await open({approvals:[approval()],snapshot:waiting});try{
+    await waitFor(h.card,'card shows');assert.match(h.card().textContent,/\d:\d\d left/);
+    h.named('Approve once',h.card()).click();await waitFor(()=>h.named('Approve once',h.card())?.disabled===false && h.card().querySelector('[role=alert]').textContent,'the check ends');
+    assert.match(h.card().textContent,/\d:\d\d left/);assert.deepEqual(h.posts().filter(([,path])=>path.endsWith('/decision')),[]);
+  }finally{h.end();}
+});

@@ -1,6 +1,7 @@
 """What the session list says about finished and running work; synthetic runs only."""
 from contextlib import closing
 import json
+import sqlite3
 
 from fastapi.testclient import TestClient
 import pytest
@@ -147,3 +148,34 @@ def test_deleting_a_session_removes_its_mark(deletion_app):  # noqa: F811
     assert client.request('DELETE', BASE + '/sessions/cli-1', json={'confirm': True}).status_code == 200
     with closing(journal.connect()) as c:
         assert [row['session_id'] for row in c.execute('SELECT session_id FROM session_seen')] == ['wa-1']
+
+
+def test_sessions_that_need_the_owner_or_run_come_before_newer_pages(tmp_path):
+    app, home = setup(tmp_path)
+    with closing(sqlite3.connect(home / 'state.db')) as db, db:
+        db.executemany('INSERT INTO sessions(id,title,source,started_at,last_activity_at) VALUES(?,?,?,?,?)',
+                       [(f'n{i:02}', f'Newer {i}', 'api_server', 10_000 + i, 10_000 + i) for i in range(35)]
+                       + [(name, name, 'api_server', at, at) for name, at in (('asks', 50), ('works', 60), ('over', 70))])
+    with TestClient(app, base_url=ORIGIN) as client:
+        client.headers['Origin'] = ORIGIN
+        enroll(client)
+        with app.state.auth.store.transaction() as db:
+            uid = db.execute('SELECT id FROM users').fetchone()['id']
+        journal = app.state.journal
+        for name, status in (('asks', 'waiting_for_approval'), ('works', 'running'), ('over', 'running')):
+            run, _ = journal.submit(uid, 'default', name, 'private', name)
+            journal.set_upstream(uid, run['id'], 'up-' + name)
+            if status != 'running':
+                journal.finish(uid, run['id'], status)
+            if name == 'over':
+                journal.finish(uid, run['id'], 'completed', output='done')
+        journal.submit('someone-else', 'default', 'n03', 'private', 'theirs')
+
+        def page(offset, query=''):
+            return client.get(f'{BASE}/sessions?limit=30&offset={offset}{query}').json()
+        first, second = page(0), page(30)
+        ids = [item['id'] for item in first['items'] + second['items']]
+        assert ids[:4] == ['asks', 'works', 'n34', 'n33'], 'finished work and other accounts change nothing'
+        assert len(ids) == len(set(ids)) == first['total'], 'no session is lost or repeated between pages'
+        assert ids.index('over') >= 30
+        assert [item['id'] for item in page(0, '&q=Newer')['items']][:2] == ['n34', 'n33'], 'a search still filters'

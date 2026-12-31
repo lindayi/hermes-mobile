@@ -139,8 +139,8 @@ test('generated root routes share the calm design and retain their controls', {t
     if(width<760)await navigation.tap();else await navigation.click();
     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px ${theme} ${heading} has no horizontal overflow`);
-    if(label==='Scheduled')assert.equal(await page.getByRole('button',{name:'Mark all read',exact:true}).isVisible(),true);
-    if(label==='Scheduled')assert.equal(await page.getByRole('button',{name:'New job',exact:true}).isVisible(),true);
+    // The title shows first; results and jobs follow when they have loaded.
+    if(label==='Scheduled')for(const name of ['Mark all read','New job'])await page.getByRole('button',{name,exact:true}).waitFor();
     if(label==='Settings'){
      await page.locator('[data-section=devices]').waitFor();
      assert.equal(await page.locator('.notification-settings').count(),1);

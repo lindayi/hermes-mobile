@@ -17,7 +17,8 @@ class SessionDeletion:
             blocked = [row[0] for row in c.execute(
                 'SELECT session_id FROM session_deletions WHERE user_id=? AND profile=?',
                 (user['id'], user['profile']))]
-        return catalog.sessions(user['profile'], limit, offset, q, kind, excluded_ids=blocked)
+        return catalog.sessions(user['profile'], limit, offset, q, kind, excluded_ids=blocked,
+                                first=self.journal.attention_sessions(user['id'], user['profile']))
 
     def _list_snapshot(self, catalog, user, limit, offset, q, kind):
         """Keep one read-only observer: data_version is connection-local."""

@@ -119,6 +119,15 @@ test('DISCLOSURE-RESIZE-01 already-expanded visible fold survives shrink before 
   assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
 });
+test('DISCLOSURE-RESIZE-01 a reader who scrolls away in the same frame as a resize stays there',{timeout:30000},async()=>{
+ const h=await fixture({extraHistory:true}),{page}=h;
+ try{
+  await expandedToolAtEnd(page,390);
+  const top=await page.evaluate(()=>{const m=document.querySelector('.messages');document.querySelector('.composer textarea').focus();m.scrollTop=m.scrollHeight/2;return m.scrollTop;});
+  await settle(page);await settle(page);
+  assert.equal(await page.locator('.messages').evaluate(el=>Math.round(el.scrollTop)),Math.round(top));assert.deepEqual(h.errors,[]);
+ }finally{await h.close();}
+});
 test('DISCLOSURE-RESIZE-01 never retrieves a fold the reader scrolled away from; account expiry disposes it',{timeout:30000},async()=>{
  const h=await fixture({extraHistory:true}),{page}=h;
  try{

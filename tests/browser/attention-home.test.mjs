@@ -24,6 +24,7 @@ async function open({approvals=[approval()],items=[row('s','waiting_for_approval
     if(path.startsWith('/sessions?'))return {items:server.items,total:server.items.length,deletion_available:true};
     if(path.endsWith('/decision')){server.decisions.push([path,options.body.decision]);return server.decide();}
     if(path==='/approvals')return {items:server.approvals};
+    if(path==='/jobs' && server.jobs)return server.jobs();
     if(path.includes('/messages'))return {items:[],offset:0,total:0,run:null,last_run:null};
     return {items:[]};
   }},win);
@@ -74,5 +75,26 @@ test('the list updates by itself, keeps focus, and waits while a row is open',as
     assert.match(h.row('s').textContent,/New answer/);assert.equal(h.doc.activeElement,h.row('t'));
     h.named('Session actions: Title t').click();h.server.items=[row('s','failed'),row('t','completed')];await h.poll();
     assert.match(h.row('s').textContent,/New answer/,'an open row is not replaced');assert.ok(h.doc.querySelector('.actions-open'));
+  }finally{h.end();}
+});
+
+test('an expired request on the list offers Ask again, which keeps the draft and sends nothing',async()=>{
+  const h=await open({approvals:[approval({expires_at:Date.now()/1000+1.5})]});try{
+    h.doc.querySelector('.approval-from').click();await waitFor(()=>h.doc.querySelector('.composer textarea'),'chat opens');await tick();
+    let box=h.doc.querySelector('.composer textarea');box.value='My draft';box.dispatchEvent(new h.win.Event('input',{bubbles:true}));
+    h.named('Back to chats').click();await waitFor(()=>h.card(),'card shows again');assert.equal(h.named('Ask again'),undefined,'not before it expires');
+    await new Promise(resolve=>setTimeout(resolve,1600));await waitFor(()=>h.named('Ask again',h.card()),'the expired card offers it');
+    assert.deepEqual([...h.card().querySelectorAll('.actions button')].filter(node=>!node.closest('[hidden]')).map(node=>node.textContent),['Ask again']);
+    h.named('Ask again',h.card()).click();await waitFor(()=>h.doc.querySelector('.composer textarea'),'the chat opens');await tick();
+    assert.equal(h.doc.querySelector('.composer textarea').value,'My draft\nThe approval request expired. Please ask me again.');
+    assert.deepEqual(h.server.decisions,[]);assert.equal(h.server.verified,0);
+  }finally{h.end();}
+});
+test('a sign-in that ended is noticed when jobs are tried again',async()=>{
+  const h=await open({approvals:[]});try{
+    h.server.jobs=()=>Promise.reject(Object.assign(new Error('Down'),{status:503}));
+    h.named('Scheduled').click();await waitFor(()=>h.named('Try again'),'jobs can be tried again');
+    h.server.jobs=()=>Promise.reject(Object.assign(new Error('Signed out'),{status:401}));
+    h.named('Try again').click();await waitFor(()=>!h.named('Scheduled'),'the signed-in screen goes');assert.match(h.doc.body.textContent,/session expired/i);
   }finally{h.end();}
 });

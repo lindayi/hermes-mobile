@@ -544,7 +544,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const load=async()=>{
       try{await jobs(version,plans);}
       catch(error){
-        if(version!==routeVersion)return;if(error.status===401)throw error;
+        if(version!==routeVersion)return;if(error.status===401){expiredSession();return;}
         plans.replaceChildren(h('h2',{},'Jobs'),h('p',{class:'inline-error',role:'status'},'Jobs unavailable: ',errorMessage(error)),button('Try again',()=>void load(),'secondary'));
       }
     };
@@ -684,7 +684,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       entry.phase=phase;entry.heading.textContent={pending:'Approval required',busy:'Decision pending',unknown:'Decision status unknown',checking:'Checking this request',ended:'Expired'}[phase];
       entry.left.hidden=phase!=='pending';if(phase!=='pending' && reader?.key===entry.key)reader.close();
       entry.note.textContent=phase==='ended'?'Hermes did not run the command.':phase==='unknown'?'The decision was sent, but its result is not known. Open the chat to check. It is not sent again.':record?.state.error || entry.error;
-      entry.note.hidden=!entry.note.textContent;entry.actions.hidden=!['pending','busy'].includes(phase);
+      entry.note.hidden=!entry.note.textContent;entry.actions.hidden=!['pending','busy'].includes(phase);entry.again.hidden=phase!=='ended';
       for(const control of entry.actions.children)control.disabled=phase!=='pending';
     }
     async function decide(entry,choice) {
@@ -720,16 +720,22 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(current())element.dispatchEvent(new win.CustomEvent('decided'));
     }
     function create(item,key,signature) {
-      const words=approvalWords(item),command=typeof item.command==='string'?item.command:item.action,long=commandLines(command)>6;
+      const words=approvalWords(item),command=typeof item.command==='string'?item.command:item.action;
       const entry={item,key,signature,error:'',timer:null,heading:h('h3',{id:`home-approval-${item.id}`}),note:h('p',{class:'approval-note',role:'status'}),
         left:h('p',{class:'approval-expires'},Number.isFinite(item.expires_at)?countdown(item):null)};
       entry.title=h('span',{});
-      entry.actions=h('div',{class:'actions'},long?button('Review command',()=>openReader({key,item,command,approve:()=>void decide(entry,'once'),deny:()=>void decide(entry,'deny')}),'primary')
-        :button('Approve once',()=>void decide(entry,'once'),'primary'),button('Deny',()=>void decide(entry,'deny'),'secondary'));
-      const pre=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},command);pre.toggleAttribute('data-cut',long);
+      const pre=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},command);
+      entry.actions=h('div',{class:'actions'},approveControl(pre,command,()=>void decide(entry,'once'),()=>openReader({key,item,command,approve:()=>void decide(entry,'once'),deny:()=>void decide(entry,'deny')})),
+        button('Deny',()=>void decide(entry,'deny'),'secondary'));
+      // After the limit, the request can only be asked for again. The words join the draft and nothing is sent.
+      entry.again=h('div',{class:'actions',hidden:true},button('Ask again',()=>{
+        if(!current() || cards.get(key)!==entry)return;
+        setDraft(item.session_id,askedAgain(boxText(item.session_id)));
+        void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));
+      },'secondary'));
       entry.card=h('section',{class:'card approval approval-card home-approval','data-approval-id':item.id,tabindex:'-1','aria-labelledby':`home-approval-${item.id}`},
         button([entry.title],()=>{if(current())void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));},'quiet approval-from'),
-        entry.heading,entry.left,h('p',{class:'approval-title'},words.title),words.why?h('p',{class:'approval-why'},words.why):null,pre,entry.note,entry.actions);
+        entry.heading,entry.left,h('p',{class:'approval-title'},words.title),words.why?h('p',{class:'approval-why'},words.why):null,pre,entry.note,entry.again,entry.actions);
       if(Number.isFinite(item.expires_at))entry.timer=win.setTimeout(()=>{if(current() && cards.get(key)===entry){draw(entry);settle();}},Math.min(2147483647,Math.max(1,Math.ceil(item.expires_at*1000-Date.now()))));
       return entry;
     }
@@ -1907,12 +1913,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const heading=h('h3',{id:`approval-title-${item.id}`});
         const commandText=typeof item.command==='string'?item.command:typeof item.action==='string'?item.action:'';
         const command=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},commandText);command.hidden=!commandText;
-        const words=approvalWords(item),long=commandLines(commandText)>6;command.toggleAttribute('data-cut',long);
+        const words=approvalWords(item);
         const title=h('p',{class:'approval-title'},typeof item.title==='string' && item.title.trim() || (commandText?words.title:''));title.hidden=!title.textContent.trim();
         const why=h('p',{class:'approval-why'},commandText?words.why:'');why.hidden=!why.textContent;
         const ended=h('div',{class:'approval-ended',hidden:true}),askAgain=()=>button('Ask again',()=>{
           if(!current())return;const box=content.querySelector('.composer textarea');if(!box)return;
-          box.value=[box.value.trimEnd(),'The approval request expired. Please ask me again.'].filter(Boolean).join('\n');
+          box.value=askedAgain(box.value);
           box.dispatchEvent(new win.Event('input',{bubbles:true}));box.focus();
         },'secondary');
         if(reader?.key===key && reader.command!==commandText)reader.close();
@@ -2025,12 +2031,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         };
         let approve=null,deny=null;
         if(canDecide){
-          approve=long?button('Review command',()=>openReader({key,item,command:commandText,
-            approve:()=>void approvalCardViews.get(key)?.decide('once'),deny:()=>void approvalCardViews.get(key)?.decide('deny')}),'primary')
-            :button('Approve once',()=>void decide('once'),'primary');
+          approve=approveControl(command,commandText,()=>void decide('once'),()=>openReader({key,item,command:commandText,
+            approve:()=>void approvalCardViews.get(key)?.decide('once'),deny:()=>void approvalCardViews.get(key)?.decide('deny')}));
           deny=button('Deny',()=>void decide('deny'),'secondary');
           decisions.append(approve,deny);
-        }
+        }else fitCommand(command,commandText);
         view={item,heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions,approve,deny,canDecide,decide,ended,askAgain};
         approvalCardViews.set(key,view);
         card.replaceChildren(heading,expires,title,why,command,target,error,itemError,detailsUnavailable,ended,decisions);
@@ -2046,6 +2051,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       view.itemError.hidden=typeof item.error!=='string' || !item.error;
       view.expires.hidden=!Number.isFinite(item.expires_at) || effectiveStatus!=='pending';
       if(view.expires.hidden)view.expires.replaceChildren();
+      else if(!view.expires.childNodes.length)view.expires.append(countdown(item));
       const ran=effectiveStatus!=='expired' || !view.command.textContent;
       if(ran)view.ended.replaceChildren();
       else if(!view.ended.childNodes.length)view.ended.append(h('p',{},'Hermes did not run the command.'),view.askAgain());
@@ -3890,6 +3896,39 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(leftTimer===null)leftTimer=win.setInterval(tickLeft,1000);
     return h('time',{class:'approval-left','data-expires-at':String(item.expires_at)},timeLeft(item.expires_at));
   };
+  const askedAgain=text=>[text.trimEnd(),'The approval request expired. Please ask me again.'].filter(Boolean).join('\n');
+  // A command is long when its card cannot show all of it in 6 lines, at the width and
+  // text size it really has. Only without a layout is that an estimate.
+  const commandViews=new WeakMap(),resizedCommands=new Set();let fitFrame=0;
+  const isLong=(pre,text)=>{
+    const line=pre.getClientRects().length?parseFloat(win.getComputedStyle(pre).lineHeight):NaN;
+    return line>0?Math.round(pre.scrollHeight/line)>6 || pre.scrollHeight>pre.clientHeight+1:commandLines(text)>6;
+  };
+  function fitCommands(nodes) {
+    const cut=nodes.filter(pre=>pre.hasAttribute('data-cut'));
+    // All reads together: a long chat is laid out once here, not once for each card.
+    for(const pre of cut)pre.removeAttribute('data-cut');
+    const long=nodes.map(pre=>isLong(pre,commandViews.get(pre).text));
+    for(const pre of cut)pre.setAttribute('data-cut','');
+    const changed=nodes.map((pre,i)=>[pre,long[i]]).filter(([pre,value])=>pre.hasAttribute('data-cut')!==value);
+    const show=()=>{for(const [pre,value] of changed){pre.toggleAttribute('data-cut',value);commandViews.get(pre).show?.(value);}};
+    const view=changed[0]?.[0].closest('.messages');if(view)keepPlace(view,show);else show();
+    return long;
+  }
+  const commandSizes=win.ResizeObserver?new win.ResizeObserver(entries=>{
+    for(const {target} of entries)resizedCommands.add(target);
+    fitFrame ||= win.requestAnimationFrame(()=>{fitFrame=0;const nodes=[...resizedCommands].filter(pre=>pre.isConnected);resizedCommands.clear();fitCommands(nodes);});
+  }):null;
+  function fitCommand(pre,text,show) {commandViews.set(pre,{text,show});fitCommands([pre]);commandSizes?.observe(pre);}
+  function approveControl(pre,text,approve,review) {
+    const control=button('Approve once',()=>{
+      // Measured again on the press, so a label that is out of date never approves hidden text.
+      const asked=control.textContent,[long]=fitCommands([pre]);
+      if(long || asked!=='Approve once')review();else approve();
+    },'primary');
+    fitCommand(pre,text,long=>{control.textContent=long?'Review command':'Approve once';});
+    return control;
+  }
   // The full command, with the only Approve button that a long command has.
   // It closes when the request behind it changes, so nobody approves other text.
   function openReader({key,item,command,approve,deny}) {
@@ -4226,5 +4265,5 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     catch(error) { if(destroyed || version!==routeVersion)return;state.user = null; showAuth(); if (error.status !== 401) inform(errorMessage(error),true); }
   }
   await start();
-  return {state,start,destroy(){destroyed=true;win.clearInterval(leftTimer);reader?.close(false);closeDetails?.(false);win.removeEventListener('popstate',onBack);routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
+  return {state,start,destroy(){destroyed=true;win.clearInterval(leftTimer);commandSizes?.disconnect();win.cancelAnimationFrame?.(fitFrame);reader?.close(false);closeDetails?.(false);win.removeEventListener('popstate',onBack);routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
 }

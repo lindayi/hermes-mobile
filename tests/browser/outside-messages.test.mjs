@@ -258,7 +258,7 @@ for(const status of ['completed','running'])test(`an earlier message that is acc
 test('an earlier message that is accepted after a newer one has finished gets its answer beside its question',async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
-    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Sessions' || node.textContent.trim()==='Sessions').click();await tick();
     h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
     h.say('Second');await tick();assert.equal(answers.length,2);
     answers[1]({id:'r2',status:'running',created_at:1020});await tick();await h.emit('done',{status:'completed',output:'Answer two',updated_at:1025});
