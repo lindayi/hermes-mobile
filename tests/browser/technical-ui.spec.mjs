@@ -64,16 +64,16 @@ test('technical chat tools, expanded draft, title edit grouping and resolved app
  const browser=await chromium.launch({executablePath:process.env.HERMES_BROWSER||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  try{
   const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'}),page=await context.newPage();page.setDefaultTimeout(5000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
-  const row=page.getByRole('button',{name:'Research fixture',exact:true});await row.waitFor();assert.equal(await row.locator('[aria-label="Running"]').count(),1,'row exposes real running state');
-  await row.click();await page.getByRole('textbox',{name:'Message Hermes',exact:true}).waitFor();await page.getByText('fixture-model',{exact:false}).first().waitFor();
-  const title=await page.locator('.conversation-title h1').boundingBox(),edit=await page.getByRole('button',{name:'Rename session'}).boundingBox(),status=await page.locator('.conversation-status').boundingBox();assert.ok(edit.x-title.x-title.width<=8,'edit attaches to title');assert.ok(status.x-edit.x-edit.width>=12,'edit is visibly separate from status');
+  const row=page.getByRole('button',{name:'Research fixture',exact:true});await row.waitFor();assert.match(await row.innerText(),/Working/,'row exposes real running state');
+  await row.click();await page.getByRole('textbox',{name:'Message Hermes',exact:true}).waitFor();
+  const title=await page.locator('.conversation-title h1').boundingBox(),edit=await page.getByRole('button',{name:'Session details'}).boundingBox();assert.ok(edit.x>=title.x+title.width,'details do not cover the title');
   const compact=page.getByRole('textbox',{name:'Message Hermes',exact:true});await compact.fill('A long research draft\nSecond paragraph');await page.getByRole('button',{name:'Expand editor',exact:true}).click();
   const dialog=page.getByRole('dialog'),editor=dialog.getByRole('textbox');await editor.waitFor();assert.equal(await editor.inputValue(),'A long research draft\nSecond paragraph');
   const box=await editor.boundingBox();assert.ok(box.height>=300,'expanded editor has meaningful writing space');
   await editor.press('End');await editor.press('Enter');await editor.type('Another line');assert.equal(posts,0,'multiline editing never sends');await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.match(await compact.inputValue(),/Another line/);
   await page.getByRole('button',{name:'Expand editor',exact:true}).click();await dialog.getByRole('textbox').fill('Preserved expanded draft');await dialog.getByRole('button',{name:'Done',exact:true}).click();assert.equal(await compact.inputValue(),'Preserved expanded draft');
-  await page.locator('.approval-notice').filter({hasText:'review'}).waitFor();await page.getByRole('button',{name:'Scheduled',exact:true}).click();await page.locator('[data-approval-id="a1"] summary').click();await page.getByRole('button',{name:'Deny',exact:true}).click();await page.getByText('No updates',{exact:true}).waitFor();assert.equal(decisions,1);
-  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:'Research fixture',exact:true}).click();await page.locator('.conversation-status[data-state=running]').waitFor();
+  await page.locator('.approval-notice').filter({hasText:'review'}).waitFor();await page.getByRole('button',{name:'Back to chats',exact:true}).click();await page.getByRole('button',{name:'Scheduled',exact:true}).click();await page.locator('[data-approval-id="a1"] summary').click();await page.getByRole('button',{name:'Deny',exact:true}).click();await page.getByText('No updates',{exact:true}).waitFor();assert.equal(decisions,1);
+  if(await page.getByRole('button',{name:'Back to chats',exact:true}).isVisible())await page.getByRole('button',{name:'Back to chats',exact:true}).click();else await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:'Research fixture',exact:true}).click();await page.locator('.conversation-status[data-state=running]').waitFor();
   assert.doesNotMatch((await page.locator('.notice,.approval-notice').allInnerTexts()).join(' '),/needs your review|requires.*action|action.*required/i,'old approval replay does not resurrect banner');
   assert.equal(await compact.inputValue(),'Preserved expanded draft');
   await page.locator('.live-message .tool-preview[data-status=success]').waitFor({state:'attached'});
@@ -86,10 +86,10 @@ test('technical chat tools, expanded draft, title edit grouping and resolved app
    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await page.setViewportSize({width,height:844});await waitForViewportController(page,{width,height:844});
    // Viewport updates can scroll the transcript between protocol round trips.
    // Compare related rectangles from one layout, not different scroll positions.
-   for(const row of await page.locator('.tool-preview').all()){const {label,detail,box}=await row.evaluate(el=>({label:el.querySelector('.tool-name').getBoundingClientRect().toJSON(),detail:el.querySelector('.tool-summary').getBoundingClientRect().toJSON(),box:el.getBoundingClientRect().toJSON()}));assert.ok(box.width>0 && label.height>0 && detail.height>0,'tool row has a laid-out name and detail');assert.ok(detail.y>=label.y+label.height-1,'detail wraps below name and status, never inline');assert.ok(detail.width>=box.width-24,'detail uses available row width');const expected=theme==='light'?'rgb(40, 115, 69)':'rgb(141, 204, 160)';assert.equal(await row.evaluate(el=>getComputedStyle(el).color),expected,'succeeded tool status uses restrained semantic green');assert.equal(await row.locator('.tool-summary').evaluate(el=>getComputedStyle(el).color),await page.locator('.technical-strip').evaluate(el=>getComputedStyle(el).color),'tool detail remains neutral');assert.equal(await row.evaluate(el=>el.scrollWidth<=el.clientWidth),true,'long tool detail does not overflow');}
+   for(const row of await page.locator('.tool-preview').all()){const {label,detail,box}=await row.evaluate(el=>({label:el.querySelector('.tool-name').getBoundingClientRect().toJSON(),detail:el.querySelector('.tool-summary').getBoundingClientRect().toJSON(),box:el.getBoundingClientRect().toJSON()}));assert.ok(box.width>0 && label.height>0 && detail.height>0,'tool row has a laid-out name and detail');assert.ok(detail.y>=label.y+label.height-1,'detail wraps below name and status, never inline');assert.ok(detail.width>=box.width-24,'detail uses available row width');const expected=theme==='light'?'rgb(93, 97, 102)':'rgb(160, 164, 169)';assert.equal(await row.evaluate(el=>getComputedStyle(el).color),expected,'a succeeded step is quiet');assert.equal(await row.locator('.tool-summary').evaluate(el=>getComputedStyle(el).color),await page.locator('.live-activity-heading').first().evaluate(el=>getComputedStyle(el).color),'tool detail remains neutral');assert.equal(await row.evaluate(el=>el.scrollWidth<=el.clientWidth),true,'long tool detail does not overflow');}
    await mkdir(artifactURL(),{recursive:true});await page.locator('.messages').evaluate(el=>el.scrollTop=0);await page.screenshot({path:fileURLToPath(artifactURL(`restrained-tools-${width}-${theme}.png`))});await page.locator('.messages').evaluate(el=>el.scrollTop=el.scrollHeight);await page.screenshot({path:fileURLToPath(artifactURL(`restrained-live-tools-${width}-${theme}.png`))});
   }
-  assert.doesNotMatch(await page.locator('.technical-strip').textContent(),/unknown|Not available/i);
+  await page.getByRole('button',{name:'Session details',exact:true}).click();assert.match(await page.locator('.session-facts').textContent(),/fixture-model/);assert.doesNotMatch(await page.locator('.session-facts').textContent(),/unknown|Not available/i);await page.keyboard.press('Escape');
   await t.test('viewport readiness rejects a held resize frame and accepts its actual update',async()=>{
    // Hold delivery deterministically: this reproduces the hosted assertion's race
    // without changing viewport values, CSS, or relying on a machine-speed sleep.
@@ -196,7 +196,7 @@ test('generated browser preserves dispatched decisions and fences unknown-run ap
   await page.waitForFunction(()=>document.querySelector('[data-approval-id="a"] h3')?.textContent==='Decision pending');
   for(let i=0;i<100 && decisionPosts!==1;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(decisionPosts,1,'the explicit decision POST is held');
-  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
+  if(await page.getByRole('button',{name:'Back to chats',exact:true}).isVisible())await page.getByRole('button',{name:'Back to chats',exact:true}).click();else await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
   await page.locator('.session-row').waitFor();
   await page.locator('.session-row').click();
   await page.locator('[data-approval-id="a"] h3').filter({hasText:'Decision pending'}).waitFor();
@@ -333,7 +333,7 @@ for(const runSession of ['research','source-alias'])test(`generated browser abor
   assert.ok(detailReads>=2,'post-transition detail reads do not reuse the old in-flight request');
   assert.equal(await card.getByRole('button').count(),0,'unknown status remains non-actionable');
   run.status='waiting_for_approval';
-  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
+  if(await page.getByRole('button',{name:'Back to chats',exact:true}).isVisible())await page.getByRole('button',{name:'Back to chats',exact:true}).click();else await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
   await page.locator('.session-row').click();
   await card.getByRole('button',{name:'Approve once',exact:true}).waitFor();
   assert.equal(await page.locator('[data-approval-id="a"]').count(),1,'re-entry keeps one exact approval card');

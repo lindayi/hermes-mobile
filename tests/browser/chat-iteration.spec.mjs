@@ -48,7 +48,7 @@ test('monochrome navigation, filtered sessions, chronological public activity an
   assert.equal(await page.locator('.session-symbol').count(),0,'no repeated generic icons');
   for(const width of [320,390,1280]){
    await page.setViewportSize({width,height:844});
-   const fb=await filterToggle.boundingBox(),sb=await searchToggle.boundingBox(),nb=await page.getByRole('button',{name:'New chat',exact:true}).boundingBox();assert.ok(Math.abs(fb.y-sb.y)<5&&Math.abs(nb.y-sb.y)<5,'Search, Filter, New share the compact toolbar');assert.ok(sb.width>=44&&sb.height>=44);assert.ok(fb.x>=sb.x+sb.width&&nb.x>=fb.x+fb.width,'Search, Filter, New do not overlap');
+   const fb=await filterToggle.boundingBox(),sb=await searchToggle.boundingBox(),nb=await page.getByRole('button',{name:'Settings',exact:true}).boundingBox();assert.ok(Math.abs(fb.y-sb.y)<5&&Math.abs(nb.y-sb.y)<5,'Search, Filter, Settings share the compact toolbar');assert.ok(sb.width>=44&&sb.height>=44);assert.ok(fb.x>=sb.x+sb.width&&nb.x>=fb.x+fb.width,'Search, Filter, Settings do not overlap');
    await searchToggle.click();const input=page.getByRole('searchbox',{name:'Search sessions'});assert.equal(await input.evaluate(el=>el===document.activeElement),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await input.fill('Human');await input.press('Enter');await page.getByRole('button',{name:'Human fixture',exact:true}).waitFor();assert.equal(await input.inputValue(),'Human');
    await page.getByRole('button',{name:'Close search',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.search')?.hidden);assert.equal(await searchToggle.evaluate(el=>el===document.activeElement),true);
@@ -59,7 +59,7 @@ test('monochrome navigation, filtered sessions, chronological public activity an
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.getByRole('button',{name:'Cron fixture',exact:true}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Verification fixture',exact:true}).count(),0);
-  assert.equal(await page.locator('.nav-icon svg[stroke=\"currentColor\"]').count(),4);
+  assert.equal(await page.locator('.history-toolbar > button svg[stroke=\"currentColor\"]').count(),3);
   await filterToggle.click();await filter.getByRole('button',{name:'Cron',exact:true}).click();await page.getByRole('button',{name:'Cron fixture',exact:true}).waitFor();
   await filterToggle.click();await filter.getByRole('button',{name:'Tests',exact:true}).click();await page.getByRole('button',{name:'Verification fixture',exact:true}).waitFor();
   await page.getByRole('button',{name:'Scheduled',exact:true}).click();await page.locator('[data-inbox-id="cron-result"] summary').click();await page.getByText('Fixture cron result is available without opening its chat.',{exact:true}).waitFor();await page.getByRole('button',{name:'Open session'}).click();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();

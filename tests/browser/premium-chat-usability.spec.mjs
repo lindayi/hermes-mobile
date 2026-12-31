@@ -80,7 +80,7 @@ test('an uncertain message says so and offers a reachable retry',{timeout:60000}
 for(const reducedMotion of ['no-preference','reduce'])test(`the jump button floats above the composer and goes to the latest message (motion: ${reducedMotion})`,{timeout:60000},async t=>{
   const run={id:'r',session_id:'s',status:'running',input:'Go',created_at:200};
   const {page,errors,emit,scroll,wheel,proof}=await phone(t,{snapshot:{items:history,offset:0,total:14,run},reducedMotion});
-  const jump=page.locator('.jump-latest'),layout=()=>page.evaluate(()=>['.messages','.composer','.technical-strip'].map(selector=>{const box=document.querySelector(selector)?.getBoundingClientRect();return box && [box.top,box.height];}));
+  const jump=page.locator('.jump-latest'),layout=()=>page.evaluate(()=>['.messages','.composer'].map(selector=>{const box=document.querySelector(selector)?.getBoundingClientRect();return box && [box.top,box.height];}));
   await page.locator('.live-message').waitFor();assert.equal(await jump.isVisible(),false);
   const before=await layout();await wheel(-900);await jump.waitFor();assert.deepEqual(await layout(),before,'nothing shifts');
   await emit('commentary',{id:'a',text:'A new step',observed_at:201});await emit('delta',{text:'A new answer',observed_at:202});
@@ -130,14 +130,14 @@ test('a finished turn folds into one line that opens, stays reachable and closes
   await page.locator('.live-message').waitFor();await steps(emit);await emit('delta',{text:'The answer',observed_at:260});
   assert.equal(await page.locator('.turn-fold').count(),0,'a running turn is open');
   await emit('done',{status:'completed',output:'The **answer** is ready.',updated_at:263});
-  const line=page.getByRole('button',{name:'Worked for 1m 3s'});await line.waitFor();await page.waitForTimeout(100);
+  const line=page.getByRole('button',{name:/^Worked for 1m 3s/});await line.waitFor();await page.waitForTimeout(100);
   assert.equal(await line.getAttribute('aria-expanded'),'false');assert.ok((await line.boundingBox()).height>=44);
   assert.equal(await page.locator('.live-message .activity-summary:visible,.live-message .tool-activity:visible,.live-activity-heading:visible').count(),0);
   const order=await page.evaluate(()=>['.turn-fold button','.live-message .message-body'].map(selector=>document.querySelector(selector).getBoundingClientRect().top));
   assert.ok(order[0]<order[1]);assert.ok((await scroll()).left<=1,'a reader at the bottom sees the answer');await proof('fold.png');
   const before=await line.evaluate(topOf);await line.click();assert.equal(await line.getAttribute('aria-expanded'),'true');
   assert.equal(Math.round(await line.evaluate(topOf)),Math.round(before),'the line stays under the finger');assert.equal(await page.locator('.live-message .activity-summary:visible').count(),6);
-  await proof('fold-open.png');await wheel(500);
+  await proof('fold-open.png');await wheel(700);
   const view=await page.locator('.messages').evaluate(topOf);assert.ok(Math.abs(await line.evaluate(topOf)-view)<=1,'the open line stays reachable among its steps');
   assert.equal(await line.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));}),true);assert.equal(await page.locator('.jump-latest').getAttribute('aria-label'),'Jump to latest','opened steps are not new messages');await proof('fold-stuck.png');
   await line.click();assert.equal(await line.getAttribute('aria-expanded'),'false');assert.ok(await line.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.top>=b.top-1 && a.bottom<=b.bottom+1;}));

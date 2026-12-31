@@ -291,21 +291,27 @@ button{font-size:var(--m)}
 @media(max-width:759px){.app-shell:has(>.conversation)>.bottom-nav{display:none}.content.conversation{padding-bottom:calc(8px + env(safe-area-inset-bottom))}}
 /* A normal connection needs no words, and Activity already shows the state of a run. */
 .conversation-status:is([data-state=idle],[data-state=queued],[data-state=submitted],[data-state=running],[data-state=waiting_for_approval],[data-state=waiting_for_clarification],[data-state=stopping]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* The hidden author name stays inside its message, so it cannot stretch the page. */
+.message-author,.conversation-head{position:relative}
 .message-author{margin-bottom:4px;min-height:0}.user-message .message-author{margin-bottom:0}
 /* The empty message box is one row. Older browsers keep two text rows. */
 @supports(field-sizing:content){.composer textarea{field-sizing:content;min-height:44px}}
 .composer textarea{padding:10px 4px;line-height:1.4}
-.composer:has(textarea:placeholder-shown){display:flex;flex-wrap:wrap;align-items:center;gap:0;padding:4px}
-.composer:has(textarea:placeholder-shown)>*{order:1;flex:1 0 100%}
-.composer:has(textarea:placeholder-shown)>.composer-editor{order:0;flex:1 1 0;min-width:0;padding-left:6px;grid-template-columns:minmax(0,1fr)}
-.composer:has(textarea:placeholder-shown)>.composer-bottom{order:0;flex:none;gap:0}
-.composer:has(textarea:placeholder-shown) select.model-control-button:not(.reasoning-control){flex:none;width:92px;max-width:92px;padding:8px 0 8px 4px;border-color:transparent;background-color:transparent;color:var(--muted)}
+.composer:not([data-open]):has(textarea:placeholder-shown){display:flex;flex-wrap:wrap;align-items:center;gap:0;padding:4px}
+.composer:not([data-open]):has(textarea:placeholder-shown)>*{order:1;flex:1 0 100%}
+.composer:not([data-open]):has(textarea:placeholder-shown)>.composer-editor{order:0;flex:1 1 0;min-width:0;padding-left:6px;grid-template-columns:minmax(0,1fr)}
+.composer:not([data-open]):has(textarea:placeholder-shown)>.composer-bottom{order:0;flex:none;gap:0}
+.composer:not([data-open]):has(textarea:placeholder-shown) select.model-control-button:not(.reasoning-control){flex:none;width:92px;max-width:92px;padding:8px 0 8px 4px;border-color:transparent;background-color:transparent;color:var(--muted)}
 /* On a very narrow phone the model shows when typing starts. */
-@media(max-width:359px){.composer:has(textarea:placeholder-shown) select.model-control-button{display:none}}
-.composer:has(textarea:placeholder-shown) :is(.composer-editor>button,.reasoning-control){display:none}
-.composer:has(textarea:placeholder-shown) textarea{min-height:44px;height:44px}
+@media(max-width:359px){.composer:not([data-open]):has(textarea:placeholder-shown) select.model-control-button{display:none}}
+.composer:not([data-open]):has(textarea:placeholder-shown) :is(.composer-editor>button,.reasoning-control){display:none}
+.composer:not([data-open]):has(textarea:placeholder-shown) textarea{min-height:44px;height:44px;padding-inline:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .approval-card .actions .primary{flex:1 1 auto;padding-inline:12px}.approval-card .actions .secondary{flex:0 1 auto;min-width:88px}
-.needs+.session-results>.list-feedback:has([aria-hidden=true]){height:0;overflow:hidden}
+/* The feedback line keeps its place, so a refresh never moves the rows. */
+.session-results>.list-feedback{min-height:1.5em}.session-results .session-group:first-child{margin-top:0}
 .field select,.field input,.field textarea{font-weight:400}
 .tool-activity>summary{border-radius:calc(var(--r) - 1px)}
-.inbox-heading button:not(.icon-button){padding-inline:10px}
+/* A 320 px screen has room for the words only. */
+@media(min-width:375px){.inbox-heading button:not(.icon-button){padding-inline:10px}}
+.send{border-radius:var(--r)}
+.approval-notice{padding:6px 12px;border-radius:var(--r);background:var(--wait-bg);color:var(--wait);font-size:var(--s)}

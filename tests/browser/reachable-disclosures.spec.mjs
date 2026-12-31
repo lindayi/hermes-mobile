@@ -250,7 +250,7 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
    await page.getByRole('button',{name:'Back to chats'}).click();
    await page.getByRole('button',{name:'Scheduled',exact:true}).click();
    const toolbar=await page.locator('.inbox-heading button').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}));
-   const heading=await page.locator('.inbox-heading h1').boundingBox();
+   const heading=await page.locator('.inbox-heading h2').boundingBox();
    for(const b of toolbar){assert.ok(Math.abs(b.y-toolbar[0].y)<1,'Inbox buttons retain one row');assert.ok(Math.abs(b.y+b.height/2-heading.y-heading.height/2)<1,'Inbox controls retain title row');assert.ok(b.width>=44 && b.height>=44);}
    for(const selector of ['.inbox-disclosure','.inbox-approval > details']){
     const card=page.locator(selector);await cappedBody(card,card.locator('.inbox-body'),page,`${viewport.width} ${selector}`);
@@ -280,7 +280,7 @@ test('fragmented diagnostics and nested Progress keep a sticky fold bar while sc
   await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();
   for(const viewport of [{width:390,height:844},{width:390,height:500},{width:768,height:600},{width:1024,height:1000}]){
    await page.setViewportSize(viewport);
-   for(const selector of ['.technical-strip','.activity-summary']){
+   for(const selector of ['.activity-summary']){
    const card=page.locator(selector);await open(card,page);
    if(selector==='.activity-summary')await open(card.locator('.tool-activity'),page);
    const size=await card.evaluate(el=>({height:el.getBoundingClientRect().height,summary:el.querySelector('summary').getBoundingClientRect().height,cap:Math.min(240,innerHeight*.32)}));

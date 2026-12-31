@@ -241,7 +241,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(!bar.contains(e.target) || !current())return;
         const session=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});
         if(current())await openSession(session);
-      }),'primary nav-new',{'aria-label':'New chat'}));
+      }),'primary nav-new',{'aria-label':'New chat',hidden:state.user?.status!=='ready'}));
     root.replaceChildren(h('a',{class:'skip-link',href:'#main'},'Skip to content'),h('div',{class:'app-shell'},
       notice,content,nav));
   }
@@ -2061,7 +2061,6 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const summary=count?`${count} approval${count===1?' requires':'s require'} your review.`
         :genericApproval?'An approval needs your review. Open this chat to check its current state.':'';
       approvalNotice.hidden=!count && !genericApproval && !approvalListIncomplete;
-      approvalNotice.classList.toggle('sr-only',Boolean(count) && !approvalListIncomplete);
       approvalNotice.textContent=approvalListIncomplete
         ?`${summary ? `${summary} ` : ''}More than 1,000 approvals are waiting in this chat; some are not shown.`
         :summary;
@@ -2913,6 +2912,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
     const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,send));
+    // An empty box is one row. It opens for typing or a model choice. It closes after a
+    // click outside it, never on the press, so nothing moves under the finger.
+    const openBox=event=>{if(event.target.matches('textarea,select'))composer.dataset.open='true';};
+    const closeBox=event=>{if(!composer.contains(event.target))delete composer.dataset.open;};
+    for(const type of ['focusin','change'])composer.addEventListener(type,openBox);
+    doc.addEventListener('click',closeBox);
+    const beforeBox=stopExtras;stopExtras=()=>{doc.removeEventListener('click',closeBox);beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
       lastTelemetry=data;

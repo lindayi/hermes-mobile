@@ -71,7 +71,7 @@ test('Inbox toolbar shares the title row and is right aligned at mobile and tabl
     if(i)assert.ok(box.x>=boxes[i-1].x+boxes[i-1].width,`${width}px controls do not overlap`);
    }
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px no page overflow`);
-   const heading=await page.locator('.inbox-heading h1').boundingBox();
+   const heading=await page.locator('.inbox-heading h2').boundingBox();
    assert.ok(heading.x+heading.width<=boxes[0].x,`${width}px toolbar sits to the right of title without overlap`);
    assert.ok(Math.abs(heading.y+heading.height/2-(boxes[0].y+boxes[0].height/2))<1,`${width}px title and toolbar share the same centered row`);
    const row=await page.locator('.inbox-heading').boundingBox();
@@ -114,8 +114,8 @@ test('job folds survive route refresh and reload by stable owner/job identity',a
    assert.equal(await folds.count(),2,'each scheduled job has its own native disclosure');
    const first=folds.nth(0),second=folds.nth(1),summary=first.locator('summary');
    assert.equal(await first.evaluate(el=>el.open),false);assert.equal(await second.evaluate(el=>el.open),false);
-   assert.match(await summary.innerText(),/Daily report/);assert.match(await summary.innerText(),/SCHEDULED/);assert.match(await summary.innerText(),/0 9 \* \* \*/);
-   assert.match(await second.locator('summary').innerText(),/Paused script/);assert.match(await second.locator('summary').innerText(),/PAUSED/);assert.match(await second.locator('summary').innerText(),/minutes.*60/);
+   assert.match(await summary.innerText(),/Daily report/);assert.match(await summary.innerText(),/Every day at 9:00/);assert.doesNotMatch(await summary.innerText(),/\* \* \*/);
+   assert.match(await second.locator('summary').innerText(),/Paused script/);assert.match(await second.locator('summary').innerText(),/Paused/);assert.match(await second.locator('summary').innerText(),/Every hour/);
    assert.equal(await first.getByRole('button',{name:'Pause',exact:true}).isVisible(),false);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    const box=await summary.boundingBox();assert.ok(box.height>=44 && box.width>=44);

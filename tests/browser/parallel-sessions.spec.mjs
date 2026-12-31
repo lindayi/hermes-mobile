@@ -144,7 +144,7 @@ async function fixture({steering = false} = {}) {
     await page.goto(url);
     const editor = () => page.getByRole('textbox', {name:'Message Hermes', exact:true});
     const open = async label => {
-      await page.getByRole('navigation', {name:'Main navigation'}).getByRole('button', {name:'Sessions', exact:true}).click();
+      if(await page.getByRole('button',{name:'Back to chats',exact:true}).isVisible())await page.getByRole('button',{name:'Back to chats',exact:true}).click();else await page.getByRole('navigation', {name:'Main navigation'}).getByRole('button', {name:'Sessions', exact:true}).click();
       await page.getByRole('button', {name:`Synthetic parallel ${label}`, exact:true}).click();
       await editor().waitFor();
       await page.getByText(`Synthetic earlier history ${label}.`, {exact:true}).waitFor();

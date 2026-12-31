@@ -62,7 +62,7 @@ async function device(page){
   Object.defineProperty(navigator.serviceWorker,'ready',{configurable:true,value:Promise.resolve({pushManager:{async getSubscription(){return fixturePush.subscribed?subscription:null;},async subscribe(){fixturePush.subscribed=true;return subscription;}}})});
  });
 }
-const settings=async page=>{await device(page);await page.getByRole('button',{name:'Settings',exact:true}).click();};
+const settings=async page=>{await device(page);const back=page.getByRole('button',{name:'Back to chats',exact:true});if(await back.isVisible())await back.click();await page.getByRole('button',{name:'Settings',exact:true}).click();};
 
 const ready=page=>page.getByRole('checkbox',{name:'Hide notification details',exact:true}).waitFor();
 
