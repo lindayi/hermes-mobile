@@ -255,6 +255,19 @@ for(const status of ['completed','running'])test(`an earlier message that is acc
     assert.equal(h.doc.querySelectorAll('.messages .tool-preview').length,1,'with its steps');assert.equal(h.server.posts.length,2);
   }finally{h.end();}
 });
+test('an earlier message that is accepted after a newer one has finished gets its answer beside its question',async()=>{
+  const h=await open(),answers=[];try{
+    h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
+    h.say('Second');await tick();assert.equal(answers.length,2);
+    answers[1]({id:'r2',status:'running',created_at:1020});await tick();await h.emit('done',{status:'completed',output:'Answer two',updated_at:1025});
+    answers[0]({id:'r1',status:'completed',output:'Answer one',created_at:1010,updated_at:1012});await tick();await tick();
+    const order=['First','Answer one','Second','Answer two'];assert.deepEqual(h.texts().slice(2),order);
+    h.server.rows.push(row(10,'user','First',{run_id:'r1'}),row(12,'assistant','Answer one'),row(20,'user','Second',{run_id:'r2'}),row(24,'assistant','Answer two'));await h.focus();await h.focus();
+    assert.deepEqual(h.texts().slice(2),order,'and history changes nothing');assert.equal(h.server.posts.length,2);
+  }finally{h.end();}
+});
 test('a reader below an uncertain message stays in place when history settles it',async()=>{
   const now=Date.now()/1000,h=await open();try{
     h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();

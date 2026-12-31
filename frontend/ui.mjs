@@ -47,7 +47,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   let content, nav, routeVersion = 0, authGeneration=0, destroyed=false;
   let stream = null, cancelTracking=null, headerState=null;
   let stopDisclosureReachability=null;
-  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, currentSends=null, stopPushPresence=null,
+  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, currentSends=null, openingSession=null, stopPushPresence=null,
     approvalHistoryAnchors=null;
   let pushIdentity={client_id:win.crypto.randomUUID(),sequence:0},pushIdentityKey=null,releasePushIdentity=null,pushRequest=null;
   const handledApprovals=new Set(),handledApprovalDetails=new Map(),locallyExpiredApprovals=new Set(),mountedLocallyExpiredApprovals=new Set();
@@ -115,7 +115,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function leaveConversation(){
     keepView?.();keepView=null;
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
-    currentModelSync=null;currentSends=null;closeEditor?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
+    currentModelSync=null;currentSends=null;openingSession=null;closeEditor?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
     for(const [key,record] of approvalDecisionStates)if(record.owner===state.user?.id
         && !record.dispatched && !record.needsFreshAuthority && !record.rejectedUnavailable){
       record.state.pending=false;record.state.decisionStarted=false;
@@ -978,7 +978,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const version = ++routeVersion,owner=state.user?.id;
     const current=()=>!destroyed && version===routeVersion && owner===state.user?.id;
     const resolveTitle=!Object.hasOwn(session,'title');
-    state.view='chats';state.session=session;
+    state.view='chats';state.session=session;openingSession=session.id;
     for(const item of nav.children)item.setAttribute('aria-current',item.dataset.view==='chats'?'page':'false');
     const title=session.title || (resolveTitle?'Session':'Untitled session');
     const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>navigate('chats'),'quiet',{'aria-label':'Back to chats'}),h('div',{class:'conversation-title'},h('h1',{title},title),button(icon('edit'),()=>renameSession(session),'quiet',{'aria-label':'Rename session',disabled:resolveTitle})),h('span',{class:'conversation-status',role:'status','aria-live':'polite'}));
@@ -1384,8 +1384,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // Accepted messages whose turn was not followed here, because a newer one was sent.
     // Their answer shows at once if it is there. History brings the whole turn.
     const behind=new Map();
+    const answered=run=>run.status==='completed' && typeof run.output==='string' && !!run.output.trim();
+    const toEnd=node=>{keepPlace(messages,()=>messages.append(...withReminders(node)));approvalHistoryAnchors=null;};
     const showBehind=(run,node)=>{
-      const answer=run.status==='completed' && typeof run.output==='string' && run.output.trim()
+      const answer=answered(run)
         ?renderMessage({id:`journal:${run.id}:assistant`,role:'assistant',content:run.output,timestamp:run.updated_at,run_id:run.id,session_id:session.id}):null;
       behind.set(run.id,{node,answer});if(!answer)return;
       keepPlace(messages,()=>{withReminders(node).at(-1).after(answer);folds.refresh();});markSeen(run,version);
@@ -1430,11 +1432,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       },
       accepted(attempt,run,draftSent){
         if(draftSent)textarea.value='';
-        const node=settleSent(attempt,run);if(!node)return;
-        const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4);
-        if(liveRun(run))return;
-        if(!later && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
-        else showBehind(run,node);
+        const node=settleSent(attempt,run);if(!node || liveRun(run))return;
+        const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4),passed=overtaken(node);
+        // An answer that is there already belongs beside its question, also when newer turns have finished.
+        if(later || passed && answered(run) || dispatch!==submit || send.disabled){showBehind(run,node);return;}
+        if(passed)toEnd(node);
+        void trackRun({...run,session_id:session.id},messages,composerAction);
       }};
     const approvalNotice=h('div',{class:'approval-notice',role:'status','aria-live':'polite',hidden:true});
     const approvalCards=new Map(),approvalItems=new Map(),approvalFinals=new Map(),approvalCardViews=new Map(),approvalActionStates=new Map(),approvalDetailReads=new Map(),
@@ -2526,7 +2529,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(photo.metadata)photo.metadata.url=photoURL(session.id,photo.metadata.id);
         if(record.state==='returned' && photo.file)photo.previewUrl=previewOf(photo.file);
       }
-      if(record.state!=='sending')selectedPhotos.push(...record.photos);
+      if(!['sending','accepted'].includes(record.state))selectedPhotos.push(...record.photos);
       if(record.state==='returned')sends.delete(record.attempt.idempotency_key);else showSent(record);
     }
     renderPhotoSelection();
@@ -2714,7 +2717,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const draftSent=attempts.get(session.id)?.idempotency_key===sendKey && sameDraft(attempt);
       if(draftSent){drafts.delete(session.id);storage.set(draftKey,null);}
       clearAttempt(session.id,sendKey);
-      if(version!==routeVersion){openView()?.accepted(attempt,run,draftSent);endSend(sendKey);return;}
+      if(version!==routeVersion){
+        const view=openView(),own=open();
+        // The chat is being opened, and its history may have been read before this. It settles the message once it is there.
+        if(!view && own && openingSession===session.id){own.state='accepted';own.run=run;return;}
+        view?.accepted(attempt,run,draftSent);endSend(sendKey);return;
+      }
       syncModelLock();
       const settled=settleSent(attempt,run);endSend(sendKey);
       loadTelemetry();
@@ -2722,10 +2730,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!settled && (savedRun(run) || liveRun(run))){if(finalStates.has(run.status))storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;}
       if(settled && overtaken(settled)){
         // It had already run, so its answer belongs where it stands. A turn that starts now goes to the end.
-        if(run.status==='completed' && typeof run.output==='string' && run.output.trim()){
+        if(answered(run)){
           showBehind(run,settled);storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;
         }
-        keepPlace(messages,()=>messages.append(...withReminders(settled)));approvalHistoryAnchors=null;
+        toEnd(settled);
       }
       await trackRun({...run,session_id:session.id},messages,composerAction);
     }
@@ -3043,6 +3051,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(version===routeVersion)await trackRun(run,messages,composerAction,null,{follow:shouldFollowInitialRestore,finish:finishInitialRestore});
       }catch(error){if(version===routeVersion){if(error.status===401)expiredSession();else inform(errorMessage(error),true);}}}
     }
+    // Accepted while this chat was opening, and not in the history that was read.
+    if(current())for(const {attempt,run} of sendsOf(session.id,'accepted')){currentSends.accepted(attempt,run,false);endSend(attempt.idempotency_key);}
   }
   const finalStates = new Set(['completed','done','failed','cancelled','stopped','unknown']);
   async function trackRun(run,messages,composerAction,replay=null,initialRestore={}) {

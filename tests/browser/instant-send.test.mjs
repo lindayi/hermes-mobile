@@ -150,6 +150,17 @@ test('leaving and reopening during the send shows one message and follows the ac
     assert.equal(h.streams.length,1);assert.equal(h.posts.length,1);assert.equal(h.journal(),null);
   }finally{h.end();}
 });
+for(const status of ['running','completed'])test(`a message accepted as ${status} while the chat is still opening is kept and followed`,async()=>{
+  const reply=deferred(),read=deferred();const h=await open({post:()=>reply.promise});try{
+    h.type('Slow');h.click('Send message');await tick();await h.leave();h.setSnapshot(read.promise);await h.enter();
+    reply.resolve(accepted(h.posts[0],status==='completed'?{status,output:'Its answer',updated_at:105}:{}));await tick();await tick();
+    // The server read this history before it accepted the message.
+    read.resolve({items:[],run:null});await tick();await tick();await tick();
+    assert.deepEqual(h.texts(),['Slow']);assert.equal(h.marker(),null);assert.equal(h.box().value,'');assert.equal(h.journal(),null);assert.equal(h.posts.length,1);
+    if(status==='running')assert.equal(h.streams.filter(stream=>!stream.closed).length,1,'the run is followed');
+    else assert.equal(h.doc.querySelector('.messages').textContent.split('Its answer').length-1,1,'its answer shows once');
+  }finally{h.end();}
+});
 test('a rejection that arrives after reopening removes the message there',async()=>{
   const reply=deferred();const h=await open({post:()=>reply.promise});try{
     h.type('Slow');h.click('Send message');await tick();h.type('Newer');await h.leave();await h.enter();assert.deepEqual(h.texts(),['Slow']);
