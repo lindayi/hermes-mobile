@@ -66,8 +66,11 @@ class SessionDeletion:
         page = self.sessions(catalog, user, limit, offset, q, kind)
         statuses = self.journal.session_statuses(
             user['id'], user['profile'], [item['id'] for item in page['items']])
+        facts = self.journal.session_attention(
+            user['id'], user['profile'], [status['id'] for status in statuses.values()])
         for item in page['items']:
-            item.update(run=statuses[item['id']], run_status=statuses[item['id']]['status'])
+            status = statuses[item['id']]
+            item.update(run=status, run_status=status['status'], attention=facts.get(status['id']))
         pending = self.pending(user)
         if pending:
             page['pending_deletions'] = pending
@@ -115,6 +118,8 @@ class SessionDeletion:
                     aliases.update(related)
                 c.executemany('INSERT OR IGNORE INTO session_deletions VALUES(?,?,?,?,?,?)',
                     [(user['id'], user['profile'], sid, operation_id, 'deleted', time.time()) for sid in aliases])
+                c.executemany('DELETE FROM session_seen WHERE user_id=? AND profile=? AND session_id=?',
+                    [(user['id'], user['profile'], sid) for sid in aliases])
             if state == 'refused':
                 c.execute('DELETE FROM session_deletions WHERE user_id=? AND profile=? AND operation_id=?', params)
             else:

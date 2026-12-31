@@ -2,10 +2,17 @@ import assert from 'node:assert/strict';
 
 // Presence is not a run/steer/stop or history mutation. Exempt only the exact
 // endpoint after checking its entire recorded payload and fixture CSRF token.
+// The seen mark is the same kind of request: it names one finished run, carries
+// no input and changes no work. Exempt only its exact method, path and empty body.
 // Keep every other operation (and its order/object identity) for existing checks.
 export function withoutValidatedPresence(calls) {
  return calls.filter(call=>{
   const path=call.p ?? call.path;
+  if(call.method==='PUT' && /^(?:\/hermes\/app-api)?\/runs\/[A-Za-z0-9_-]{1,128}\/seen$/.test(path)){
+   assert.deepEqual(call.body,{},'the seen mark carries no input');
+   assert.equal(call.csrf,'fixture','the seen mark retains fixture CSRF protection');
+   return false;
+  }
   if(call.method!=='POST' || (path!=='/push/presence' && path!=='/hermes/app-api/push/presence'))return true;
   assertPresenceBody(call.body);
   assert.equal(call.csrf,'fixture','presence retains fixture CSRF protection');
