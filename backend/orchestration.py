@@ -2,6 +2,7 @@
 import asyncio
 import inspect
 import json
+import math
 import time
 import uuid
 import sqlite3
@@ -13,6 +14,28 @@ from .hermes_client import (IntegrationUnavailable, NativeRunNotFound,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
 from .attachments import AttachmentError
 from .photo_policy import PhotoPolicyError, PhotosDisabled
+
+
+APPROVAL_WAIT = 300        # Hermes' own default, for an event that does not state its wait.
+APPROVAL_WAIT_LIMIT = 1800
+
+
+def approval_expiry(event, *, now=None):
+    """When Hermes stops waiting for this decision. A bad value never adds time."""
+    def number(value):
+        if type(value) not in (int, float):
+            return None
+        try:
+            value = float(value)
+        except OverflowError:
+            return None
+        return value if math.isfinite(value) else None
+
+    now = time.time() if now is None else now
+    wait, asked, stated = (number(event.get(key)) for key in ('timeout_s', 'timestamp', 'expires_at'))
+    wait = min(wait, APPROVAL_WAIT_LIMIT) if wait is not None and wait > 0 else APPROVAL_WAIT
+    limit = (now if asked is None else min(asked, now)) + wait
+    return limit if stated is None else min(limit, stated)
 
 
 class ClarificationNotSent(IntegrationUnavailable):
@@ -808,7 +831,7 @@ class Orchestrator:
                 except IntegrationUnavailable:
                     return
                 aid = existing['id']
-                expires = min(float(event.get('expires_at', time.time() + 300)), time.time() + 300)
+                expires = approval_expiry(event)
                 c.execute("UPDATE orchestration_approvals SET action=?,status='pending',expires_at=? WHERE id=? AND status='details_unavailable'",
                           (encoded, expires, aid))
             elif existing:
@@ -817,7 +840,7 @@ class Orchestrator:
                 return
             else:
                 aid = uuid.uuid4().hex
-                expires = min(float(event.get('expires_at', time.time() + 300)), time.time() + 300)
+                expires = approval_expiry(event)
                 c.execute('INSERT INTO orchestration_approvals VALUES(?,?,?,?,?,?)', (aid, run['id'], request_id, encoded, 'pending', expires))
             c.execute("UPDATE runs SET status='waiting_for_approval',updated_at=? WHERE id=? AND status IN ('running','waiting_for_approval')", (time.time(), run['id']))
             c.execute('INSERT INTO approval_notification_intents(approval_id) VALUES(?)', (aid,))
