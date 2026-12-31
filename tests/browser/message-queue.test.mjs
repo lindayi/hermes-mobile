@@ -1,0 +1,189 @@
+// Queued messages in the real UI, with a small synthetic queue server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {mountApp} from '../../frontend/ui.mjs';
+
+const {JSDOM}=createRequire('/usr/local/lib/hermes-agent/package.json')('jsdom');
+const tick=(ms=10)=>new Promise(resolve=>setTimeout(resolve,ms));
+const failure=(status,message='Synthetic refusal')=>Object.assign(new Error(message),{status});
+const running={id:'r1',session_id:'s1',status:'running',input:'First',created_at:100};
+
+// One server for any number of open devices.
+function server({run=running,steering=true}={}) {
+  const s={items:[],paused:null,waiting:null,sent:null,revision:0,run,last:null,history:[],steering,calls:[],posts:[],fail:null,lose:false,number:0};
+  s.view=extra=>({items:s.items.map(item=>({...item})),paused:s.paused,waiting:s.waiting,sent:s.sent,revision:s.revision,limit:20,...extra});
+  s.request=async(path,options={})=>{
+    const method=options.method || 'GET',body=options.body;s.calls.push(`${method} ${path}`);
+    if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
+    if(path.startsWith('/sessions?'))return {items:[{id:'s1',title:'Chat one'}],total:1};
+    if(path.includes('/messages'))return {items:s.history,offset:0,total:s.history.length,run:s.run,last_run:s.run?null:s.last};
+    if(path.endsWith('/controls'))return {steering:s.steering,attempts:[]};
+    if(path.includes('/steer')){s.posts.push(['steer',body]);return {status:'accepted_unconfirmed',...body,id:'g'};}
+    if(path==='/runs'){s.posts.push(['run',body]);return {...running,id:'direct',input:body.input,idempotency_key:body.idempotency_key};}
+    if(path.startsWith('/runs/'))return s.run || s.last;
+    const match=path.match(/^\/sessions\/s1\/queue(?:\/([^/]+))?(?:\/(next))?$/);if(!match)return {items:[]};
+    if(method==='GET')return s.view();
+    if(s.fail){const error=s.fail;s.fail=null;throw error;}
+    s.posts.push([`${method} ${match[1] || ''}${match[2] || ''}`,body]);
+    if(match[1]==='resume'){s.paused=null;s.revision++;return s.view();}
+    if(!match[1]){
+      if(!s.items.some(item=>item.idempotency_key===body.idempotency_key)){s.items.push({id:`q${++s.number}`,input:body.input,selection:body.selection || null,idempotency_key:body.idempotency_key,revision:1,state:'queued',created_at:1});s.revision++;}
+      if(s.lose){s.lose=false;throw new Error('Response lost');}
+      return s.view();
+    }
+    const item=s.items.find(item=>item.id===match[1]);if(!item)throw failure(409,'This message has already started, so it cannot be changed.');
+    if(item.revision!==body.revision)throw failure(409,'This message was changed on another device. Check it and try again.');
+    s.revision++;
+    if(method==='DELETE')s.items.splice(s.items.indexOf(item),1);
+    else if(match[2]){s.items.splice(s.items.indexOf(item),1);s.items.unshift(item);return s.view({notice:'This message is now first. It starts when the current run finishes.'});}
+    else{item.input=body.input;item.revision++;if('selection' in body)item.selection=body.selection;}
+    return s.view();
+  };
+  // What the real server does when a run completes.
+  s.next=()=>{const item=s.items.shift();s.last=s.run;s.run={id:`run-${item.id}`,session_id:'s1',status:'running',input:item.input,created_at:200,idempotency_key:`queue-${item.id}`};s.sent={id:item.id,run_id:s.run.id,idempotency_key:item.idempotency_key};s.revision++;};
+  return s;
+}
+
+async function open(s,{storage={}}={}) {
+  const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,streams=[];
+  win.EventSource=class {constructor(url){this.url=url;this.on={};streams.push(this);}addEventListener(name,fn){this.on[name]=fn;}close(){this.closed=true;}};
+  win.URL.createObjectURL=file=>`blob:${file.name}`;win.URL.revokeObjectURL=()=>{};
+  for(const [key,value] of Object.entries(storage))win.sessionStorage.setItem(key,value);
+  const app=await mountApp(doc,{clear(){},request:(...args)=>s.request(...args)},win);
+  const h={doc,win,streams,
+    named:name=>[...doc.querySelectorAll('button')].find(el=>(el.getAttribute('aria-label') || el.textContent.trim())===name && !el.closest('[hidden]') && !el.hidden) || null,
+    click(name){const el=h.named(name);assert.ok(el,name);assert.equal(el.disabled,false,`${name} is enabled`);el.click();},
+    box:()=>doc.querySelector('textarea[name=message]'),
+    type(text,box=h.box()){box.value=text;box.dispatchEvent(new win.Event('input',{bubbles:true}));},
+    panel:()=>doc.querySelector('.message-queue'),
+    rows:()=>h.panel().hidden?[]:[...h.panel().querySelectorAll('li .queue-text p:first-child')].map(node=>node.textContent),
+    texts:()=>[...doc.querySelectorAll('.messages .user-message .markdown')].map(node=>node.textContent.trim()),
+    status:()=>doc.querySelector('.photo-status').hidden?'':doc.querySelector('.photo-status').textContent,
+    stream:()=>streams.findLast(stream=>stream.url.includes('/runs/')),
+    async queue(text){h.type(text);h.click('Queue message');await tick();},
+    focus:async()=>{win.dispatchEvent(new win.Event('focus'));await tick();},
+    async done(status='completed',output='Answer'){h.stream().on.done({data:JSON.stringify({status,output,updated_at:150}),lastEventId:'9'});await tick();},
+    end(){app.destroy();win.close();}};
+  doc.querySelector('.session-row').click();await tick();await tick();return h;
+}
+const using=(name,options,run)=>test(name,async()=>{const s=server(options),h=await open(s);try{await run(h,s);}finally{h.end();}});
+
+using('Queue is beside Steer only while there is text, and Steer stays the main action',{},async(h,s)=>{
+  assert.equal(h.named('Queue message'),null);assert.ok(h.named('Add photos'));assert.ok(h.named('Stop run'));
+  h.type('A later thought');
+  assert.ok(h.named('Queue message'));assert.equal(h.named('Queue message').textContent,'Queue');
+  assert.equal(h.named('Steer current run').disabled,false);assert.ok(h.named('Stop run'));
+  assert.equal(h.named('Add photos'),null,'it takes the place of the photo button, which guidance cannot use');
+  h.click('Queue message');await tick();
+  assert.deepEqual(h.rows(),['A later thought']);assert.equal(h.box().value,'');assert.equal(h.named('Queue message'),null);assert.ok(h.named('Add photos'));
+  assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);assert.ok(s.posts[0][1].idempotency_key);
+  h.type('Guide it');h.click('Steer current run');await tick();assert.equal(s.posts.at(-1)[0],'steer');assert.equal(h.named('Queue message'),null);
+});
+
+for(const status of ['queued','waiting_for_approval'])using(`Queue is the way to send while a run is ${status}`,{run:{...running,status},steering:false},async(h,s)=>{
+  assert.ok(h.named('Run in progress'));h.type('Afterwards');
+  assert.equal(h.named('Run in progress'),null);assert.ok(h.named('Add photos'));h.click('Queue message');await tick();
+  assert.deepEqual(h.rows(),['Afterwards']);assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);assert.ok(h.named('Run in progress'));
+});
+
+using('an idle chat sends as before',{run:null},async(h,s)=>{
+  h.type('Hello');assert.equal(h.named('Queue message'),null);h.click('Send message');await tick();
+  assert.equal(s.posts[0][0],'run');assert.equal(h.panel().hidden,true);
+});
+
+using('photos stay with their text and are not queued',{run:{...running,status:'waiting_for_approval'},steering:false},async(h,s)=>{
+  const input=h.doc.querySelector('input[type=file]');
+  Object.defineProperty(input,'files',{configurable:true,value:[new h.win.File(['synthetic'],'a.png',{type:'image/png'})]});input.dispatchEvent(new h.win.Event('change'));
+  h.type('Look at this');h.click('Queue message');await tick();
+  assert.match(h.status(),/Photos cannot be queued yet/);assert.equal(h.box().value,'Look at this');assert.equal(h.doc.querySelectorAll('.photo-preview').length,1);assert.equal(s.posts.length,0);
+});
+
+using('a refused message keeps its text, and a lost reply is retried with the same key',{},async(h,s)=>{
+  s.fail=failure(409,'The queue is full. A chat can hold 20 queued messages.');await h.queue('Keep me');
+  assert.equal(h.box().value,'Keep me');assert.match(h.status(),/was not queued.*queue is full/);
+  s.fail=new Error('Network');await h.queue('Keep me');assert.match(h.status(),/Not confirmed/);assert.equal(h.box().value,'Keep me');
+  const key=JSON.parse(h.win.sessionStorage.getItem('hermes:u:queue:s1')).idempotency_key;
+  h.click('Queue message');await tick();assert.equal(s.posts.at(-1)[1].idempotency_key,key);assert.deepEqual(h.rows(),['Keep me']);assert.equal(h.box().value,'');assert.equal(h.status(),'');
+  s.lose=true;await h.queue('Arrived anyway');assert.equal(h.box().value,'Arrived anyway');await h.focus();
+  assert.equal(h.box().value,'','the list shows that it arrived');assert.deepEqual(h.rows(),['Keep me','Arrived anyway']);assert.equal(h.status(),'');
+});
+
+test('after a reload the list is back and a lost reply does not leave a second copy to send',async()=>{
+  const s=server();s.items=[{id:'q1',input:'Waiting',idempotency_key:'k',revision:1,state:'queued'}];s.revision=5;
+  const h=await open(s,{storage:{'hermes:u:queue:s1':JSON.stringify({input:'Waiting',idempotency_key:'k'}),'hermes:u:draft:s1':'Waiting'}});
+  try{assert.deepEqual(h.rows(),['Waiting']);assert.equal(h.box().value,'');assert.equal(h.win.sessionStorage.getItem('hermes:u:queue:s1'),null);assert.equal(h.win.sessionStorage.getItem('hermes:u:draft:s1'),null);}finally{h.end();}
+});
+
+using('Send now moves an item first and says that the run goes on; Remove takes one away',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');h.click('Send now, queued message 2');await tick();
+  assert.deepEqual(h.rows(),['Three','Two']);assert.match(h.panel().querySelector('.queue-note').textContent,/now first.*current run finishes/);
+  assert.equal(s.calls.some(call=>call.includes('/stop')),false);
+  h.click('Remove queued message 1');await tick();assert.deepEqual(h.rows(),['Two']);assert.deepEqual(s.posts.at(-1),['DELETE q2',{revision:1}]);
+  h.click('Remove queued message 1');await tick();assert.equal(h.panel().hidden,true);
+});
+
+using('Edit changes the text in a dialog, and a conflict keeps the words and shows the other version',{},async(h,s)=>{
+  await h.queue('Two');h.click('Edit queued message 1');
+  const box=()=>h.doc.querySelector('.queue-editor textarea');assert.equal(box().value,'Two');assert.equal(h.doc.activeElement,box());assert.equal(h.doc.querySelector('.app-shell').hasAttribute('inert'),true);
+  s.items[0].input='From the laptop';s.items[0].revision=2;s.revision++;
+  h.type('From the phone',box());h.click('Save');await tick();
+  assert.equal(box().value,'From the phone');assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/another device.*It now says: From the laptop/);assert.deepEqual(h.rows(),['From the laptop']);
+  h.click('Save');await tick();assert.equal(box(),null);assert.deepEqual(h.rows(),['From the phone']);assert.equal(h.doc.querySelector('.app-shell').hasAttribute('inert'),false);
+  h.click('Edit queued message 1');s.next();h.type('Too late',box());h.click('Save');await tick();
+  assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/already started/);assert.equal(box().value,'Too late');assert.equal(box().readOnly,true);h.click('Close');assert.equal(box(),null);
+});
+
+using('a pause says why and Resume continues',{run:null},async(h,s)=>{
+  s.items=[{id:'q1',input:'Two',idempotency_key:'k',revision:1,state:'queued'}];s.paused={code:'failed',reason:'Paused because the last run failed.'};s.revision=3;await h.focus();
+  assert.match(h.panel().textContent,/1 queued · Paused because the last run failed\./);
+  h.type('A direct message');assert.ok(h.named('Send message'),'a paused queue does not block sending');assert.equal(h.named('Queue message'),null);
+  h.click('Resume queued messages');await tick();assert.equal(h.named('Resume queued messages'),null);
+  assert.ok(h.named('Queue message'),'the next item is about to start, so this one goes behind it');assert.equal(h.named('Send message'),null);
+});
+
+using('a message whose model is gone is saved with the model selected now, and only after saying so',{},async(h,s)=>{
+  s.items=[{id:'q1',input:'Two',idempotency_key:'k',revision:1,state:'queued',selection:{model:'old',provider:'maker'}}];s.paused={code:'model',reason:'Paused because the model is not available.',item_id:'q1'};s.revision=3;await h.focus();
+  assert.match(h.panel().querySelector('li').textContent,/old/);h.click('Edit queued message 1');
+  assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/old is not available.*model selected now/);h.click('Save');await tick();
+  assert.deepEqual(s.posts.at(-1),['PATCH q1',{input:'Two',revision:1,selection:null}]);
+});
+
+using('an item that starts becomes one message in the chat and is followed',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');assert.deepEqual(h.texts(),['First']);
+  s.history=[{id:1,role:'user',content:'First',run_id:'r1',timestamp:100},{id:2,role:'assistant',content:'Answer',timestamp:149}];s.next();
+  await h.done();await tick(400);
+  assert.deepEqual(h.texts(),['First','Two']);assert.deepEqual(h.rows(),['Three']);assert.equal(h.stream().url.endsWith('/runs/run-q1/events'),true);
+  assert.equal(h.doc.querySelectorAll('.live-message').length,2);await h.focus();await h.focus();assert.deepEqual(h.texts(),['First','Two']);
+  // Both finish while the reader is away: every turn is there once.
+  s.history.push({id:3,role:'user',content:'Two',run_id:'run-q1',timestamp:200},{id:4,role:'assistant',content:'Second answer',timestamp:210});s.next();
+  await h.done('completed','Second answer');await tick(400);
+  assert.deepEqual(h.texts(),['First','Two','Three']);assert.equal(h.panel().hidden,true);
+});
+
+using('turns missed while away are added once, in order',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');s.next();s.next();
+  s.history=[{id:1,role:'user',content:'First',run_id:'r1',timestamp:100},{id:2,role:'assistant',content:'Answer',timestamp:149},{id:3,role:'user',content:'Two',timestamp:200},{id:4,role:'assistant',content:'Second answer',timestamp:210}];
+  await h.done();await tick(400);assert.deepEqual(h.texts(),['First','Two','Three']);
+  assert.equal([...h.doc.querySelectorAll('.messages .assistant-message')].filter(node=>node.textContent.includes('Second answer')).length,1);
+});
+
+test('two open devices agree, and an older reply cannot bring a removed item back',async()=>{
+  const s=server(),a=await open(s),b=await open(s);
+  try{
+    await a.queue('Two');await b.focus();assert.deepEqual(b.rows(),['Two']);
+    const real=s.request;let release;const old=s.view();s.request=async(path,options)=>path.endsWith('/queue') && !options?.method?new Promise(resolve=>{release=()=>resolve(old);}):real(path,options);
+    await a.focus();assert.ok(release,'device A asked before the change');s.request=real;
+    a.click('Remove queued message 1');await tick();assert.equal(a.panel().hidden,true);
+    await b.focus();assert.equal(b.panel().hidden,true);release();await tick();assert.equal(a.panel().hidden,true);
+  }finally{a.end();b.end();}
+});
+
+test('the remembered view of a chat holds no queue to act on',async()=>{
+  const s=server(),h=await open(s);
+  try{
+    await h.queue('Two');h.click('Chats');await tick();const real=s.request;s.request=(path,options)=>path.includes('/s1/')?new Promise(()=>{}):real(path,options);
+    // Opening again shows the remembered view until the server answers.
+    h.doc.querySelector('.session-row').click();await tick();assert.ok(h.doc.querySelector('.saved-view'));assert.equal(h.doc.querySelector('.message-queue'),null);assert.equal(h.named('Queue message'),null);
+  }finally{h.end();}
+});

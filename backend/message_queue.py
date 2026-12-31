@@ -63,8 +63,7 @@ class MessageQueue:
 
     def _same_chat(self, c, profile, session_id):
         """Tell whether an ID belongs to this chat, through compression only."""
-        aliases, _ = self.journal._related_runs(c, profile, session_id)
-        known = {}
+        known, aliases = {}, []
 
         def root(sid):
             if sid not in known:
@@ -75,9 +74,12 @@ class MessageQueue:
             return known[sid]
 
         def same(*ids):
-            ids = [sid for sid in ids if sid]
-            return (any(sid in aliases for sid in ids)
-                    or root(session_id) is not None and any(root(sid) == root(session_id) for sid in ids))
+            ids = {sid for sid in ids if sid}
+            if session_id in ids or root(session_id) is not None and any(root(sid) == root(session_id) for sid in ids):
+                return True
+            if not aliases:     # Reads every run of the chat, so only when it can matter.
+                aliases.append(self.journal._related_runs(c, profile, session_id)[0])
+            return bool(ids & aliases[0])
         return same
 
     def _find(self, c, user, session_id):
@@ -160,13 +162,27 @@ class MessageQueue:
 
     # -- reading -----------------------------------------------------------
 
+    def _last_sent(self, c, queue):
+        """The run of the item sent last, while no later run of this chat exists."""
+        item = c.execute("SELECT id,run_id,request_key FROM message_queue_items WHERE queue_id=? AND state='sent' "
+                         'ORDER BY updated_at DESC,rowid DESC LIMIT 1', (queue['id'],)).fetchone()
+        if item is None:
+            return None
+        later = self._runs(c, queue['profile'], after=item['run_id'])
+        same = self._same_chat(c, queue['profile'], queue['session_id'])
+        if any(same(row['session_id'], row['anchor'], row['canonical']) for row in later):
+            return None
+        return {'id': item['id'], 'run_id': item['run_id'], 'idempotency_key': item['request_key']}
+
     def _view(self, c, user, session_id, queue):
         if queue is None:
-            return dict(items=[], revision=0, limit=LIMIT, paused=None, waiting=None)
+            return dict(items=[], revision=0, limit=LIMIT, paused=None, waiting=None, sent=None)
         items = [dict({key: item[key] for key in ('id', 'input', 'revision', 'state', 'created_at')},
+                      idempotency_key=item['request_key'],
                       selection=json.loads(item['selection']) if item['selection'] else None)
                  for item in self._items(c, queue['id'])]
-        view = dict(items=items, revision=queue['revision'], limit=LIMIT, paused=None, waiting=None)
+        view = dict(items=items, revision=queue['revision'], limit=LIMIT, paused=None, waiting=None,
+                    sent=self._last_sent(c, queue))
         if not items:
             return view
         look = self._look(c, queue)

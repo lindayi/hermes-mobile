@@ -162,6 +162,21 @@ async def test_items_run_once_in_order_after_each_completed_run(bench):
 
 
 @live
+async def test_the_list_names_the_run_of_the_last_item_only_while_it_is_the_latest(bench):
+    await bench.send('first')
+    view = await bench.queue('two')
+    assert view['sent'] is None and view['items'][0]['idempotency_key'] == 'queue-two'
+    await bench.gateway.finish(1)
+    await until(lambda: len(bench.gateway.starts) == 2)
+    sent = bench.view()['sent']
+    assert sent == {'id': view['items'][0]['id'], 'run_id': bench.rows()[1]['id'], 'idempotency_key': 'queue-two'}
+    await bench.gateway.finish(2)
+    await until(lambda: bench.rows()[1]['status'] == 'completed')
+    await bench.send('by hand')
+    assert bench.view()['sent'] is None
+
+
+@live
 async def test_sent_and_removed_items_keep_no_copy_of_the_text(bench):
     await bench.send('first')
     view = await bench.queue('private queued words')

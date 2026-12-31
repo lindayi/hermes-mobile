@@ -10,6 +10,7 @@ import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {messageImages,openImage} from './model-images.mjs';
 import {atBottom,keepPlace} from './reading-place.mjs';
 import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
+import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {BASE} from './api.mjs';
@@ -1223,7 +1224,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // Moving the box into the fresh composer drops focus, so note it first.
     const typing=early && doc.activeElement===textarea?[textarea.selectionStart,textarea.selectionEnd]:null;
     const selectedPhotos=[];
-    let pendingPhotoSubmission=null;
+    let pendingPhotoSubmission=null,photoSelectionChanged=null;
     const photoInput=h('input',{class:'photo-input',type:'file',hidden:true,multiple:true,accept:'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp','aria-label':'Add photos'});
     const addPhotos=button('',()=>photoInput.click(),'quiet',{'aria-label':'Add photos',title:'Add up to four JPEG, PNG, or WebP photos'});
     addPhotos.append(icon('image'));
@@ -1262,6 +1263,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${index+1}`}):h('span',{class:'caption'},'Photo selected'),remove));
       });
       photoTray.hidden=!photoTray.childNodes.length;
+      photoSelectionChanged?.();
     };
     photoInput.addEventListener('change',()=>{
       const files=[...(photoInput.files || [])];
@@ -2520,7 +2522,64 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       send.setAttribute('aria-label',label);send.title=status==='stopping'?'Stop requested':label;
       send.replaceChildren(icon('send'));
       if(supported)send.setAttribute('aria-describedby','steering-help');else send.removeAttribute('aria-describedby');
+      if(finalStates.has(status))queue?.settle();
+      offerQueue();
     }};
+    // Queue takes the place of a control that cannot be used now: the photo button
+    // while Send guides the run, or Send itself while nothing else can be sent.
+    let queue=null,queueBusy=false,showQueued=async()=>{};
+    const queueKey=key(`queue:${session.id}`),queueOwner=state.user?.id;
+    const queueButton=button('Queue',()=>void enqueue(),'queue-message secondary',{'aria-label':'Queue message',title:'Send this message when the current run has finished',hidden:true});
+    queueButton.addEventListener('mousedown',event=>event.preventDefault()); // Keep the keyboard open.
+    const offerQueue=()=>{
+      if(version!==routeVersion)return;
+      const behind=['queued','submitted','running','waiting_for_approval','waiting_for_clarification'].includes(steeringStatus)
+        || dispatch===submit && !!queue?.pending();
+      const offer=behind && !!(textarea.value.trim() || selectedPhotos.length),steering=dispatch===steer;
+      queueButton.hidden=!offer;queueButton.disabled=queueBusy;
+      addPhotos.hidden=offer && steering;send.hidden=offer && !steering;
+    };
+    const queueSaid=text=>{photoStatus.hidden=!text;photoStatus.textContent=text;};
+    const clearQueued=input=>{
+      storage.set(queueKey,null);
+      if(textarea.value.trim()!==input)return;
+      textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);
+    };
+    // A reply that was lost: the list, or its last sent message, names the request.
+    const confirmQueued=view=>{
+      let waiting=null;try{waiting=JSON.parse(storage.get(queueKey));}catch{}
+      if(!waiting || queueBusy || ![...view.items,view.sent].some(item=>item?.idempotency_key===waiting.idempotency_key))return;
+      clearQueued(waiting.input);queueSaid('');
+    };
+    async function enqueue(){
+      if(version!==routeVersion || queueBusy)return;
+      if(selectedPhotos.length){queueSaid('Photos cannot be queued yet. Your text and photos stay here. Send them when the current run has finished.');return;}
+      const input=textarea.value.trim();if(!input)return;
+      let attempt=null;try{attempt=JSON.parse(storage.get(queueKey));}catch{}
+      if(attempt?.input!==input){
+        if(!modelControls.canSubmit()){queueSaid('Saved model choice could not be checked. Reload before queueing.');return;}
+        const selection=modelControls.selection();
+        attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:{})};
+      }
+      // The same key goes with every try of the same text, also after a reload.
+      storage.set(queueKey,JSON.stringify(attempt));
+      queueBusy=true;offerQueue();
+      try{
+        await queue.add(attempt);
+        if(queueOwner!==state.user?.id)return;
+        if(version===routeVersion){clearQueued(input);queueSaid('');}
+        else{storage.set(queueKey,null);if((drafts.get(session.id) ?? '').trim()===input){drafts.delete(session.id);storage.set(draftKey,null);}}
+      }catch(error){
+        if(queueOwner!==state.user?.id)return;
+        const refused=error.status>=400 && error.status<500;
+        if(refused)storage.set(queueKey,null);
+        if(version!==routeVersion)return;
+        if(error.status===401){expiredSession();return;}
+        queueSaid(refused?`Message was not queued. Your text is kept. ${error.message || ''}`:'Not confirmed. Your text is kept. Press Queue again; it will be added only once.');
+      }finally{queueBusy=false;offerQueue();}
+    }
+    textarea.addEventListener('input',()=>offerQueue());
+    photoSelectionChanged=offerQueue;
     const modelOwner=state.user?.id;
     let lastTelemetry=null,telemetrySeq=0;
     // Newest request wins; route/account checks happen in renderTelemetry.
@@ -2676,7 +2735,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       root.append(overlay);textarea.focus();textarea.setSelectionRange(start,end);
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
-    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,send));
+    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,queueButton,send));
+    queue=createMessageQueue({doc,win,api,h,button,icon,root,sessionId:session.id,current,active:()=>!!steeringRun && !finalStates.has(steeringStatus) && steeringStatus!=='idle',
+      place:change=>keepPlace(messages,change),choice:()=>modelControls.selection() ?? null,
+      changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession});
     const technical=h('details',{class:'technical-strip',hidden:true});
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
@@ -2709,7 +2771,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // The fresh view takes the place of the saved one: same reader, same draft.
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),technical,composer);
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),technical,queue.element,composer);
     early?.leave(messages);if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
@@ -2923,11 +2985,32 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(groups.length)keepPlace(messages,()=>addNew(groups));
     };
     connection.messages(addOutside);showContinued(result.continued_in);
+    // A queued message became a run on the server. Add what history has first: a
+    // reader who was away may have missed whole turns. Then follow the run itself.
+    let followed=result.run?.id ?? result.last_run?.id,following=false;
+    showQueued=async id=>{
+      if(!current() || following || id===followed || ownRuns.has(id) || unfinished())return;
+      following=true;
+      try{
+        const data=await api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&limit=1`);
+        if(!current() || unfinished())return;
+        await addOutside(data,new win.AbortController().signal);
+        if(!current() || unfinished())return;
+        const run=data.run;
+        if(!run){if(data.last_run?.id===id)followed=id;return;}
+        followed=run.id;if(savedRun(run) || liveRun(run) || ownRuns.has(run.id))return;
+        messages.querySelector('.empty')?.remove();approvalHistoryAnchors=null;ran(run,run.input);
+        keepPlace(messages,()=>messages.append(renderMessage({role:'user',content:run.input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments}),...renderReminders(run)));
+        void trackRun({...run,session_id:run.session_id || session.id},messages,composerAction,data.tool_replay);
+      }catch(error){if(current() && error.status===401)expiredSession();}
+      finally{following=false;}
+    };
+    void queue.refresh();
     loadTelemetry();
     content.classList.add('conversation');
     older=observeOlder(messages,{current,more:()=>oldestOffset>0,load:loadOlder,
       failed:error=>{if(error.status===401)expiredSession();else keepPlace(messages,()=>turnHint.before(olderNote));}});
-    const priorExtras=stopExtras;stopExtras=()=>{older.destroy();latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
+    const priorExtras=stopExtras;stopExtras=()=>{queue.destroy();older.destroy();latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
     messages.scrollTop=marks?messages.scrollHeight-left:messages.scrollHeight;
     if(marks){initialScrollAway=true;place();}
     if(notificationTargetNode){

@@ -50,7 +50,7 @@ def test_queue_can_be_listed_changed_and_is_sent_after_the_run(tmp_path):
     posts = []
     with environment(tmp_path, upstream(posts)) as (app, client, user, rid, _):
         app.state.orchestrator.recovery_interval = .02
-        assert client.get(QUEUE).json() == {'items': [], 'revision': 0, 'limit': 20, 'paused': None, 'waiting': None}
+        assert client.get(QUEUE).json() == {'items': [], 'revision': 0, 'limit': 20, 'paused': None, 'waiting': None, 'sent': None}
         first = add(client, 'one')
         assert first.status_code == 201
         add(client, 'two')
