@@ -30,8 +30,14 @@ has none. It stays available after the message started, for at least 30 days.
    Its run is written, and the item moves to `sent`, in one transaction that
    commits in the step that sends the request to Hermes. That transaction checks
    the account, the item and every run of the chat again. See "Crash steps".
+   `POST /runs` refuses keys that begin with `queue-`. A run belongs to an item only
+   if the item names it, and the item does so from that transaction on. A run that
+   merely has the key is never taken for the item: the queue pauses instead.
 2. Only a completed run starts the next item. A stopped, failed or unknown run
    pauses the queue. Resume starts it again, but never past an unresolved run.
+   This pause replaces one that belongs to a single item (its model, the default, or
+   a refusal), so editing or removing that item does not start the next one. A pause
+   for one item is set only while that item is the one that would start.
 3. Send now moves an item to the front. It never stops the current run. On a
    paused queue it runs only that item.
 4. The model is the one shown when the item was queued, whether chosen or the
@@ -59,6 +65,13 @@ has none. It stays available after the message started, for at least 30 days.
 | After the commit, before or during the send | run `queued`, item `sent` | The request may have left. The run becomes `unknown`, the queue pauses and nothing is repeated |
 | After Hermes accepted, before its reply is stored | the same | The same |
 | After the reply is stored | run has the ID from Hermes | The run is observed until it ends, then the queue goes on |
+
+If Hermes answers that it started nothing, the item returns to its place with its
+text, the queue pauses for it, and its run is deleted, all in one transaction. The
+chat keeps no failed run for it. Stop pressed meanwhile still counts. In the installed
+Hermes these answers come before a run exists: 400, 401, 413, 429, and 503 with the
+code `gateway_draining`. Its other 503 answers can follow an accepted request. They, a
+timeout and every other answer count as "may have left", and nothing is repeated.
 
 The run is the record that sending began. The commit is the last step before the
 request goes out: only the connection to Hermes follows it, so the second row is a

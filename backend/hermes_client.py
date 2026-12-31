@@ -21,6 +21,10 @@ class NativeRunRejected(IntegrationUnavailable):
     """The native handler positively rejected a request before run admission."""
 
 
+class NativeModelRejected(NativeRunRejected):
+    """As above, because the chosen model or effort is not available."""
+
+
 class PhotoUnavailableBeforeAdmission(IntegrationUnavailable):
     """A photo capability failure proved that no local admission occurred."""
 
@@ -55,11 +59,16 @@ class GatewayClient:
                     and response.status_code == 413):
                 raise NativeRunRejected('Run request was rejected before admission; reduce its size and resend.')
             if (method.upper() == 'POST' and urlparse(path).path == '/v1/runs'
-                    and response.status_code == 400):
+                    and response.status_code in (400, 401, 429, 503)):
                 rejection = response.json()
-                if (isinstance(rejection, dict) and isinstance(rejection.get('error'), dict)
-                        and rejection['error'].get('code') == 'model_selection_rejected'):
-                    raise NativeRunRejected('Selected reasoning is unavailable; refresh model choices and resend.')
+                error = rejection.get('error') if isinstance(rejection, dict) else None
+                code = error.get('code') if isinstance(error, dict) else None
+                if code == 'model_selection_rejected':
+                    raise NativeModelRejected('Selected reasoning is unavailable; refresh model choices and resend.')
+                # The installed Hermes sends these before it creates a run. Its other
+                # 503 answers can follow an accepted request, so they prove nothing.
+                if response.status_code != 503 or code == 'gateway_draining':
+                    raise NativeRunRejected('Hermes did not accept this request, so nothing was started.')
             segments = urlparse(path).path.split('/')
             if (method.upper() == 'GET' and len(segments) == 4
                     and segments[:3] == ['', 'v1', 'runs'] and segments[3]

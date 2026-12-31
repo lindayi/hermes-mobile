@@ -8,9 +8,10 @@ import uuid
 import sqlite3
 from contextlib import closing, nullcontext
 
+from .message_queue import QUEUE_KEY, MessageQueue
 from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 
-from .hermes_client import (IntegrationUnavailable, NativeRunNotFound, NativeRunRejected,
+from .hermes_client import (IntegrationUnavailable, NativeModelRejected, NativeRunNotFound, NativeRunRejected,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
 from .attachments import AttachmentError
 from .photo_policy import PhotoPolicyError, PhotosDisabled
@@ -89,7 +90,6 @@ class Orchestrator:
         from .clarifications import ClarificationJournal
         self.clarifications = ClarificationJournal(journal)
         self.clarifications.recover()
-        from .message_queue import MessageQueue
         self.queue = MessageQueue(journal, roots=lambda profile, ids: self.catalog.conversation_roots(profile, ids))
         self._queue_task = None
         self._queue_wake = asyncio.Event()
@@ -172,6 +172,8 @@ class Orchestrator:
         if (not isinstance(body, dict) or set(body) - {'selection', 'attachments'} != set(limits)
                 or any(not isinstance(body[k], str) or not body[k].strip() or len(body[k]) > limit for k, limit in limits.items())):
             raise ValueError('Invalid run request')
+        if queue_item is None and body['idempotency_key'].startswith(QUEUE_KEY):
+            raise ValueError('Invalid run request')     # Only the queue starts its own messages.
         attachment_ids = body.get('attachments', [])
         if (not isinstance(attachment_ids, list) or len(attachment_ids) > 4
                 or any(not isinstance(value, str) or len(value) != 32
@@ -186,7 +188,8 @@ class Orchestrator:
             raise IntegrationUnavailable('No gateway is bound to this profile')
         self.journal.require_session(user['id'], user['profile'], body['session_id'])
         self.gateway.require_execution()
-        existing = self._existing_submission(user, body, selection, attachment_ids)
+        # A queued message has no run yet, or it would not be here. The journal checks that.
+        existing = queue_item is None and self._existing_submission(user, body, selection, attachment_ids)
         if existing:
             return existing
         if attachment_ids and not self._photos_enabled():
@@ -240,13 +243,13 @@ class Orchestrator:
                 if existing:
                     return existing
                 raise
+        if queue_item is not None:
+            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'])
         existing = self._existing_submission(user, body, selection, attachment_ids)
         if existing:
             return existing
         if attachment_ids and not self._photos_enabled():
             raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
-        if queue_item is not None:
-            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'])
         try:
             run, created = self.journal.submit(user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
                 history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id), selection=selection,
@@ -430,8 +433,8 @@ class Orchestrator:
         try:
             self.catalog.history_anchor(self.profile, item['session_id'])
             async with asyncio.timeout(60):
-                run = await self.submit(user, body, queue_item=item)
-            self.queue.sent(item, run['id'])
+                await self.submit(user, body, queue_item=item)
+            self.queue.sent(item)
         except asyncio.CancelledError:
             self.queue.put_back(item)
             raise
@@ -743,6 +746,9 @@ class Orchestrator:
         except Exception as exc:
             if 'id' not in run:
                 raise   # A queued message that never left: there is no run to record it on.
+            if (admit is not None and isinstance(exc, NativeRunRejected) and self.queue.refused(
+                    run['id'], 'model' if isinstance(exc, NativeModelRejected) else 'refused')):
+                return
             if isinstance(exc, (AttachmentError, NativeRunRejected)) and not self.get(user, run['id']).get('upstream_id'):
                 self.journal.finish(user['id'], run['id'], 'failed', error=str(exc))
                 return
@@ -1326,6 +1332,10 @@ class Orchestrator:
             task.cancel()
         await asyncio.gather(*active, return_exceptions=True)
         for user, run in active.values():
-            if self.get(user, run['id'])['status'] not in ('completed', 'failed', 'cancelled', 'unknown'):
+            try:
+                status = self.get(user, run['id'])['status']
+            except KeyError:
+                continue    # Hermes refused this queued message a moment ago, so its run is gone.
+            if status not in ('completed', 'failed', 'cancelled', 'unknown'):
                 self.journal.finish(user['id'], run['id'], 'unknown', error='Bridge closed; upstream outcome is unresolved')
         self._tasks.clear()

@@ -16,6 +16,7 @@ from .runs import RunConflict, RunDeferred
 
 LIMIT = 20
 KEEP_SECONDS = 30 * 86400
+QUEUE_KEY = 'queue-'    # Start of the run key of every queued message. Refused from outside.
 TERMINAL = ('completed', 'failed', 'cancelled')
 PAUSED = {
     'stopped': 'Paused because the last run was stopped.',
@@ -164,7 +165,7 @@ class MessageQueue:
                     break
                 if row['stopped'] or row['status'] != 'completed':
                     following = None    # Send now does not outlive a later stop.
-                    if hold is None:
+                    if hold is None or hold in ITEM_HOLDS:  # Changing one item must not undo this.
                         hold = 'failed' if row['status'] == 'failed' and not row['stopped'] else 'stopped'
                         ref = row['id']
             seen = row['id']
@@ -400,7 +401,7 @@ class MessageQueue:
 
     @staticmethod
     def _key(item_id):
-        return 'queue-' + item_id
+        return QUEUE_KEY + item_id
 
     def claim(self, profile, queue_id=None):
         """Take the next item, or record why there is none to take."""
@@ -415,11 +416,10 @@ class MessageQueue:
                     continue
                 if item['id'] in self._sending:
                     return None
-                # Left by a process that ended. The run row says if it was sent.
-                run = c.execute('SELECT id FROM runs WHERE user_id=? AND idempotency_key=?',
-                                (queue['user_id'], self._key(item['id']))).fetchone()
-                if run is not None:
-                    self.mark_sent(c, item['id'], run['id'])
+                # Left by a process that ended. Its own run says if it was sent. A run
+                # that only has its key says nothing.
+                if self.is_run_of(c, item['id'], item['run_id']):
+                    self.mark_sent(c, item['id'], item['run_id'])
                 else:
                     c.execute("UPDATE message_queue_items SET state='queued' WHERE id=?", (item['id'],))
                     self._touch(c, queue['id'])
@@ -491,11 +491,13 @@ class MessageQueue:
         c.execute('UPDATE message_queues SET next_item=NULL WHERE id=? AND next_item=?', (row['queue_id'], item_id))
         return True
 
-    def sent(self, item, run_id):
-        """Repeat the bookkeeping for a run that an earlier attempt admitted."""
-        with closing(self.journal.connect()) as c, c:
-            c.execute('BEGIN IMMEDIATE')
-            self.mark_sent(c, item['id'], run_id)
+    @staticmethod
+    def is_run_of(c, item_id, run_id):
+        """The link is written with the run, so nothing else can claim to be it."""
+        return bool(c.execute('''SELECT 1 FROM message_queue_items i JOIN runs r ON r.id=i.run_id
+            AND r.user_id=i.user_id WHERE i.id=? AND r.id=?''', (item_id, run_id)).fetchone())
+
+    def sent(self, item):
         self._waiting.pop(item['queue_id'], None)
 
     def put_back(self, item, *, waiting=None, hold=None):
@@ -507,13 +509,48 @@ class MessageQueue:
                 return
             self._touch(c, item['queue_id'])
             if hold:
-                c.execute('UPDATE message_queues SET hold=?,hold_ref=?,next_item=NULL WHERE id=? AND hold IS NULL',
-                          (hold, item['id'], item['queue_id']))
-                c.execute('UPDATE message_queues SET next_item=NULL WHERE id=?', (item['queue_id'],))
+                self._pause(c, item['queue_id'], item['id'], hold)
         if waiting:
             self._waiting[item['queue_id']] = waiting
         else:
             self._waiting.pop(item['queue_id'], None)
+
+    def _pause(self, c, queue_id, item_id, hold):
+        """The item is back in the queue. Pause for it, unless another one goes first now."""
+        queue = c.execute('SELECT * FROM message_queues WHERE id=?', (queue_id,)).fetchone()
+        if hold in ITEM_HOLDS:
+            chosen = self._choose(self._items(c, queue_id), self._look(c, queue))
+            if chosen is None or chosen['id'] != item_id:
+                return
+        if queue['hold'] is None or hold == 'stopped' and queue['hold'] in ITEM_HOLDS:
+            c.execute('UPDATE message_queues SET hold=?,hold_ref=? WHERE id=?', (hold, item_id, queue_id))
+        c.execute('UPDATE message_queues SET next_item=NULL WHERE id=?', (queue_id,))
+
+    def refused(self, run_id, hold):
+        """Hermes said that it started nothing: the item returns, and its run never was.
+
+        A run that stays would be a failed one the chat never had, and it would keep
+        the key the item needs to start later.
+        """
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            run = c.execute('''SELECT rowid,input,profile,EXISTS(SELECT 1 FROM run_stop_intents WHERE run_id=runs.id) AS stopped
+                FROM runs WHERE id=? AND upstream_id IS NULL''', (run_id,)).fetchone()
+            item = c.execute("SELECT id,queue_id FROM message_queue_items WHERE run_id=? AND state='sent'",
+                             (run_id,)).fetchone()
+            if run is None or item is None:
+                return False
+            c.execute("UPDATE message_queue_items SET state='queued',input=?,run_id=NULL,updated_at=? WHERE id=?",
+                      (run['input'], time.time(), item['id']))
+            # Another chat may have looked as far as this run. Its place stays the same.
+            c.execute('''UPDATE message_queues SET seen_run=(SELECT id FROM runs WHERE profile=? AND rowid<?
+                ORDER BY rowid DESC LIMIT 1) WHERE seen_run=?''', (run['profile'], run['rowid'], run_id))
+            c.execute('DELETE FROM runs WHERE id=?', (run_id,))
+            for table in ('run_selections', 'run_history_anchors', 'events', 'run_stop_intents'):
+                c.execute(f'DELETE FROM {table} WHERE run_id=?', (run_id,))
+            self._touch(c, item['queue_id'])
+            self._pause(c, item['queue_id'], item['id'], 'stopped' if run['stopped'] else hold)
+            return True
 
     def release(self, item):
         self._sending.discard(item['id'])

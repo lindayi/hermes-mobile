@@ -1042,12 +1042,12 @@ def create_app(settings=None, *, gateway_client=None):
                 try:
                     run=runtime.get(user,rid)
                     batch=journal.events(user['id'],rid,cursor)
-                except RunConflict:
-                    return  # A deletion claim closes an already-open stream.
+                except (RunConflict,KeyError):
+                    return  # A deletion claim, or a queued message that Hermes refused, closes an already-open stream.
                 for item in batch:
                     try:
                         runtime.get(user,rid)
-                    except RunConflict:
+                    except (RunConflict,KeyError):
                         return  # Never drain a buffered pre-deletion content batch.
                     cursor=item['id']
                     data = item['data']

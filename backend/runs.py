@@ -268,6 +268,10 @@ class RunJournal:
             row = c.execute('SELECT * FROM runs WHERE user_id=? AND idempotency_key=?', (user_id,key)).fetchone()
             if row:
                 self._require_session(c, user_id, row['profile'], row['session_id'])
+                if queue_item is not None:
+                    from .message_queue import MessageQueue
+                    if not MessageQueue.is_run_of(c, queue_item, row['id']):
+                        raise RunConflict('Idempotency key already used for another request')
                 if (row['profile'],row['session_id'],row['input']) != (profile,session_id,text):
                     raise RunConflict('Idempotency key already used for another request')
                 saved=c.execute('SELECT selection FROM run_selections WHERE run_id=?',(row['id'],)).fetchone()

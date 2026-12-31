@@ -613,6 +613,211 @@ async def test_a_request_refused_before_it_leaves_pauses_that_item(bench):
     assert bench.gateway.texts == ['first'] and bench.texts() == ['two'] and len(bench.rows()) == 1
 
 
+@pytest.mark.parametrize('change', ['edit', 'remove'])
+@pytest.mark.parametrize('ending,code', [('failed', 'failed'), ('cancelled', 'stopped')])
+@pytest.mark.asyncio
+async def test_a_bad_ending_replaces_a_pause_that_belongs_to_one_item(bench, ending, code, change):
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    bench.runtime.start_recovery()
+    try:
+        bench.runtime.model_options = model_options('fast', 'slow')
+        await bench.send('first')
+        await bench.queue('held', selection=fast)
+        await bench.queue('now', selection=slow)
+        items = (await bench.queue('later', selection=slow))['items']
+        bench.runtime.model_options = model_options('slow')
+        await bench.gateway.finish(1)
+        await until(lambda: (bench.view()['paused'] or {}).get('code') == 'model')
+        bench.runtime.queue_next(USER, 'chat', items[1]['id'], {'revision': 1})
+        await until(lambda: bench.gateway.texts == ['first', 'now'])
+        await bench.gateway.finish(2, ending)
+        await until(lambda: bench.rows()[1]['status'] == ending)
+        await bench.settle()    # The worker has judged that run now.
+        assert bench.view()['paused'] == {**bench.view()['paused'], 'code': code, 'item_id': None}
+        if change == 'edit':
+            await bench.runtime.queue_edit(USER, 'chat', items[0]['id'], {'input': 'held', 'revision': 1, 'selection': slow})
+        else:
+            bench.runtime.queue_remove(USER, 'chat', items[0]['id'], {'revision': 1})
+        await bench.settle()
+        assert bench.gateway.texts == ['first', 'now'] and bench.view()['paused']['code'] == code
+        await bench.runtime.queue_resume(USER, 'chat')
+        await until(lambda: len(bench.gateway.starts) == 3)
+        assert bench.gateway.texts[2] == ('held' if change == 'edit' else 'later')
+    finally:
+        await bench.close()
+
+
+@live
+async def test_a_late_refusal_of_one_item_does_not_stop_the_one_moved_before_it(bench):
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    entered, release = asyncio.Event(), asyncio.Event()
+    bench.runtime.model_options = model_options('fast', 'slow')
+    await bench.send('first')
+    await bench.queue('two', selection=fast)
+    view = await bench.queue('three', selection=slow)
+    bench.gate = only_the_first(entered, release)
+    await bench.gateway.finish(1)
+    await entered.wait()
+    bench.runtime.queue_next(USER, 'chat', view['items'][1]['id'], {'revision': 1})
+    bench.runtime.model_options = model_options('slow')
+    release.set()
+    await until(lambda: bench.gateway.texts == ['first', 'three'])
+    assert bench.view()['paused'] is None and bench.texts() == ['two']
+    # Its turn comes next, and only then its own problem pauses the queue.
+    await bench.gateway.finish(2)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'model')
+    assert bench.view()['paused']['item_id'] == view['items'][0]['id'] and bench.gateway.texts == ['first', 'three']
+
+
+@live
+async def test_the_keys_of_queued_messages_are_not_for_ordinary_runs(bench):
+    item = (await bench.queue('two'))['items'][0]
+    for key in ('queue-' + item['id'], 'queue-anything'):
+        with pytest.raises(ValueError, match='Invalid run request'):
+            await bench.runtime.submit(USER, dict(session_id='other', input='two', idempotency_key=key))
+    await until(lambda: bench.gateway.texts == ['two'])
+
+
+@pytest.mark.parametrize('left', ['queued', 'sending'])
+@pytest.mark.asyncio
+async def test_a_run_that_only_shares_the_key_never_stands_for_the_item(bench, left):
+    """Older code does not know that these keys are reserved."""
+    journal, queue = bench.runtime.journal, bench.runtime.queue
+    item = queue.add(USER, 'chat', 'two', 'key')['items'][0]
+    run, _ = journal.submit('owner', 'default', 'chat', 'two', 'queue-' + item['id'])
+    journal.finish('owner', run['id'], 'completed')
+    with closing(journal.connect()) as c, c:
+        c.execute('UPDATE message_queue_items SET state=?', (left,))
+    bench.runtime.start_recovery()
+    try:
+        await until(lambda: bench.view()['paused'])
+        assert bench.view()['paused']['code'] == 'refused' and bench.texts() == ['two']
+        assert bench.gateway.texts == [] and len(bench.rows()) == 1
+    finally:
+        await bench.close()
+
+
+@pytest.mark.parametrize('kind,code', [('request', 'refused'), ('model', 'model')])
+@pytest.mark.asyncio
+async def test_a_message_that_hermes_refused_to_start_comes_back_to_the_queue(bench, kind, code):
+    from backend.hermes_client import NativeModelRejected, NativeRunRejected
+    error = NativeModelRejected if kind == 'model' else NativeRunRejected
+    bench.runtime.start_recovery()
+    try:
+        await bench.send('first')
+        item = (await bench.queue('two'))['items'][0]
+        await bench.queue('three')
+        async def refuse(text):
+            assert bench.rows()[-1]['input'] == 'two', 'the run is on disk when the request leaves'
+            raise error('refused')
+        bench.gateway.sending = refuse
+        await bench.gateway.finish(1)
+        await until(lambda: (bench.view()['paused'] or {}).get('code') == code)
+        assert bench.view()['paused']['item_id'] == item['id'] and bench.view()['sent'] is None
+        assert [(i['id'], i['input'], i['state']) for i in bench.view()['items']][0] == (item['id'], 'two', 'queued')
+        assert bench.texts() == ['two', 'three']
+        # No failed run is left in the chat, and none of its parts.
+        assert [row['input'] for row in bench.rows()] == ['first']
+        for table in ('events', 'run_history_anchors', 'run_selections'):
+            assert bench.rows(f'SELECT * FROM {table} WHERE run_id NOT IN (SELECT id FROM runs)') == []
+        await bench.settle()
+        assert bench.gateway.texts == ['first']
+        bench.gateway.sending = None
+        await bench.runtime.queue_edit(USER, 'chat', item['id'], {'input': 'two again', 'revision': 1})
+        await until(lambda: bench.gateway.texts == ['first', 'two again'])
+        await bench.gateway.finish(2)
+        await until(lambda: bench.gateway.texts == ['first', 'two again', 'three'])
+        assert [row['input'] for row in bench.rows()] == ['first', 'two again', 'three']
+    finally:
+        await bench.close()
+
+
+@live
+async def test_an_unclear_answer_is_never_taken_for_a_refusal(bench):
+    await bench.send('first')
+    await bench.queue('two')
+    async def lost(text):
+        raise IntegrationUnavailable('Hermes API unavailable or rejected this operation')
+    bench.gateway.sending = lost
+    await bench.gateway.finish(1)
+    await until(lambda: len(bench.rows()) == 2 and bench.rows()[1]['status'] == 'unknown')
+    await bench.settle()
+    assert bench.texts() == [] and bench.gateway.texts == ['first'] and len(bench.rows()) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_app_can_close_right_after_a_refused_start(bench):
+    from backend.hermes_client import NativeRunRejected
+    runtime, closing_down = bench.runtime, []
+    await bench.queue('two')
+    async def refuse(text):
+        raise NativeRunRejected('refused')
+    bench.gateway.sending = refuse
+    refused = runtime.queue.refused
+    def and_close(*args):
+        closing_down.append(asyncio.create_task(runtime.close()))
+        return refused(*args)
+    runtime.queue.refused = and_close
+    await runtime._send_next(runtime.queue.ready('default')[0])
+    await closing_down[0]
+    assert bench.rows() == [] and bench.rows('SELECT state FROM message_queue_items') == [{'state': 'queued'}]
+
+
+@live
+async def test_send_now_and_stop_still_count_when_hermes_refuses(bench):
+    from backend.hermes_client import NativeRunRejected
+    entered, release = asyncio.Event(), asyncio.Event()
+    await bench.send('first')
+    await bench.queue('two')
+    view = await bench.queue('three')
+    async def refuse(text):
+        if text == 'two':
+            entered.set()
+            await release.wait()
+            raise NativeRunRejected('refused')
+    bench.gateway.sending = refuse
+    await bench.gateway.finish(1)
+    await entered.wait()
+    bench.runtime.queue_next(USER, 'chat', view['items'][1]['id'], {'revision': 1})
+    release.set()
+    await until(lambda: bench.gateway.texts == ['first', 'three'])
+    assert bench.view()['paused'] is None and bench.texts() == ['two']
+    # Now the owner presses Stop while the message is on its way.
+    entered.clear()
+    release.clear()
+    await bench.gateway.finish(2)
+    await entered.wait()
+    await bench.runtime.stop(USER, bench.rows()[-1]['id'])
+    release.set()
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'stopped')
+    item = bench.view()['items'][0]
+    await bench.runtime.queue_edit(USER, 'chat', item['id'], {'input': 'two again', 'revision': item['revision']})
+    await bench.settle()
+    assert bench.gateway.texts == ['first', 'three'] and bench.view()['paused']['code'] == 'stopped'
+
+
+@live
+async def test_a_refused_start_does_not_make_other_chats_judge_old_runs_again(bench):
+    from backend.hermes_client import NativeRunRejected
+    fast = {'model': 'fast', 'provider': 'maker'}
+    bench.runtime.model_options = model_options('fast')
+    await bench.send('old', sid='other')
+    await bench.queue('held', sid='other', selection=fast)
+    bench.runtime.model_options = model_options('slow')
+    await bench.gateway.finish(1, 'failed')
+    await until(lambda: (bench.view('other')['paused'] or {}).get('code') == 'failed')
+    await bench.runtime.queue_resume(USER, 'other')
+    await until(lambda: (bench.view('other')['paused'] or {}).get('code') == 'model')
+    async def refuse(text):
+        run = bench.rows()[-1]['id']
+        await until(lambda: bench.rows("SELECT seen_run FROM message_queues WHERE session_id='other'")[0]['seen_run'] == run)
+        raise NativeRunRejected('refused')
+    bench.gateway.sending = refuse
+    await bench.queue('two')
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'refused')
+    assert bench.view('other')['paused']['code'] == 'model', 'the failure before Resume counted already'
+
+
 def test_the_journal_never_starts_an_item_that_has_a_run(bench):
     """One stable key per item: the second attempt gets the first run and may not send."""
     journal, queue = bench.runtime.journal, bench.runtime.queue
@@ -646,7 +851,7 @@ async def test_bookkeeping_lost_after_the_run_exists_is_repaired_without_a_secon
     await bench.gateway.finish(1)
     await until(lambda: len(bench.gateway.starts) == 2)
     with closing(sqlite3.connect(bench.path)) as c, c:
-        c.execute("UPDATE message_queue_items SET state='sending',input='two',run_id=NULL")
+        c.execute("UPDATE message_queue_items SET state='sending',input='two'")
     bench.runtime._queue_wake.set()
     await until(lambda: bench.texts() == [])
     await bench.gateway.finish(2)

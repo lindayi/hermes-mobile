@@ -235,6 +235,58 @@ async def test_the_client_asks_last_and_sends_nothing_when_refused(refuse):
     assert steps == ['built', 'asked'] + ([] if refuse else ['sent'])
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status,code,outcome', [
+    (400, 'model_selection_rejected', 'NativeModelRejected'), (400, None, 'NativeRunRejected'),
+    (401, None, 'NativeRunRejected'), (413, 'body_too_large', 'NativeRunRejected'),
+    (429, 'rate_limit_exceeded', 'NativeRunRejected'), (503, 'gateway_draining', 'NativeRunRejected'),
+    # Hermes may have started, or still start, a run after any of these.
+    (503, 'admission_queued', 'IntegrationUnavailable'), (503, 'storage_unavailable', 'IntegrationUnavailable'),
+    (503, None, 'IntegrationUnavailable'), (500, None, 'IntegrationUnavailable'), (409, None, 'IntegrationUnavailable')])
+async def test_only_answers_from_before_a_run_exists_count_as_a_refusal(status, code, outcome):
+    from backend.hermes_client import IntegrationUnavailable
+    gateway = GatewayClient('http://127.0.0.1:8642', 'test', True, transport=httpx.MockTransport(
+        lambda request: httpx.Response(status, json={'error': {'code': code, 'message': 'private words'}})))
+    try:
+        with pytest.raises(IntegrationUnavailable) as error:
+            await gateway.start('wa-1', 'text')
+    finally:
+        await gateway.close()
+    assert type(error.value).__name__ == outcome and 'private words' not in str(error.value)
+
+
+def test_an_ordinary_run_cannot_use_the_key_of_a_queued_message(tmp_path):
+    posts = []
+    with environment(tmp_path, upstream(posts)) as (_, client, _, _, _):
+        item = add(client, 'one').json()['items'][0]
+        reply = client.post(BASE + '/runs', json={
+            'session_id': 'wa-1', 'input': 'one', 'idempotency_key': 'queue-' + item['id']})
+        assert reply.status_code == 422 and posts == []
+        assert [i['id'] for i in client.get(QUEUE).json()['items']] == [item['id']]
+
+
+def test_an_open_stream_ends_when_hermes_refuses_a_queued_message(tmp_path):
+    import asyncio
+    import threading
+    from test_sse_terminal_drain import capture_sse
+    release, native = threading.Event(), upstream([])
+    async def handler(request):
+        if request.url.path == '/v1/runs' and request.method == 'POST':
+            await asyncio.to_thread(release.wait, 5)
+            return httpx.Response(400, json={'error': {'code': 'model_selection_rejected'}})
+        return native(request)
+    with environment(tmp_path, handler) as (app, client, user, rid, _):
+        app.state.orchestrator.recovery_interval = .02
+        add(client, 'one')
+        app.state.journal.finish(user['id'], rid, 'completed')
+        latest = lambda: app.state.journal.latest(user['id'], 'default', 'wa-1')['run']['id']
+        assert wait(lambda: latest() != rid)
+        run = latest()
+        capture_sse(app, client, BASE + f'/runs/{run}/events', on_body=lambda body: release.set())
+        assert client.get(BASE + f'/runs/{run}').status_code == 404
+        assert client.get(QUEUE).json()['paused']['code'] == 'model' and latest() == rid
+
+
 def test_turning_an_account_off_waits_for_a_start_that_is_being_written(tmp_path):
     with environment(tmp_path, upstream([])) as (app, _, user, _, _):
         store, runtime = app.state.auth.store, app.state.orchestrator
