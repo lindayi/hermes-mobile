@@ -489,6 +489,12 @@ def create_app(settings=None, *, gateway_client=None):
         return bool(owner and owner['status'] == 'ready' and owner['profile'] == user['profile']
                     and owner['profile'] in catalog.profiles and binding.matches(owner))
 
+    def queue_user(user_id):
+        """The current account row, or None once it may not start work."""
+        with auth.store.transaction() as db:
+            row=db.execute('SELECT id,role,profile,status FROM users WHERE id=?',(user_id,)).fetchone()
+        return dict(row) if row and row['status']=='ready' else None
+
     notifications.approval_validator=valid_approval
 
     def approval_chat_binding(user,item):
@@ -911,6 +917,47 @@ def create_app(settings=None, *, gateway_client=None):
             raise HTTPException(413,str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from exc
+
+    for runtime in runtimes.values():
+        # Queued messages start without a request, so they need both of these.
+        runtime.model_options=model_options
+        runtime.queue_user=queue_user
+
+    async def queue_change(request,user,change,*,body=True):
+        auth.require_mutation(request,user)
+        runtime=runtime_for(user)
+        try:
+            value=await request.json() if body else None
+            result=change(runtime,value)
+            return await result if asyncio.iscoroutine(result) else result
+        except RunConflict:
+            raise
+        except ValueError as exc:
+            raise HTTPException(422,str(exc) if 'unavailable' in str(exc) else 'Invalid queue request') from exc
+
+    @app.get(BASE+'/sessions/{sid}/queue')
+    def queued_messages(sid:str,user=Depends(ready_user)):
+        return runtime_for(user).queue_view(user,sid)
+
+    @app.post(BASE+'/sessions/{sid}/queue',status_code=201)
+    async def queue_message(sid:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_add(user,sid,body))
+
+    @app.post(BASE+'/sessions/{sid}/queue/resume')
+    async def resume_queue(sid:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,_:runtime.queue_resume(user,sid),body=False)
+
+    @app.patch(BASE+'/sessions/{sid}/queue/{item}')
+    async def edit_queued_message(sid:str,item:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_edit(user,sid,item,body))
+
+    @app.delete(BASE+'/sessions/{sid}/queue/{item}')
+    async def remove_queued_message(sid:str,item:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_remove(user,sid,item,body))
+
+    @app.post(BASE+'/sessions/{sid}/queue/{item}/next')
+    async def send_queued_message_next(sid:str,item:str,request:Request,user=Depends(ready_user)):
+        return await queue_change(request,user,lambda runtime,body:runtime.queue_next(user,sid,item,body))
 
     @app.get(BASE+'/runs/{rid}')
     async def get_run(rid:str,user=Depends(ready_user)):

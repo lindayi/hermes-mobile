@@ -1,0 +1,184 @@
+"""Queue routes: real app, auth and SQLite; only the native HTTP is isolated."""
+import sqlite3
+import time
+from contextlib import closing
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.hermes_client import GatewayClient
+from test_auth import BASE, ORIGIN
+from test_steering import CAP, environment
+
+QUEUE = BASE + '/sessions/wa-1/queue'
+
+
+def wait(predicate, seconds=3):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(.01)
+    return False
+
+
+def upstream(posts):
+    """Native HTTP: every accepted run gets its own ID and stays running."""
+    def handler(request):
+        if request.url.path == '/v1/runs' and request.method == 'POST':
+            import json
+            posts.append(json.loads(request.content))
+            return httpx.Response(202, json={'run_id': f'native-{len(posts)}', 'status': 'started'})
+        if request.url.path.endswith('/events'):
+            return httpx.Response(503)
+        if request.url.path.endswith('/messages'):
+            return httpx.Response(200, json={'session_id': 'wa-1', 'data': []})
+        if request.url.path == '/v1/capabilities':
+            return httpx.Response(200, json=CAP)
+        rid = request.url.path.rsplit('/', 1)[-1]
+        return httpx.Response(200, json={'run_id': rid, 'status': 'running'})
+    return handler
+
+
+def add(client, text, key=None, **extra):
+    return client.post(QUEUE, json={'input': text, 'idempotency_key': key or 'key-' + text, **extra})
+
+
+def test_queue_can_be_listed_changed_and_is_sent_after_the_run(tmp_path):
+    posts = []
+    with environment(tmp_path, upstream(posts)) as (app, client, user, rid, _):
+        app.state.orchestrator.recovery_interval = .02
+        assert client.get(QUEUE).json() == {'items': [], 'revision': 0, 'limit': 20, 'paused': None, 'waiting': None}
+        first = add(client, 'one')
+        assert first.status_code == 201
+        add(client, 'two')
+        third = add(client, 'three').json()['items'][2]
+        edited = client.patch(QUEUE + '/' + third['id'], json={'input': 'changed', 'revision': 1})
+        assert edited.status_code == 200 and edited.json()['items'][2]['input'] == 'changed'
+        moved = client.post(QUEUE + '/' + third['id'] + '/next', json={'revision': 2})
+        assert [i['input'] for i in moved.json()['items']] == ['changed', 'one', 'two']
+        assert 'current run' in moved.json()['notice']
+        one = first.json()['items'][0]
+        assert client.request('DELETE', QUEUE + '/' + one['id'], json={'revision': 1}).status_code == 200
+        assert [i['input'] for i in client.get(QUEUE).json()['items']] == ['changed', 'two']
+        assert not posts
+        app.state.journal.finish(user['id'], rid, 'completed')
+        assert wait(lambda: posts)
+        assert [body['input'] for body in posts] == ['changed']
+        shown = client.get(BASE + '/sessions/wa-1/messages?latest=true').json()
+        assert shown['run']['input'] == 'changed'
+        assert [i['input'] for i in client.get(QUEUE).json()['items']] == ['two']
+
+
+def test_conflicts_and_bad_requests_change_nothing(tmp_path):
+    with environment(tmp_path, upstream([])) as (_, client, _, _, _):
+        item = add(client, 'one').json()['items'][0]
+        path = QUEUE + '/' + item['id']
+        client.patch(path, json={'input': 'phone', 'revision': 1})
+        stale = client.patch(path, json={'input': 'laptop', 'revision': 1})
+        assert stale.status_code == 409 and 'another device' in stale.json()['detail']
+        for response, status in (
+                (add(client, ' '), 422), (add(client, 'x' * 100001, key='long'), 422),
+                (add(client, 'photo', attachments=['a' * 32]), 422),
+                (client.post(QUEUE, content=b'not json'), 422), (client.post(QUEUE, json=[]), 422),
+                (client.patch(path, json={'input': 'x'}), 422),
+                (client.request('DELETE', path), 422),
+                (client.patch(QUEUE + '/missing', json={'input': 'x', 'revision': 1}), 404),
+                (client.post(BASE + '/sessions/unknown/queue', json={'input': 'x', 'idempotency_key': 'k'}), 404)):
+            assert response.status_code == status, response.text
+        assert [i['input'] for i in client.get(QUEUE).json()['items']] == ['phone']
+
+
+@pytest.mark.parametrize('failure,status', [('csrf', 403), ('origin', 403), ('anonymous', 401)])
+def test_every_change_needs_the_same_authority_as_a_run(tmp_path, failure, status):
+    with environment(tmp_path, upstream([])) as (_, client, _, _, _):
+        item = add(client, 'one').json()['items'][0]
+        path = QUEUE + '/' + item['id']
+        cookies = dict(client.cookies)
+        if failure == 'csrf':
+            client.headers.pop('X-CSRF-Token')
+        if failure == 'origin':
+            client.headers['Origin'] = 'https://wrong.invalid'
+        if failure == 'anonymous':
+            client.cookies.clear()
+        calls = [client.post(QUEUE, json={'input': 'x', 'idempotency_key': 'k'}),
+                 client.patch(path, json={'input': 'x', 'revision': 1}),
+                 client.request('DELETE', path, json={'revision': 1}),
+                 client.post(path + '/next', json={'revision': 1}),
+                 client.post(QUEUE + '/resume')]
+        assert [response.status_code for response in calls] == [status] * 5
+        if failure == 'anonymous':
+            assert client.get(QUEUE).status_code == 401
+            client.cookies.update(cookies)
+        assert [i['input'] for i in client.get(QUEUE).json()['items']] == ['one']
+
+
+def test_another_user_cannot_see_or_change_a_queue(tmp_path):
+    with environment(tmp_path, upstream([])) as (app, client, user, _, _):
+        item = add(client, 'one').json()['items'][0]
+        with closing(sqlite3.connect(app.state.journal.path)) as c, c:
+            c.execute("UPDATE message_queues SET user_id='someone'")
+            c.execute("UPDATE message_queue_items SET user_id='someone'")
+        assert client.get(QUEUE).json()['items'] == []
+        assert client.patch(QUEUE + '/' + item['id'], json={'input': 'x', 'revision': 1}).status_code == 404
+        assert client.request('DELETE', QUEUE + '/' + item['id'], json={'revision': 1}).status_code == 404
+
+
+def test_deleted_chat_has_no_queue(tmp_path):
+    with environment(tmp_path, upstream([])) as (app, client, user, rid, _):
+        add(client, 'one')
+        app.state.journal.finish(user['id'], rid, 'failed')
+        app.state.orchestrator.claim_deletion(user, 'wa-1')
+        assert client.get(QUEUE).status_code == 409
+        assert add(client, 'late').status_code == 409
+
+
+def test_a_disabled_account_pauses_the_queue_and_a_restart_keeps_it(tmp_path):
+    posts = []
+    with environment(tmp_path, upstream(posts)) as (app, client, user, rid, _):
+        app.state.orchestrator.recovery_interval = .02
+        add(client, 'one')
+        with app.state.auth.store.transaction() as db:
+            db.execute("UPDATE users SET status='disabled' WHERE id=?", (user['id'],))
+        app.state.journal.finish(user['id'], rid, 'completed')
+        time.sleep(.15)
+        settings = app.state.settings
+        assert posts == []
+    restarted = create_app(settings, gateway_client=GatewayClient(
+        'http://127.0.0.1:8642', 'test', True, transport=httpx.MockTransport(upstream(posts))))
+    restarted.state.orchestrator.recovery_interval = .02
+    with TestClient(restarted, base_url=ORIGIN):
+        time.sleep(.15)
+        with closing(sqlite3.connect(restarted.state.journal.path)) as c:
+            assert c.execute('SELECT hold FROM message_queues').fetchone()[0] == 'account'
+            assert c.execute("SELECT state FROM message_queue_items").fetchone()[0] == 'queued'
+        assert posts == []
+
+
+def test_a_restarted_app_sends_the_next_item_with_its_saved_model(tmp_path, monkeypatch):
+    """No request has to come in first: the dispatcher has its own model check."""
+    from backend import model_controls
+    posts, seen = [], []
+    choice = {'model': 'fast', 'provider': 'maker'}
+    async def options(client):
+        seen.append('checked')
+        return {'available': True, 'models': [{'id': 'fast', 'provider': 'maker', 'reasoning_efforts': []}]}
+    monkeypatch.setattr(model_controls, 'options', options)
+    monkeypatch.setattr(model_controls, 'standalone_owner_verified', lambda: True)
+    from backend import app as app_module
+    monkeypatch.setattr(app_module, 'MODEL_OWNER_HOME', tmp_path / 'home')
+    with environment(tmp_path, upstream(posts)) as (app, client, user, rid, _):
+        app.state.gateway.client.base_url = httpx.URL('http://127.0.0.1:18642')
+        assert add(client, 'one', selection=choice).json()['items'][0]['selection'] == choice
+        settings = app.state.settings
+    restarted = create_app(settings, gateway_client=GatewayClient(
+        'http://127.0.0.1:18642', 'test', True, transport=httpx.MockTransport(upstream(posts))))
+    restarted.state.orchestrator.recovery_interval = .02
+    seen.clear()
+    with TestClient(restarted, base_url=ORIGIN):
+        restarted.state.journal.finish(user['id'], rid, 'completed')
+        assert wait(lambda: posts)
+    assert seen and posts[0]['input'] == 'one' and posts[0]['model'] == 'fast'
+    assert len(posts) == 1
