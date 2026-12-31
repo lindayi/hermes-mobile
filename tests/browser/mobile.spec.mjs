@@ -109,6 +109,7 @@ test('390px browser shell uses local assets, has no overflow, and supports all f
     await resizeViewport(page,{width:390,height:844});
     await page.getByRole('textbox',{name:'Message Hermes'}).fill('Check the forecast');
     await page.getByRole('button',{name:'Send message'}).click();
+    await page.locator('.live-message .turn-fold button').click(); // The finished live turn folds the same way.
     await page.locator('.live-message .tool-activity[data-status=success]').waitFor();
     const liveCard=page.locator('.live-message .tool-activity');
     assert.equal(await liveCard.getAttribute('open'),null);

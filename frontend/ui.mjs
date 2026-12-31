@@ -4,7 +4,14 @@ import {toolDetail,toolName,toolDuration} from './tool-details.mjs';
 import {createModelControls} from './model-controls.mjs';
 import {createSessionSwipe} from './session-swipe.mjs';
 import {observeDisclosureReachability} from './disclosure-reachability.mjs';
+import {observeLatest} from './jump-latest.mjs';
+import {observeTurnFolds,openTurns} from './turn-fold.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
+import {messageImages,openImage} from './model-images.mjs';
+import {atBottom,keepPlace} from './reading-place.mjs';
+import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
+import {observeOlder} from './older-messages.mjs';
+import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -40,7 +47,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   let content, nav, routeVersion = 0, authGeneration=0, destroyed=false;
   let stream = null, cancelTracking=null, headerState=null;
   let stopDisclosureReachability=null;
-  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, stopPushPresence=null,
+  let closeEditor=null, stopExtras=null, approvalState=null, currentModelSync=null, currentSends=null, openingSession=null, stopPushPresence=null,
     approvalHistoryAnchors=null;
   let pushIdentity={client_id:win.crypto.randomUUID(),sequence:0},pushIdentityKey=null,releasePushIdentity=null,pushRequest=null;
   const handledApprovals=new Set(),handledApprovalDetails=new Map(),locallyExpiredApprovals=new Set(),mountedLocallyExpiredApprovals=new Set();
@@ -106,8 +113,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
   };
   function leaveConversation(){
+    keepView?.();keepView=null;
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
-    currentModelSync=null;closeEditor?.(false);stopExtras?.();stopExtras=null;approvalState=null;
+    currentModelSync=null;currentSends=null;openingSession=null;closeEditor?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
     for(const [key,record] of approvalDecisionStates)if(record.owner===state.user?.id
         && !record.dispatched && !record.needsFreshAuthority && !record.rejectedUnavailable){
       record.state.pending=false;record.state.decisionStarted=false;
@@ -117,8 +125,35 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     root.querySelector('[data-rename-dialog]')?.remove();
   }
   function disconnect(){const cancel=cancelTracking;cancelTracking=null;cancel?.();stream?.close();stream=null;}
+  // The last view of a chat, for showing it at once when it is opened again.
+  const memory=createChatMemory(doc);let keepView=null;
   const drafts = new Map();
+  // Which send the draft of a chat belongs to: its key, or null once the reader
+  // typed something else. After a reload it is not known, and the words decide.
+  const draftOf = new Map();
   const attempts = new Map();
+  const photoPrompt='Please describe the attached image(s), including any visible text.';
+  // One record for each message sent from here, by its idempotency key, until its
+  // outcome is known: {owner,sessionId,attempt,raw,photos,state,at}. It owns the text
+  // and the photos, so an answer settles its own message and nothing else, whatever
+  // was written, picked or sent since. The state is sending, uncertain, or returned
+  // when photos of a message that was not sent wait for their chat. Memory only.
+  const sends = new Map();
+  const sendsOf=(sessionId,status)=>[...sends.values()].filter(record=>record.sessionId===sessionId && (!status || record.state===status));
+  const dropPreview=photo=>{if(photo.previewUrl)win.URL?.revokeObjectURL?.(photo.previewUrl);photo.previewUrl='';};
+  const endSend=sendKey=>{for(const photo of sends.get(sendKey)?.photos || [])dropPreview(photo);sends.delete(sendKey);};
+  const clearSends=()=>{for(const sendKey of [...sends.keys()])endSend(sendKey);};
+  const clearAttempt=(sessionId,sendKey)=>{
+    if(attempts.get(sessionId)?.idempotency_key!==sendKey)return;
+    attempts.delete(sessionId);storage.set(key(`attempt:${sessionId}`),null);currentModelSync?.(state.user?.id,sessionId);
+  };
+  // What the reader has in the box. Text that is on its way is in its record instead.
+  const boxText=sessionId=>sends.get(draftOf.get(sessionId))?.state==='sending'?'':drafts.get(sessionId) ?? storage.get(key(`draft:${sessionId}`)) ?? '';
+  // Of that, what is not just the copy of a message that is still open.
+  const writtenText=(sessionId,text)=>sends.has(draftOf.get(sessionId))?'':text;
+  const setDraft=(sessionId,text)=>{drafts.set(sessionId,text);storage.set(key(`draft:${sessionId}`),text);draftOf.set(sessionId,null);};
+  // Text that was not sent goes back in front of anything typed since.
+  const unsentText=(raw,typed)=>!typed.trim()?raw:!raw.trim() || typed.trim()===raw.trim()?typed:`${raw.trimEnd()}\n\n${typed}`;
   // Identity state survives route replacement; a new row is not a new operation.
   const deletions = new Map();
   const deletionKey=(owner,id)=>JSON.stringify([owner,id]);
@@ -184,7 +219,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -223,10 +258,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       inform(errorMessage(error),true);
     }
   }
-  function expiredSession() {authGeneration++;disconnect();leaveConversation();releasePresenceIdentity();routeVersion++;state.user=null;drafts.clear();attempts.clear();api.clear();showAuth();inform('Your session expired. Sign in with your passkey to continue.',true);}
+  function expiredSession() {authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();routeVersion++;state.user=null;drafts.clear();draftOf.clear();attempts.clear();clearSends();api.clear();showAuth();inform('Your session expired. Sign in with your passkey to continue.',true);}
   async function signOut(remote=true) {
     if(remote)await api.request('/auth/logout',{method:'POST',body:{}});
-    authGeneration++;disconnect();leaveConversation();releasePresenceIdentity();drafts.clear();attempts.clear();
+    authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();drafts.clear();draftOf.clear();attempts.clear();clearSends();
     try {for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user?.id}:`))win.sessionStorage.removeItem(name);}catch{}
     try {for(const name of Object.keys(win.localStorage))if(name.startsWith(`hermes:${state.user?.id}:`))win.localStorage.removeItem(name);}catch{}
     api.clear();state.user=null;showAuth();inform('Signed out. Local drafts on this device were cleared.');
@@ -271,7 +306,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
       sections.append(section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();attempts.clear();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
+    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
     content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
   // A push registration belongs to one sign-in. This record lives for one page
@@ -746,7 +781,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   async function completeDeletion(id,owner) {
     deletions.set(deletionKey(owner,id),'deleted');
-    drafts.delete(id);attempts.delete(id);
+    memory.forget(id);drafts.delete(id);draftOf.delete(id);attempts.delete(id);for(const record of sendsOf(id))endSend(record.attempt.idempotency_key);
     for(const name of ['draft','attempt','run'])for(const persistent of [false,true])storage.set(`hermes:${owner}:${name}:${id}`,null,persistent);
     for(const persistent of [false,true])storage.set(`hermes:${owner}:model-controls:${JSON.stringify([owner,id])}`,null,persistent);
     try{for(const name of Object.keys(win.sessionStorage)){const prefix=`hermes:${owner}:steer:`;if(name.startsWith(prefix) && name.slice(prefix.length,name.lastIndexOf(':'))===id)win.sessionStorage.removeItem(name);}}catch{}
@@ -762,7 +797,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(!current() || deletions.has(identity))return;
     if(!await confirmChange('Delete session?',`Delete “${session.title || 'Untitled session'}”? This removes its stored history from shared Hermes storage. This cannot be undone. Close other clients first: an open session can recreate native history. WhatsApp messages, delivered notifications, memories, created files, logs and backups are not erased.`,{confirmLabel:'Delete session',destructive:true,plainText:true}) || !current())return;
     if(deletions.has(identity))return;
-    deletions.set(identity,'deleting');
+    deletions.set(identity,'deleting');memory.forget(session.id);
     updatePendingDeletions();
     try {
       const result=await api.request(`/sessions/${encodeURIComponent(session.id)}`,{method:'DELETE',body:{confirm:true}});
@@ -785,7 +820,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   // Header transport observation is independent of run recovery and never submits work.
   function watchConversation(session,version,node,refreshTitle) {
     const owner=state.user?.id;
-    let disposed=false,revision=0,offline=win.navigator.onLine===false,transport='connecting',activity='idle',timer=null,controller=null,deadline=null,refreshBackground=null;
+    let disposed=false,revision=0,offline=win.navigator.onLine===false,transport='connecting',activity='idle',timer=null,controller=null,deadline=null,refreshBackground=null,refreshMessages=null;
     let titleRevision=0,renaming=false,queuedProbe=null;
     const labels={connecting:'Connecting…',idle:'Connected · Idle',sending:'Sending',submitted:'Queued',queued:'Queued',running:'Running',waiting_for_approval:'Waiting for approval',waiting_for_clarification:'Waiting for an answer',stopping:'Stopping',stopped:'Stopped',cancelled:'Stopped',failed:'Failed',unknown:'Outcome unknown',reconnecting:'Reconnecting',disconnected:'Disconnected'};
     const active=()=>!disposed && version===routeVersion && owner===state.user?.id;
@@ -803,17 +838,18 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         return;
       }
       // Share this bounded watcher with receipts, even while the run stream is healthy.
-      const token=revision;controller=new win.AbortController();
+      const token=revision;controller=new win.AbortController();const {signal}=controller;
       const titleToken=titleRevision;
       deadline=win.setTimeout(()=>controller?.abort(),10000);
-      const failed=error=>{if(active() && token===revision){if(error.status===401)expiredSession();else failure(token);}};
+      // A newer state may outdate a failed check, never the end of the sign-in.
+      const failed=error=>{if(active()){if(error.status===401)expiredSession();else failure(token);}};
       try{
         // A rejected health read must not drop the shared deadline or single-flight
         // guard while the independent receipt request is still outstanding.
         await Promise.all([
           refreshBackground?.(controller.signal),
           !includeTitle || renaming ? null : refreshTitle(controller.signal,()=>active() && !renaming && titleToken===titleRevision),
-          backgroundOnly || stream && transport==='connected' ? null : api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&limit=1`,{signal:controller.signal}).then(data=>{if(!Array.isArray(data.items))throw new Error('Invalid conversation snapshot');snapshot(data,token);}).catch(failed)
+          backgroundOnly || stream && transport==='connected' ? null : api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&limit=1`,{signal}).then(async data=>{if(!Array.isArray(data.items))throw new Error('Invalid conversation snapshot');snapshot(data,token);await refreshMessages?.(data,signal);}).catch(failed)
         ]);
       }catch(error){failed(error);}
       finally{
@@ -825,10 +861,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const onOffline=()=>{offline=true;revision++;transport='disconnected';render();controller?.abort();};
     const onOnline=()=>{offline=false;revision++;transport='reconnecting';render();void probe();};
     const visible=()=>{if(!doc.hidden){void probe();schedule();}else{win.clearTimeout(timer);timer=null;}};
-    const focus=()=>{void probe(true);};
+    // Finishing a run refreshes receipts only. A returning reader also gets new messages.
+    const refresh=()=>{void probe(true);},focus=()=>{void probe();};
     win.addEventListener('offline',onOffline);win.addEventListener('online',onOnline);win.addEventListener('focus',focus);doc.addEventListener('visibilitychange',visible);
     render();schedule();
-    return {token:()=>revision,success,failure,run,snapshot,rename(pending){titleRevision++;renaming=pending;},background(callback,includeTitle=true){refreshBackground=callback;void probe(true,includeTitle);},refresh:focus,destroy(){disposed=true;queuedProbe=null;controller?.abort();win.clearTimeout(timer);win.clearTimeout(deadline);win.removeEventListener('offline',onOffline);win.removeEventListener('online',onOnline);win.removeEventListener('focus',focus);doc.removeEventListener('visibilitychange',visible);}};
+    return {token:()=>revision,success,failure,run,snapshot,rename(pending){titleRevision++;renaming=pending;},background(callback,includeTitle=true){refreshBackground=callback;void probe(true,includeTitle);},messages(callback){refreshMessages=callback;},refresh,destroy(){disposed=true;queuedProbe=null;controller?.abort();win.clearTimeout(timer);win.clearTimeout(deadline);win.removeEventListener('offline',onOffline);win.removeEventListener('online',onOnline);win.removeEventListener('focus',focus);doc.removeEventListener('visibilitychange',visible);}};
   }
   function releasePresenceIdentity() {releasePushIdentity?.();releasePushIdentity=null;pushIdentityKey=null;}
   async function preparePresenceIdentity(data,current) {
@@ -895,6 +932,29 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(live){live=false;send(false);}
     };
   }
+  const messageBox=()=>h('textarea',{name:'message',rows:2,placeholder:'Message Hermes…','aria-label':'Message Hermes',maxlength:32000});
+  // What a reopened chat shows until fresh data arrives: the last view to read
+  // and scroll, and a box to go on writing in. Nothing in it can act.
+  function savedView(header,sessionId,owner,current) {
+    const view=memory.view(owner,sessionId);if(!view)return null;
+    view.className='messages saved-view';view.setAttribute('aria-label','Conversation');view.setAttribute('aria-busy','true');
+    const draftKey=key(`draft:${sessionId}`),textarea=messageBox(),opened=watchOpened(view),stale=h('div',{class:'stale-view',role:'status',hidden:true});
+    const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
+    textarea.value=boxText(sessionId);textarea.addEventListener('input',typed);
+    content.replaceChildren(header,view,stale,h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
+      h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true}))));
+    view.scrollTop=view.scrollHeight;
+    return {textarea,marks:()=>readingMarks(view),left:()=>view.scrollHeight-view.scrollTop,
+      // Settles when the reader asks again or the connection comes back.
+      retry:(error,connection)=>new Promise(resolve=>{
+        const bottom=atBottom(view),before=stopExtras,again=button('Retry opening session',()=>finish(),'secondary');
+        const finish=()=>{if(again.disabled)return;again.disabled=true;connection?.messages(null);win.removeEventListener('online',finish);view.setAttribute('aria-busy','true');resolve();};
+        connection?.messages(finish);win.addEventListener('online',finish);stopExtras=()=>{win.removeEventListener('online',finish);before?.();};
+        view.removeAttribute('aria-busy');stale.replaceChildren(h('p',{},`This view may be out of date. ${errorMessage(error)}`),again);stale.hidden=false;
+        if(bottom)view.scrollTop=view.scrollHeight;
+      }),
+      open:openTurns(view),reopen:opened,leave(messages){textarea.removeEventListener('input',typed);opened(messages);}};
+  }
   // An answer is seen when it is finished and its page is visible, not when it arrives.
   // PUT, because repeating it is safe: it never submits, steers or stops work.
   const seenRuns=new Set();
@@ -918,12 +978,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const version = ++routeVersion,owner=state.user?.id;
     const current=()=>!destroyed && version===routeVersion && owner===state.user?.id;
     const resolveTitle=!Object.hasOwn(session,'title');
-    state.view='chats';state.session=session;
+    state.view='chats';state.session=session;openingSession=session.id;
     for(const item of nav.children)item.setAttribute('aria-current',item.dataset.view==='chats'?'page':'false');
     const title=session.title || (resolveTitle?'Session':'Untitled session');
     const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>navigate('chats'),'quiet',{'aria-label':'Back to chats'}),h('div',{class:'conversation-title'},h('h1',{title},title),button(icon('edit'),()=>renameSession(session),'quiet',{'aria-label':'Rename session',disabled:resolveTitle})),h('span',{class:'conversation-status',role:'status','aria-live':'polite'}));
-    content.classList.add('conversation');content.replaceChildren(header,h('p',{class:'loading'},'Loading…'));
-    if(resolveTitle) {
+    content.classList.add('conversation');
+    const viewOwner=JSON.stringify([owner,state.user?.profile]),early=notificationTarget?null:savedView(header,session.id,viewOwner,current);
+    if(!early)content.replaceChildren(header,h('p',{class:'loading'},'Loading…'));
+    while(resolveTitle) {
       try {
         const metadata=await api.request(`/sessions/${encodeURIComponent(session.id)}`);
         if(!current())return;
@@ -931,9 +993,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         session.title=metadata.title;
         const heading=header.querySelector('h1');heading.textContent=heading.title=session.title || 'Untitled session';
         header.querySelector('[aria-label="Rename session"]').disabled=false;
+        break;
       } catch(error) {
         if(!current())return;
         if(error.status===401){expiredSession();return;}
+        if(early && transientReadFailure(error)){await early.retry(error);if(!current())return;continue;}
+        memory.forget(session.id);
         const heading=header.querySelector('h1');heading.textContent=heading.title='Session unavailable';
         content.replaceChildren(header,h('p',{class:'inline-error',role:'status'},errorMessage(error)),button('Retry opening session',()=>{if(current())void action(null,()=>openSession({id:session.id},notificationTarget));},'secondary'));
         return;
@@ -948,16 +1013,20 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       } catch(error) {if(current() && latest() && !signal.aborted && error.status===401)expiredSession();}
     };
     const connection=watchConversation(session,version,header.querySelector('.conversation-status'),refreshTitle);headerState=connection;
-    const initial=connection.token();
-    let result;
-    try {result=await api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&turn_boundary=true`);}
-    catch(error){
-      if(!current())return;
-      if(error.status===401){expiredSession();return;}
-      connection.failure(initial);
-      content.replaceChildren(header,h('p',{class:'inline-error',role:'status'},errorMessage(error)),
-        button('Retry opening session',()=>{if(current())void action(null,()=>openSession({id:session.id},notificationTarget));},'secondary'));
-      return;
+    let initial=connection.token(),result;
+    for(;;) {
+      try {result=await api.request(`/sessions/${encodeURIComponent(session.id)}/messages?latest=true&turn_boundary=true`);break;}
+      catch(error){
+        if(!current())return;
+        if(error.status===401){expiredSession();return;}
+        connection.failure(initial);
+        if(early && transientReadFailure(error)){await early.retry(error,connection);if(!current())return;initial=connection.token();continue;}
+        // A chat that is gone, or no longer open to this account, shows nothing old.
+        memory.forget(session.id);
+        content.replaceChildren(header,h('p',{class:'inline-error',role:'status'},errorMessage(error)),
+          button('Retry opening session',()=>{if(current())void action(null,()=>openSession({id:session.id},notificationTarget));},'secondary'));
+        return;
+      }
     }
     if (!current()) return;
     connection.snapshot(result,initial);
@@ -991,7 +1060,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100
       && !win.getSelection()?.toString() && (!initialRestorePending || !initialScrollAway);
     stopDisclosureReachability=observeDisclosureReachability(messages,current);
-    const resultIds=new Set();
+    const folds=observeTurnFolds(messages,disclosure,current);
+    const resultIds=new Set(),saved=trackSaved(messages);
     let reflowBackground=()=>({changed:false,tail:false});
     const reminderIds=new Set();
     function renderReminders(owner) {
@@ -1008,12 +1078,18 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       for(const item of items)if(item.role==='tool' && item.tool_call_id)resultIds.add(item.tool_call_id);
       const rendered=[];
       for(const item of items) {
+        saved.note(item);
         if(item.role==='assistant' && Array.isArray(item.public_commentary))for(const entry of item.public_commentary){
           if(typeof entry?.content==='string' && entry.content.trim())rendered.push(markHistoryNode(publicActivity(entry.content,undefined,Object.hasOwn(entry,'timestamp')?entry.timestamp:entry.observed_at),{...entry,role:'assistant',run_id:item.run_id,session_id:item.session_id || session.id},session.id));
         }
-        const node=renderMessage(item.role==='assistant' ? {...item,tool_calls:(item.tool_calls || []).filter(call=>!call.id || !resultIds.has(call.id))} : item);
+        const openCalls=item.role==='assistant' ? (item.tool_calls || []).filter(call=>!call.id || !resultIds.has(call.id)) : [];
+        const node=renderMessage(item.role==='assistant' ? {...item,tool_calls:openCalls} : item);
+        // The result of an open call can arrive later and then takes its place.
+        const callRows=openCalls.length?node.querySelectorAll('.tool-preview'):[];openCalls.forEach((call,i)=>{if(call.id && callRows[i])callRows[i].dataset.openCall=call.id;});
         if(node.nodeType===11 && !node.childNodes.length)continue;
-        markHistoryNode(node,item,session.id);
+        markHistoryNode(node,item,session.id);folds.saved(node,item);
+        // Text that came with tool calls is a step, as it is in the live turn.
+        if(item.role==='assistant' && item.tool_calls?.length && node.matches?.('.assistant-message'))node.dataset.turnStep='true';
         if(item.role==='assistant' && item.source==='journal' && item.run_id && item.channel!=='commentary')
           deferPublicTail(node,item.public_tail,item.observed_at,{run_id:item.run_id,session_id:item.session_id || session.id,source:item.source});
         const previous=rendered.at(-1);
@@ -1025,14 +1101,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       return rendered;
     }
-    messages.append(...renderPage(result.items));
+    messages.append(...renderPage(result.items));folds.refresh();
     let oldestOffset=result.offset ?? 0,loadingOlder=null;
     // Later turns can push the last answer off this page, and two turns can have
     // equal text, so the server names the run only on the page with its answer.
     const noticeAnswer=page=>{if(!result.run && result.last_run?.id && page.answered_run_id===result.last_run.id)markSeen(result.last_run,version);};
     const turnHint=h('p',{class:'caption turn-continuation',hidden:!result.turn_boundary?.truncated},'This turn continues earlier. Load older messages to see the rest.');
     messages.prepend(turnHint);
-    let more,renderApprovals=()=>{},approvalHistoryReader=null;
+    let more,latest=null,renderApprovals=()=>{},settleSavedSend=()=>{},approvalHistoryReader=null;
     const loadOlder=()=>{
       if(loadingOlder)return loadingOlder;
       if(!current() || oldestOffset<=0)return Promise.resolve(false);
@@ -1049,20 +1125,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const previousHeight=messages.scrollHeight,previousTop=messages.scrollTop;
         const viewport=messages.getBoundingClientRect(),readerAnchor=[...messages.children].find(node=>{
           const rect=node.getBoundingClientRect();
-          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden;
+          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold');
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
-        const olderNodes=renderPage(page.items),earliest=turnHint.nextElementSibling;
+        settleSavedSend(page.items);
+        const olderNodes=renderPage(page.items?.filter(item=>!saved.hasId(item.id))),earliest=turnHint.nextElementSibling;
         const seam=olderNodes.at(-1);
         if(seam?.matches?.('details.tool-activity') && earliest?.matches?.('details.tool-activity')) {
           earliest.querySelector('.tool-rows').prepend(...seam.querySelector('.tool-rows').children);
           refreshToolActivity(earliest);olderNodes.pop();
         }
-        fragment.append(...olderNodes);
+        fragment.append(...olderNodes);latest?.read(fragment);
         turnHint.after(fragment);
         approvalHistoryAnchors=null;
         turnHint.hidden=!page.turn_boundary?.truncated;
         oldestOffset=page.offset ?? offset;noticeAnswer(page);
+        // Steps the reader can already see stay open when their turn completes.
+        folds.refresh({older:new Set(olderNodes)});
         reflowBackground();
         renderApprovals();
         if(!page.items?.length || oldestOffset===0)more?.remove();
@@ -1074,15 +1153,24 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }
         return Boolean(page.items?.length);
       })();
-      const pending=request.finally(()=>{if(loadingOlder===pending)loadingOlder=null;});
-      loadingOlder=pending;
+      const pending=request.finally(()=>{if(loadingOlder===pending)loadingOlder=null;more?.removeAttribute('aria-busy');});
+      loadingOlder=pending;more?.setAttribute('aria-busy','true');
       return pending;
     };
+    let older=null;const olderNote=h('p',{class:'caption older-note',role:'status'},'Older messages could not be loaded. Use the button to try again.');
     if(oldestOffset > 0){
-      more=button('Load older messages',e=>action(e.currentTarget,loadOlder),'secondary');
+      more=button('Load older messages',e=>action(e.currentTarget,async()=>{try{await loadOlder();}catch(error){if(error.status!==401)older?.stop(error);throw error;}if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'secondary older-messages');
       messages.prepend(more);
     }
     if (!result.items?.length) messages.append(empty('New chat',''));
+    // A reader who scrolled up in the saved view may be looking at an older page.
+    for(let pages=0;early && pages<5 && oldestOffset>0;pages++){
+      const marks=early.marks();
+      if(!marks || marks.some(({node})=>sameNode(messages,node)))break;
+      try{if(!await loadOlder())break;}
+      catch(error){if(!current())return;if(error.status===401){expiredSession();return;}break;}
+      if(!current())return;
+    }
     let notificationTargetNode=null,notificationTargetRun=null,notificationTargetRead=null,notificationTargetNotice=null;
     const showRequestTargetNotice=retryable=>{
       notificationTargetNotice?.remove();
@@ -1146,7 +1234,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         h('p',{class:'notification-request-input'},run.input),
         h('strong',{},run.status==='completed'?'Result':'Status'),
         run.status==='completed' && typeof run.output==='string' && run.output.trim()
-          ? renderMarkdown(doc,run.output)
+          ? answerBody(run.output,`journal:${run.id}:assistant`,session.id).body
           : h('p',{class:'notification-request-result'},run.status==='failed'
             ? 'The request failed. Review its session for details.'
             : `The request status is ${typeof run.status==='string'?run.status:'unavailable'}.`));
@@ -1172,18 +1260,22 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!current())return;
     }
     const draftKey=key(`draft:${session.id}`);
-    const textarea = h('textarea',{name:'message',rows:2,placeholder:'Message Hermes…','aria-label':'Message Hermes',maxlength:32000});
-    textarea.value=drafts.get(session.id) ?? storage.get(draftKey) ?? '';
+    const textarea = early?.textarea ?? messageBox(),savedDraft=boxText(session.id);
+    if(textarea.value!==savedDraft)textarea.value=savedDraft;
+    // Moving the box into the fresh composer drops focus, so note it first.
+    const typing=early && doc.activeElement===textarea?[textarea.selectionStart,textarea.selectionEnd]:null;
     const selectedPhotos=[];
-    let pendingPhotoSubmission=null;
     const photoInput=h('input',{class:'photo-input',type:'file',hidden:true,multiple:true,accept:'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp','aria-label':'Add photos'});
     const addPhotos=button('',()=>photoInput.click(),'quiet',{'aria-label':'Add photos',title:'Add up to four JPEG, PNG, or WebP photos'});
     addPhotos.append(icon('image'));
     const photoTray=h('div',{class:'photo-tray',hidden:true,'aria-label':'Selected photos'});
     const photoStatus=h('p',{class:'photo-status caption',role:'status','aria-live':'polite',hidden:true});
-    const releasePreview=photo=>{if(photo.previewUrl)win.URL?.revokeObjectURL?.(photo.previewUrl);};
     const releasePhoto=async photo=>{if(photo.metadata)try{await api.request(`/sessions/${encodeURIComponent(session.id)}/attachments/${photo.metadata.id}`,{method:'DELETE'});}catch{}};
-    const clearPhotos=(release=true)=>{const retained=new Set(pendingPhotoSubmission?.attachmentIds || []);for(const photo of selectedPhotos){if(release && !retained.has(photo.metadata?.id))void releasePhoto(photo);releasePreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
+    // Leaving the chat before its photos are uploaded cancels the message. The files stay.
+    const dropUploads=photos=>{for(const photo of photos)if(photo.metadata){void releasePhoto(photo);photo.metadata=null;photo.uploadKey=win.crypto.randomUUID();}};
+    // Photos of an uncertain message stay as they are until its outcome is known.
+    const lockedPhoto=photo=>sendsOf(session.id,'uncertain').some(record=>record.photos.includes(photo));
+    const clearPhotos=()=>{for(const record of sendsOf(session.id,'sending'))if(record.attempt.upload_pending)dropUploads(record.photos);for(const photo of selectedPhotos){if(!lockedPhoto(photo))void releasePhoto(photo);dropPreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
     const renderPhotoSelection=()=>{
       photoTray.replaceChildren();
       selectedPhotos.forEach((photo,index)=>{
@@ -1204,21 +1296,25 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             if(!current())return;
             const position=selectedPhotos.indexOf(photo);
             if(position<0)return;
-            releasePreview(photo);selectedPhotos.splice(position,1);photoStatus.hidden=true;renderPhotoSelection();
+            dropPreview(photo);selectedPhotos.splice(position,1);photoStatus.hidden=true;renderPhotoSelection();
           });
         },'quiet photo-remove',{'aria-label':`Remove photo ${index+1}`});
-        const inFlight=pendingPhotoSubmission?.attachmentIds.includes(photo.metadata?.id);
-        remove.disabled=!!inFlight || !!photo.removing;remove.dataset.locked=String(!!inFlight || !!photo.removing);
+        remove.disabled=lockedPhoto(photo) || !!photo.removing;remove.dataset.locked=String(remove.disabled);
         const preview=photo.previewUrl || photo.metadata?.url;
         photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${index+1}`}):h('span',{class:'caption'},'Photo selected'),remove));
       });
-      photoTray.hidden=!selectedPhotos.length;
+      photoTray.hidden=!photoTray.childNodes.length;
     };
+    // The photos of a message leave the box with it. What comes back goes before newer ones.
+    const takePhotos=photos=>{for(const photo of photos)if(selectedPhotos.includes(photo))selectedPhotos.splice(selectedPhotos.indexOf(photo),1);renderPhotoSelection();};
+    const previewOf=file=>{try{return win.URL?.createObjectURL?.(file) || '';}catch{return '';}};
+    const returnPhotos=photos=>{selectedPhotos.unshift(...photos);renderPhotoSelection();};
     photoInput.addEventListener('change',()=>{
       const files=[...(photoInput.files || [])];
       photoInput.value='';
       if(!files.length)return;
-      if(selectedPhotos.length+files.length>4){
+      // Photos on their way can come back, so they count too.
+      if(selectedPhotos.length+files.length+sendsOf(session.id,'sending').reduce((sum,record)=>sum+record.photos.length,0)>4){
         photoStatus.hidden=false;photoStatus.textContent='Choose no more than four photos per message.';
         return;
       }
@@ -1235,16 +1331,114 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           photoStatus.hidden=false;photoStatus.textContent='Choose a JPEG, PNG, or WebP photo.';
           return null;
         }
-        let previewUrl='';
-        try{previewUrl=win.URL?.createObjectURL?.(file) || '';}catch{}
-        return {file,previewUrl,uploadKey:win.crypto.randomUUID(),metadata:null};
+        return {file,previewUrl:previewOf(file),uploadKey:win.crypto.randomUUID(),metadata:null};
       });
-      if(supported.some(photo=>!photo)){for(const photo of supported)if(photo)releasePreview(photo);return;}
+      if(supported.some(photo=>!photo)){for(const photo of supported)if(photo)dropPreview(photo);return;}
       selectedPhotos.push(...supported);
       photoStatus.hidden=true;photoStatus.textContent='';
       renderPhotoSelection();
     });
     const accepted=result.run || result.last_run;
+    // A message shows as soon as it is sent. Its key links the one copy on
+    // screen to the attempt journal until the server or saved history has it.
+    const sentMessages=new Map();let openedText=textarea.value.trim(),emptyChat=null;
+    const sendState=record=>{
+      const {attempt}=record,sendKey=attempt.idempotency_key,node=sentMessages.get(sendKey);if(!node)return;
+      const uncertain=record.state==='uncertain',newest=()=>attempts.get(session.id)?.idempotency_key===sendKey;
+      // The journal holds only the newest attempt, so only that one can be retried.
+      const retry=uncertain && newest()?button('Retry',()=>{
+        if(!current() || !newest())return;
+        if(dispatch===submit)return action(send,()=>submit(attempts.get(session.id)));
+        inform('This message can be retried when the current run has finished.');
+      },'secondary',{'aria-label':'Retry this message'}):null;
+      node.querySelector('.send-state')?.remove();node.dataset.sendState=record.state;
+      node.append(h('div',{class:'send-state caption',role:'status'},h('span',{},uncertain?'Not confirmed. This message may already have been sent.':'Sending…'),retry));
+    };
+    const showSent=record=>{
+      const {attempt,photos}=record;let node=sentMessages.get(attempt.idempotency_key);
+      if(!node){
+        for(const older of sentMessages.values())older.querySelector('.send-state button')?.remove();
+        node=renderMessage({role:'user',content:attempt.input,session_id:session.id});node.sentAt=record.at;
+        if(photos.length)node.append(h('div',{class:'message-photos','aria-label':'Attached photos'},...photos.map(photo=>{
+          const src=photo.previewUrl || photo.metadata?.url;
+          return src?h('img',{src,alt:'Attached photo'}):h('p',{class:'caption'},'Photo attached');
+        })));
+        sentMessages.set(attempt.idempotency_key,node);
+      }
+      emptyChat=messages.querySelector('.empty') || emptyChat;emptyChat?.remove();
+      // A retry is the same message, so it keeps its place.
+      if(node.parentElement!==messages)messages.append(node);
+      sendState(record);return node;
+    };
+    // Messages from elsewhere can have arrived below one whose sending was uncertain.
+    const overtaken=node=>{const all=[...messages.children];return all.slice(all.indexOf(node)+1).some(other=>other.matches('.message,[data-history-id]'));};
+    const withReminders=node=>{const own=[node];while(own.at(-1).nextElementSibling?.matches('.process-history'))own.push(own.at(-1).nextElementSibling);return own;};
+    const withdrawSent=sendKey=>{
+      sentMessages.get(sendKey)?.remove();sentMessages.delete(sendKey);
+      if(emptyChat && !messages.querySelector('.message,details,.card'))messages.append(emptyChat);
+    };
+    const savedRun=run=>[...messages.querySelectorAll('[data-turn-start=true][data-history-id]')].some(node=>node.dataset.historyRun===run.id);
+    const liveRun=run=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyRun===run.id);
+    // Turns started from this chat. Their saved messages are already on screen.
+    const ownRuns=new Map(),ran=(run,input)=>{if(run?.id && !ownRuns.has(run.id))ownRuns.set(run.id,{input:input ?? '',created_at:run.created_at});};
+    // Accepted messages whose turn was not followed here, because a newer one was sent.
+    // Their answer shows at once if it is there. History brings the whole turn.
+    const behind=new Map();
+    const answered=run=>run.status==='completed' && typeof run.output==='string' && !!run.output.trim();
+    const toEnd=node=>{keepPlace(messages,()=>messages.append(...withReminders(node)));approvalHistoryAnchors=null;};
+    const showBehind=(run,node)=>{
+      const answer=answered(run)
+        ?renderMessage({id:`journal:${run.id}:assistant`,role:'assistant',content:run.output,timestamp:run.updated_at,run_id:run.id,session_id:session.id}):null;
+      behind.set(run.id,{node,answer});if(!answer)return;
+      keepPlace(messages,()=>{withReminders(node).at(-1).after(answer);folds.refresh();});markSeen(run,version);
+    };
+    // The copy on screen becomes the saved message, unless history already has it.
+    const settleSent=(attempt,run)=>{
+      ran(run,attempt.input);
+      const node=sentMessages.get(attempt.idempotency_key);if(!node)return null;
+      if(savedRun(run)){withdrawSent(attempt.idempotency_key);return null;}
+      sentMessages.delete(attempt.idempotency_key);
+      const atBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
+      const saved=renderMessage({role:'user',content:attempt.input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments});
+      const photos=saved.querySelector('.message-photos');
+      node.querySelector('.message-author').replaceWith(saved.querySelector('.message-author'));
+      node.querySelector('.send-state')?.remove();node.querySelector('.message-photos')?.remove();if(photos)node.append(photos);
+      delete node.dataset.sendState;Object.assign(node.dataset,saved.dataset);
+      node.after(...renderReminders(run));approvalHistoryAnchors=null;
+      if(atBottom)messages.scrollTop=messages.scrollHeight;
+      return node;
+    };
+    const restoreText=(raw,onlyIfEmpty=false)=>{
+      const typed=writtenText(session.id,textarea.value);
+      // Text the reader found in the box and then changed is already their choice.
+      if(!raw.trim() || typed.trim() && (onlyIfEmpty || openedText===raw.trim()))return false;
+      const next=unsentText(raw,typed),shift=typed.trim()?next.length-typed.length:0,start=textarea.selectionStart+shift,end=textarea.selectionEnd+shift;
+      if(next===typed)return false;
+      textarea.value=next;if(shift)textarea.setSelectionRange(start,end);
+      setDraft(session.id,next);return true;
+    };
+    const sameDraft=attempt=>draftOf.has(session.id)?draftOf.get(session.id)===attempt.idempotency_key:(drafts.get(session.id) ?? textarea.value).trim()===attempt.input;
+    // A reply can arrive after this chat was reopened. The open view shows it.
+    currentSends={owner:state.user?.id,sessionId:session.id,
+      uncertain(record){
+        const sendKey=record.attempt.idempotency_key;sendState(record);returnPhotos(record.photos);
+        // Only the newest message can be retried from the box. The text of an older one stays in the chat.
+        if(attempts.get(session.id)?.idempotency_key===sendKey && restoreText(record.raw,true))draftOf.set(session.id,sendKey);
+      },
+      rejected(record){
+        const sendKey=record.attempt.idempotency_key;withdrawSent(sendKey);returnPhotos(record.photos);restoreText(record.raw);
+        // From now on this is the reader's own draft, which no other message may clear.
+        if(draftOf.get(session.id)===sendKey)draftOf.set(session.id,null);
+      },
+      accepted(attempt,run,draftSent){
+        if(draftSent)textarea.value='';
+        const node=settleSent(attempt,run);if(!node || liveRun(run))return;
+        const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4),passed=overtaken(node);
+        // An answer that is there already belongs beside its question, also when newer turns have finished.
+        if(later || passed && answered(run) || dispatch!==submit || send.disabled){showBehind(run,node);return;}
+        if(passed)toEnd(node);
+        void trackRun({...run,session_id:session.id},messages,composerAction);
+      }};
     const approvalNotice=h('div',{class:'approval-notice',role:'status','aria-live':'polite',hidden:true});
     const approvalCards=new Map(),approvalItems=new Map(),approvalFinals=new Map(),approvalCardViews=new Map(),approvalActionStates=new Map(),approvalDetailReads=new Map(),
       approvalDetailEpochs=new Map();
@@ -1656,7 +1850,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const effectiveStatus=actionState.pending?'sending':actionState.uncertain?'unknown'
         :actionState.needsFreshAuthority && ['pending','sending'].includes(status)?'details_unavailable'
         :status==='pending' && approvalExpired(item)?'expired':status;
-      view.heading.textContent=labels[effectiveStatus] || 'Approval unavailable';
+      view.heading.textContent=labels[effectiveStatus] || 'Approval unavailable';card.dataset.needed=String(effectiveStatus==='pending');
       view.error.textContent=actionState.error;view.error.hidden=!actionState.error;
       view.itemError.hidden=typeof item.error!=='string' || !item.error;
       view.expires.hidden=!Number.isFinite(item.expires_at) || effectiveStatus!=='pending';
@@ -2295,29 +2489,52 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       pending={...pending,attachment_ids:[],legacy_text:true};
       attempts.set(session.id,pending);storage.set(key(`attempt:${session.id}`),JSON.stringify(pending));
     }
-    if(accepted?.idempotency_key && accepted.idempotency_key===pending?.idempotency_key){
-      attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);
-      if(textarea.value.trim()===pending.input){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
-      pending=null;
-    }
+    const savedSend=(sendKey,items)=>items?.some(item=>item.role==='user' && item.kind!=='guidance' && item.idempotency_key===sendKey);
+    // History has this message, so nothing of it is left to send.
+    const forgetSend=sendKey=>{
+      withdrawSent(sendKey);takePhotos(sends.get(sendKey)?.photos || []);endSend(sendKey);
+      const attempt=attempts.get(session.id);if(attempt?.idempotency_key!==sendKey)return false;
+      if(sameDraft(attempt)){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+      clearAttempt(session.id,sendKey);return true;
+    };
+    settleSavedSend=items=>{
+      // Earlier uncertain messages count too. Only the newest one is in the journal.
+      for(const sendKey of [...sentMessages.keys()])if(savedSend(sendKey,items) && forgetSend(sendKey))photoStatus.hidden=true;
+    };
+    if(pending)attempts.set(session.id,pending);
+    for(const sendKey of new Set([...sendsOf(session.id).map(record=>record.attempt.idempotency_key),pending?.idempotency_key]))
+      if(sendKey && (accepted?.idempotency_key===sendKey || savedSend(sendKey,result.items)))forgetSend(sendKey);
+    pending=attempts.get(session.id);
     if(pending?.upload_pending===true && !Array.isArray(pending.attachment_ids)){
-      // Files do not survive composer teardown; only this marker proves no run dispatch.
-      attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);
+      const record=sends.get(pending.idempotency_key),raw=record?.raw ?? (pending.input===photoPrompt?'':pending.input);
+      // This marker proves that no run was dispatched. The files are still here unless the
+      // page was loaded again. They come back as new entries, which the old upload cannot touch.
+      const files=record?.photos.length && record.photos.every(photo=>photo.file)?record.photos.map(photo=>photo.file):[];
+      selectedPhotos.push(...files.map(file=>({file,previewUrl:previewOf(file),uploadKey:win.crypto.randomUUID(),metadata:null})));
+      endSend(pending.idempotency_key);clearAttempt(session.id,pending.idempotency_key);restoreText(raw);
       pending=null;
       photoStatus.hidden=false;
-      photoStatus.textContent='Photos could not be restored. Your draft is retained; select them again before sending.';
+      photoStatus.textContent=files.length?'The message was not sent, because the chat was closed during the photo upload. Your text and photos are ready to send again.'
+        :'Photos could not be restored. Your draft is retained; select them again before sending.';
     }
-    if(Array.isArray(pending?.attachment_ids) && pending.attachment_ids.length<=4){
-      for(const id of pending.attachment_ids){
-        if(typeof id!=='string' || !/^[a-f0-9]{32}$/.test(id))continue;
-        selectedPhotos.push({file:null,previewUrl:'',uploadKey:'',metadata:{
-          id,status:'pending',url:photoURL(session.id,id)}});
+    // After a reload only the journal knows the message, and nobody waits for its answer.
+    if(pending?.idempotency_key && pending.input && !sends.has(pending.idempotency_key)){
+      const ids=Array.isArray(pending.attachment_ids) && pending.attachment_ids.length<=4?pending.attachment_ids:[];
+      sends.set(pending.idempotency_key,{owner:state.user?.id,sessionId:session.id,attempt:pending,state:'uncertain',at:Date.now()/1000,
+        raw:textarea.value.trim()===pending.input?textarea.value:pending.input===photoPrompt?'':pending.input,
+        photos:ids.filter(id=>typeof id==='string' && /^[a-f0-9]{32}$/.test(id)).map(id=>({file:null,previewUrl:'',uploadKey:'',metadata:{id,status:'pending'}}))});
+    }
+    for(const record of sendsOf(session.id)){
+      for(const photo of record.photos){
+        if(photo.metadata)photo.metadata.url=photoURL(session.id,photo.metadata.id);
+        if(record.state==='returned' && photo.file)photo.previewUrl=previewOf(photo.file);
       }
-      pendingPhotoSubmission={attachmentIds:[...pending.attachment_ids],photos:[...selectedPhotos]};
-      renderPhotoSelection();
+      if(!['sending','accepted'].includes(record.state))selectedPhotos.push(...record.photos);
+      if(record.state==='returned')sends.delete(record.attempt.idempotency_key);else showSent(record);
     }
+    renderPhotoSelection();
     let draftRevision=0;
-    textarea.addEventListener('input',()=>{if(version!==routeVersion)return;draftRevision++;drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);});
+    textarea.addEventListener('input',()=>{if(version!==routeVersion)return;draftRevision++;draftOf.set(session.id,null);drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);});
     // Capability gated steering never falls back to submitting a new turn.
     let steeringRun=null,steeringEnabled=false,steeringBusy=false,steeringStatus='idle',steeringStop=null,controlsRevision=0,clearedSteer=null,stopHeading=null,placeGuidance=null;
     const steeringOwner=state.user?.id,steeringOutcomes=new Map();
@@ -2403,9 +2620,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const modelObserver=new win.MutationObserver(syncModelLock);modelObserver.observe(send,{attributes:true,attributeFilter:['disabled','data-state']});syncModelLock();
     win.addEventListener('focus',refreshSteering);
     const previousExtras=stopExtras;stopExtras=()=>{steeringRun=null;clearPhotos();win.removeEventListener('focus',refreshSteering);modelObserver.disconnect();modelControls.destroy();previousExtras?.();};
-    async function submit() {
-      if(!textarea.value.trim() && !selectedPhotos.length)return;
-      const input=textarea.value.trim() || 'Please describe the attached image(s), including any visible text.';
+    async function submit(retry=null) {
+      if(!retry && !textarea.value.trim() && !selectedPhotos.length)return;
+      const input=retry?.input || textarea.value.trim() || photoPrompt;
       let previous=attempts.get(session.id);
       try { previous ||= JSON.parse(storage.get(key(`attempt:${session.id}`))); } catch {}
       if(Array.isArray(previous?.attachment_ids)){
@@ -2418,6 +2635,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           throw new Error('The original text and photo selection must be retried unchanged while the send outcome is uncertain.');
         }
       }
+      if(previous?.input===input && sends.get(previous.idempotency_key)?.state==='sending')throw new Error('This message is still being sent. Wait for its result before you send it again.');
+      if(selectedPhotos.some(photo=>photo.removing)){
+        photoStatus.hidden=false;photoStatus.textContent='Photo selection changed before sending. The remaining selected photos are ready to send.';
+        return;
+      }
       if(previous?.input!==input && !modelControls.canSubmit())throw new Error('Saved model choice could not be checked. Reload before sending.');
       const selection=modelControls.selection();
       const attempt=previous?.input===input ? previous : {input,idempotency_key:win.crypto.randomUUID(),upload_pending:true,...(selection?{selection}:{} )};
@@ -2426,6 +2648,24 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         : [...selectedPhotos];
       attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));syncModelLock();
       const owner=state.user?.id;
+      const sendKey=attempt.idempotency_key,earlier=sends.get(sendKey);
+      // The box empties now; the stored draft keeps the text until the outcome is known.
+      const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:earlier?.raw ?? (input===photoPrompt?'':input);
+      const record={owner,sessionId:session.id,attempt,raw,photos:submittedPhotos,state:'sending',at:earlier?.at ?? Date.now()/1000};
+      sends.delete(sendKey);sends.set(sendKey,record);takePhotos(submittedPhotos);
+      if(took){if(raw.trim())setDraft(session.id,raw);draftOf.set(session.id,sendKey);textarea.value='';openedText='';}
+      // Gone when history already showed the message, after a deletion and after signing out.
+      const open=()=>owner===state.user?.id?sends.get(sendKey):null;
+      const openView=()=>owner===state.user?.id && currentSends?.owner===owner && currentSends.sessionId===session.id?currentSends:null;
+      const notSent=()=>{
+        const own=open();if(!own)return;
+        const view=openView(),typed=writtenText(session.id,boxText(session.id));
+        sends.delete(sendKey);clearAttempt(session.id,sendKey);
+        if(view){view.rejected(own);return;}
+        if(own.raw.trim())setDraft(session.id,unsentText(own.raw,typed));
+        if(own.photos.length){for(const photo of own.photos)dropPreview(photo);own.state='returned';sends.set(sendKey,own);}
+      };
+      if(!overtaken(showSent(record)))messages.scrollTop=messages.scrollHeight;
       composerAction.set('sending');connection.run('sending');const token=connection.token();
       let run,runDispatched=false;try{
         for(let index=0;index<submittedPhotos.length;index++){
@@ -2436,35 +2676,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             method:'POST',rawBody:photo.file,headers:{'Idempotency-Key':photo.uploadKey}});
           if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('Photo upload response was invalid.');
           photo.metadata=metadata;
-          if(!current() || !selectedPhotos.includes(photo) || photo.removing){
-            void releasePhoto(photo);
-            if(!Array.isArray(attempt.attachment_ids) && owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-              attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
-            }
-            if(current()){connection.failure(token);composerAction.set('idle');syncModelLock();}
-            return;
-          }
+          if(!current()){dropUploads(submittedPhotos);notSent();return;}
         }
-        if(submittedPhotos.some(photo=>!selectedPhotos.includes(photo) || photo.removing)){
-          pendingPhotoSubmission=null;
-          if(!Array.isArray(attempt.attachment_ids) && owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-            attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
-          }
-          connection.failure(token);composerAction.set('idle');syncModelLock();
-          photoStatus.hidden=false;
-          photoStatus.textContent='Photo selection changed before sending. The remaining selected photos are ready to send.';
-          renderPhotoSelection();
-          return;
-        }
-        photoStatus.hidden=false;
-        photoStatus.textContent=submittedPhotos.length?'Sending message with photos…':'Sending message…';
+        // A text message says by itself that it is being sent.
+        photoStatus.hidden=!submittedPhotos.length;
+        photoStatus.textContent=submittedPhotos.length?'Sending message with photos…':'';
         const attachments=Array.isArray(attempt.attachment_ids)
           ? attempt.attachment_ids : submittedPhotos.map(photo=>photo.metadata.id);
         attempt.attachment_ids=attachments;
         delete attempt.upload_pending;
         attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));
-        pendingPhotoSubmission={attachmentIds:attachments,photos:submittedPhotos};
-        renderPhotoSelection();
         const {attachment_ids: savedAttachmentIds,legacy_text: savedLegacyText,...requestAttempt}=attempt;
         runDispatched=true;
         run=await api.request('/runs',{method:'POST',body:{session_id:session.id,...requestAttempt,...(attachments.length?{attachments}:{})}});
@@ -2475,38 +2696,45 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const rejectedBeforeAdmission=!runDispatched || [400,413,422,507].includes(error.status)
           || error.status===503 && ['photos_disabled_before_admission','photos_unavailable_before_admission'].includes(error.code)
           || error.status===409 && error.code==='attachment_error';
-        if(rejectedBeforeAdmission){
-          pendingPhotoSubmission=null;
-          if(owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-            attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
-          }
-        }
+        // The status lines take room from the chat. A reader at the bottom keeps the bottom.
+        const followed=version===routeVersion && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
+        if(followed)(win.requestAnimationFrame || (next=>next()))(()=>{if(version===routeVersion)messages.scrollTop=messages.scrollHeight;});
+        if(rejectedBeforeAdmission){if(!runDispatched && !current())dropUploads(submittedPhotos);notSent();}
+        else{const own=open();if(own){own.state='uncertain';openView()?.uncertain(own);}}
         if(version===routeVersion){
           photoStatus.hidden=false;
           photoStatus.textContent=rejectedBeforeAdmission
             ? `${submittedPhotos.length?'Photo or message was not sent. Your text and selected photos are retained.':'Message was not sent. Your text is retained.'} ${error.message || 'Correct the issue and try again.'}`
             : `The send outcome is uncertain. ${submittedPhotos.length?'Your text and submitted photos are retained':'Your text is retained'}; retry the original request unchanged. ${error.message || ''}`;
-          renderPhotoSelection();composerAction.set('idle');syncModelLock();
+          composerAction.set('idle');syncModelLock();
         }
         throw error;
       }
       if(owner!==state.user?.id)return;
       photoStatus.hidden=true;photoStatus.textContent='';
       storage.set(key(`run:${session.id}`),run.id,true);
-      if(attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-        if((drafts.get(session.id) ?? textarea.value).trim()===input){drafts.delete(session.id);storage.set(draftKey,null);}
-        if(textarea.value.trim()===input)textarea.value='';
-        attempts.delete(session.id);
-        storage.set(key(`attempt:${session.id}`),null);
-        syncModelLock();
+      // Only the submitted draft goes. Anything typed since then stays.
+      const draftSent=attempts.get(session.id)?.idempotency_key===sendKey && sameDraft(attempt);
+      if(draftSent){drafts.delete(session.id);storage.set(draftKey,null);}
+      clearAttempt(session.id,sendKey);
+      if(version!==routeVersion){
+        const view=openView(),own=open();
+        // The chat is being opened, and its history may have been read before this. It settles the message once it is there.
+        if(!view && own && openingSession===session.id){own.state='accepted';own.run=run;return;}
+        view?.accepted(attempt,run,draftSent);endSend(sendKey);return;
       }
-      if(version!==routeVersion)return;
-      approvalHistoryAnchors=null;
-      messages.querySelector('.empty')?.remove();messages.append(renderMessage({role:'user',content:input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments}),...renderReminders(run));
-      for(const photo of submittedPhotos){const position=selectedPhotos.indexOf(photo);if(position>=0){releasePreview(photo);selectedPhotos.splice(position,1);}}
-      pendingPhotoSubmission=null;renderPhotoSelection();
-      messages.scrollTop=messages.scrollHeight;
+      syncModelLock();
+      const settled=settleSent(attempt,run);endSend(sendKey);
       loadTelemetry();
+      // Saved history already shows this run and its answer.
+      if(!settled && (savedRun(run) || liveRun(run))){if(finalStates.has(run.status))storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;}
+      if(settled && overtaken(settled)){
+        // It had already run, so its answer belongs where it stands. A turn that starts now goes to the end.
+        if(answered(run)){
+          showBehind(run,settled);storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;
+        }
+        toEnd(settled);
+      }
       await trackRun({...run,session_id:session.id},messages,composerAction);
     }
     const expand=button(icon('expand'),()=>{
@@ -2550,7 +2778,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       technical.hidden=!summary.length && !details.length;
       technical.replaceChildren(...(technical.hidden?[]:[h('summary',{class:'technical-summary'},summary.join(' · ') || 'Session lifetime usage'),...details.map(text=>h('p',{},text))]));
     };
-    content.replaceChildren(header,approvalNotice,messages,technical,composer);
+    const jump=button('',null,'jump-latest',{hidden:true});
+    // The fresh view takes the place of the saved one: same reader, same draft.
+    const marks=early?.marks() ?? null,left=early?.left();
+    let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),technical,composer);
+    if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
+    keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
+    latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
     if(notificationTarget?.kind==='approval')focusApprovalTarget();
     stopPushPresence=watchPushPresence(session,version);
     const backgroundCards=new Map();
@@ -2567,7 +2802,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const selected=selection && !selection.isCollapsed ? {anchor:selection.anchorNode,start:selection.anchorOffset,focus:selection.focusNode,end:selection.focusOffset} : null;
       // Keep row references through group splits; native history is never
       // reordered, and re-reading every growing receipt sibling is quadratic.
-      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
+      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
       const liveRuns=history.filter(node=>node.matches('.live-message'));
       // Resolve every retained prefix and split before recording anchors: a
       // later receipt can insert native text before an earlier receipt's anchor.
@@ -2617,6 +2852,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }
       }
       for(const article of messages.querySelectorAll('.live-message'))article.backgroundPlaced?.();
+      folds.refresh();
       // Moving an existing disclosure must not discard a report selection or
       // keyboard focus (insertBefore does so in browsers without moveBefore).
       if(focus?.isConnected && doc.activeElement!==focus)focus.focus({preventScroll:true});
@@ -2653,7 +2889,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const viewport=messages.getBoundingClientRect();
         // Sticky live headings do not move with transcript content and cannot
         // anchor a reader when an earlier segment changes height.
-        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]);
+        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold'));
         const anchor=candidates.find(node=>{
           if(node===backgroundOmitted || node.dataset.backgroundId && !next.has(node.dataset.backgroundId))return false;
           const rect=node.getBoundingClientRect();return rect.bottom>viewport.top && rect.top<viewport.bottom;
@@ -2691,10 +2927,103 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     // Opening already resolved missing metadata; only the initial receipt read reuses it.
     connection.background(refreshBackground,!resolveTitle);
+    // Messages that reached this chat from WhatsApp or the CLI. The ordinary
+    // checks notice them; a page is read only when something is new.
+    const latestOf=page=>`${page.total}:${page.items?.at(-1)?.id}`;
+    let synced=latestOf(result),gap=false,continued=null;
+    const notice=(name,text,label,press)=>h('div',{class:`stale-view ${name}`,role:'status'},h('p',{},text),button(label,()=>{if(current())void action(null,press);},'secondary'));
+    const showContinued=id=>{
+      if(continued || typeof id!=='string' || !id || id===session.id)return;
+      continued=notice('continued-view','This chat continues in a newer session, because its context was compressed.','Open newer session',()=>openSession({id}));
+      keepPlace(messages,()=>jump.parentElement.after(continued));
+    };
+    // The element of a turn this chat ran itself, when a saved message is its question.
+    const ownTurn=item=>{
+      const last=id=>{
+        let end=[...messages.children].findLast(node=>node.dataset.historyRun===id && !node.matches('.notification-target')) || null;
+        // Of a saved turn only the question may carry the run, so go on to its end.
+        if(end && !end.matches('.live-message'))for(let next=end.nextElementSibling;next && next.dataset.turnStart!=='true' && !next.matches('.live-message,.delegation-result');next=next.nextElementSibling)if(next.dataset.historyId)end=next;
+        return end;
+      };
+      if(item.run_id){const node=last(item.run_id);if(node && ownRuns.has(item.run_id))ownRuns.get(item.run_id).saved=item.id;return node;}
+      for(const [id,run] of ownRuns){
+        if(run.saved!==undefined && run.saved!==item.id || run.input.trim()!==String(item.content).trim())continue;
+        const node=last(id),ended=node?turnEnd(node):NaN;
+        if(!node || item.timestamp<run.created_at-5 || item.timestamp>ended+5)continue;
+        run.saved=item.id;return node;
+      }
+      return null;
+    };
+    // The question of such a turn stands only for itself, so the rest of the turn counts as new.
+    const joinBehind=items=>{
+      const asks=item=>item.role==='user' && item.kind!=='guidance';
+      for(const [at,item] of items.entries()){
+        if(!behind.size)return;
+        if(!asks(item))continue;
+        if(!saved.hasId(item.id))ownTurn(item);
+        const id=[...behind.keys()].find(id=>ownRuns.get(id)?.saved===item.id);if(id===undefined)continue;
+        const {node,answer}=behind.get(id),next=items.findIndex((other,i)=>i>at && asks(other)),turn=items.slice(at+1,next<0?items.length:next);
+        node.dataset.historyId=String(item.id);saved.note(item);
+        // The answer shown early stays until history has it.
+        if(answer && !turn.some(other=>other.role==='assistant' && other.channel!=='commentary' && !other.tool_calls?.length))continue;
+        answer?.remove();behind.delete(id);
+      }
+    };
+    const turnEnd=node=>Number(node.querySelector(':scope > .message-body')?.dataset.historyTime);
+    const unfinished=()=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyFinal!=='true')
+      || [...sentMessages.values()].some(node=>node.dataset.sendState==='sending');
+    const addNew=groups=>{
+      messages.querySelector('.empty')?.remove();const added=new Set();
+      for(const {after,items} of groups){
+        const results=new Set(items.filter(item=>item.role==='tool').map(item=>item.tool_call_id));
+        for(const row of messages.querySelectorAll('[data-open-call]')){
+          if(!results.has(row.dataset.openCall))continue;
+          const card=row.closest('.tool-activity');row.remove();refreshToolActivity(card);
+          if(card.hidden && card!==after)card.remove();
+        }
+        const nodes=renderPage(items);
+        if(nodes[0]?.matches('details.tool-activity') && after?.matches('details.tool-activity')){
+          after.querySelector('.tool-rows').append(...nodes.shift().querySelector('.tool-rows').children);refreshToolActivity(after);
+        }
+        for(const node of nodes)added.add(node);
+        if(after)after.after(...nodes);else messages.prepend(...nodes);
+      }
+      approvalHistoryAnchors=null;folds.refresh({older:added});reflowBackground();renderApprovals();
+    };
+    const addOutside=async(data,signal)=>{
+      if(!current())return;
+      showContinued(data.continued_in);
+      if(gap || latestOf(data)===synced || unfinished())return;
+      const read=query=>api.request(`/sessions/${encodeURIComponent(session.id)}/messages?${query}&turn_boundary=true`,{signal});
+      const page=await read('latest=true');let {items=[],offset=0}=page,far=false;
+      for(let pages=1;offset>0 && !saved.meets(items,ownTurn) && !far;pages++){
+        const limit=Math.min(100,offset),earlier=pages<MAX_PAGES?await read(`limit=${limit}&offset=${offset-limit}`):null;
+        if(earlier?.items?.length){items=[...earlier.items,...items];offset=earlier.offset ?? offset-limit;}else far=true;
+      }
+      // A run that started meanwhile comes first. The next check looks again.
+      if(!current() || signal.aborted || unfinished())return;
+      // From here on this check counts as done, so each new message is shown or the notice is.
+      synced=latestOf(page);
+      const missed=()=>{gap=true;keepPlace(messages,()=>messages.append(notice('history-gap','More new messages arrived than can be added here.','Reopen chat to see them',()=>openSession(session))));};
+      if(far || saved.size() && items.length && !saved.meets(items,ownTurn)){missed();return;}
+      try{
+        // Settled copies above the reader go away here too, so the place is held around all of it.
+        keepPlace(messages,()=>{
+          settleSavedSend(items);joinBehind(items);
+          const sent=new Map([...sentMessages.values()].map(node=>[node,node.sentAt]));
+          const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent,ends:turnEnd});
+          if(groups.length)addNew(groups);
+        });
+      }catch(error){missed();throw error;}
+    };
+    connection.messages(addOutside);showContinued(result.continued_in);
     loadTelemetry();
     content.classList.add('conversation');
-    const priorExtras=stopExtras;stopExtras=()=>{stopInitialRestoreWatch();priorExtras?.();};
-    messages.scrollTop=messages.scrollHeight;
+    older=observeOlder(messages,{current,more:()=>oldestOffset>0,load:loadOlder,
+      failed:error=>{if(error.status===401)expiredSession();else keepPlace(messages,()=>turnHint.before(olderNote));}});
+    const priorExtras=stopExtras;stopExtras=()=>{older.destroy();latest.destroy();folds.destroy();stopInitialRestoreWatch();priorExtras?.();};
+    messages.scrollTop=marks?messages.scrollHeight-left:messages.scrollHeight;
+    if(marks){initialScrollAway=true;place();}
     if(notificationTargetNode){
       notificationTargetNode.scrollIntoView?.({block:'center'});notificationTargetNode.focus();
     }else if(notificationTarget?.kind==='approval'){
@@ -2705,10 +3034,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(Object.hasOwn(result,'run')) {
       if(result.run) {
         messages.querySelector('.empty')?.remove();
-        approvalHistoryAnchors=null;
+        approvalHistoryAnchors=null;ran(result.run,result.run.input);
         messages.append(renderMessage({role:'user',content:result.run.input,timestamp:result.run.created_at,run_id:result.run.id,session_id:session.id,attachments:result.run.attachments}),...renderReminders(result.run));
-        if(!notificationTarget)messages.scrollTop=messages.scrollHeight;
-        await trackRun(result.run,messages,composerAction,result.tool_replay,{follow:shouldFollowInitialRestore,finish:finishInitialRestore});
+        if(!notificationTarget && !marks)messages.scrollTop=messages.scrollHeight;
+        const tracking=trackRun(result.run,messages,composerAction,result.tool_replay,{follow:shouldFollowInitialRestore,finish:finishInitialRestore});
+        // The reader may have been inside the running turn, which is only drawn now.
+        early?.reopen(messages);place();await tracking;
       } else if(result.last_run?.status==='unknown') {
         composerAction.set('unknown');
         inform('Outcome unknown. Check the session before submitting again; Hermes will not replay this action.',true);
@@ -2720,6 +3051,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(version===routeVersion)await trackRun(run,messages,composerAction,null,{follow:shouldFollowInitialRestore,finish:finishInitialRestore});
       }catch(error){if(version===routeVersion){if(error.status===401)expiredSession();else inform(errorMessage(error),true);}}}
     }
+    // Accepted while this chat was opening, and not in the history that was read.
+    if(current())for(const {attempt,run} of sendsOf(session.id,'accepted')){currentSends.accepted(attempt,run,false);endSend(attempt.idempotency_key);}
   }
   const finalStates = new Set(['completed','done','failed','cancelled','stopped','unknown']);
   async function trackRun(run,messages,composerAction,replay=null,initialRestore={}) {
@@ -2746,8 +3079,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // The finished answer reads the same as it does after reopening the chat.
     const showAnswer=text=>{
       answer=text;deltaChunks=[];heldBlank=[];snapshotText='';
-      output.replaceChildren(...renderMarkdown(doc,text).childNodes);output.classList.add('markdown');
-      answerCopy?.remove();answerCopy=text.trim()?copyButton(text):null;
+      // Moved one by one: an answer can hold more blocks than a call takes arguments.
+      const shown=answerBody(text,`journal:${run.id}:assistant`,viewedSessionId),rendered=shown.body;output.replaceChildren();
+      while(rendered.firstChild)output.append(rendered.firstChild);
+      output.classList.add('markdown');
+      answerCopy?.remove();answerCopy=text.trim()?copyButton(shown.copy):null;
       if(answerCopy)article.querySelector(':scope > .message-author').append(answerCopy);
     };
     const pendingTools=[];
@@ -3125,12 +3461,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
     markApprovalsBefore(Infinity);
     seeding=false;
-    if(seeded)for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);
+    if(seeded){for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);composerAction.replayed?.(article);}
     approvalState?.run(run.id,sessionId);
     const apply=current=>{
       const statusChanged=current.status && current.status!==currentStatus;
       if(statusChanged)clarificationRevision++;
       const terminal=finalStates.has(current.status);
+      // Finishing redraws the turn. A reader who is elsewhere keeps their place.
+      const release=terminal && !followTail()?composerAction.hold?.():null;
       if(terminal){
         const author=article.querySelector(':scope > .message-author'),prior=author.querySelector('time');
         const recorded=messageTime(current.updated_at);
@@ -3174,12 +3512,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           item.el.replaceWith(next);
         }
         for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);
+        composerAction.finished?.(article,{status:current.status,error:current.error,started:run.created_at,finished:current.updated_at},atBottom);
         disconnect();
         connection?.refresh();
         if(current.status==='unknown')inform('Outcome unknown. Check the session before submitting again; Hermes will not replay this action.',true);
         else storage.set(key(`run:${sessionId}`),null,true);
       }
-      if(atBottom)messages.scrollTop=messages.scrollHeight;
+      if(atBottom)messages.scrollTop=messages.scrollHeight;else release?.();
     };
     const reconciledClarifications=await reconcileClarifications();
     if(version!==routeVersion || state.user?.id!==clarificationOwner
@@ -3482,6 +3821,26 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function copyButton(text) {
     return button(icon('copy'),e=>action(e.currentTarget,async()=>{if(!win.navigator.clipboard)throw new Error('Copy is unavailable in this browser. Select the text to copy it.');await win.navigator.clipboard.writeText(text);inform('Copied to clipboard.');}),'quiet message-copy',{'aria-label':'Copy message',title:'Copy message'});
   }
+  // One saved answer: its text with pictures, and what its Copy button gives.
+  // `message` is the ID under which the server can find the same text again.
+  let closeImage=null;
+  const imageNote=()=>h('span',{class:'model-image-note caption',role:'status'},'This image is not available.');
+  function answerBody(text,message,sessionId) {
+    const show=(source,label)=>{
+      if(!source)return imageNote();
+      const image=h('img',{src:source,alt:label || 'Image from Hermes',loading:'lazy',decoding:'async'});
+      const frame=h('button',{type:'button',class:'model-image','aria-label':label?`Open image: ${label}`:'Open image'},image);
+      frame.addEventListener('click',()=>{closeImage?.(false);closeImage=openImage({doc,root,h,icon,source,label,opener:frame,note:imageNote});});
+      image.addEventListener('error',()=>{
+        const messages=frame.closest('.messages'),change=()=>frame.replaceWith(imageNote());
+        if(messages)keepPlace(messages,change);else change();
+      },{once:true});
+      return frame;
+    };
+    const address=index=>message==null?null:`${BASE}app-api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(message)}/images/${index}`;
+    const images=messageImages(text,{address,show}),body=renderMarkdown(doc,text,images);
+    return {body,copy:images.copyText()};
+  }
   function renderMessage(message) {
     if(!['user','assistant','tool'].includes(message.role) || ['analysis','reasoning'].includes(message.channel))return doc.createDocumentFragment();
     if(message.role==='tool') {
@@ -3532,9 +3891,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(!text.trim() && message.role==='assistant' && tools.length)return toolActivity(tools);
     if(!text.trim() && !tools.length && !gallery)return doc.createDocumentFragment();
     if(message.role==='assistant' && message.channel==='commentary'){const progress=publicActivity(text,message.timed_chunks,Object.hasOwn(message,'timestamp')?message.timestamp:message.observed_at);if(tools.length)progress.append(toolActivity(tools));return progress;}
-    const copy=message.role==='assistant' ? copyButton(text) : null;
+    const answer=message.role==='assistant' && text.trim()?answerBody(text,message.id,message.session_id || state.session?.id || ''):null;
+    const copy=message.role==='assistant' ? copyButton(answer?.copy ?? text) : null;
     const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},message.role === 'user' ? 'You' : 'Hermes',messageTime(message.timestamp),copy),
-      text.trim()?renderMarkdown(doc,text):null,gallery,tools.length ? toolActivity(tools) : null);
+      answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,tools.length ? toolActivity(tools) : null);
     if(message.role==='user' && message.kind==='guidance' && message.run_id && message.idempotency_key){
       node.dataset.guidanceRun=message.run_id;node.dataset.guidanceKey=message.idempotency_key;
       if(message.steering_id){node.dataset.guidanceId=message.steering_id;node.id=`journal:${message.run_id}:steering:${message.steering_id}`;}
@@ -3550,7 +3910,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(destroyed || version!==routeVersion)return;
       await preparePresenceIdentity(data,()=>!destroyed && version===routeVersion);
       if(destroyed || version!==routeVersion)return;
-      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();attempts.clear();}
+      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;memory.clear();drafts.clear();draftOf.clear();attempts.clear();clearSends();}
       state.user=data.user;shell();renewPush();
       const params=new URL(win.location.href).searchParams;
       const notification=params.get('notification') || params.get('inbox');
@@ -3620,5 +3980,5 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     catch(error) { if(destroyed || version!==routeVersion)return;state.user = null; showAuth(); if (error.status !== 401) inform(errorMessage(error),true); }
   }
   await start();
-  return {state,start,destroy(){destroyed=true;routeVersion++;disconnect();leaveConversation();releasePresenceIdentity();}};
+  return {state,start,destroy(){destroyed=true;routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
 }

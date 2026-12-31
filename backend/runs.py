@@ -341,6 +341,14 @@ class RunJournal:
                 extra['attachment_ids'] = attachments
             return dict(row, **extra)
 
+    def session_output(self, user_id, profile, session_id, run_id):
+        """The saved answer of this user's own run, only where that session shows it."""
+        with closing(self.connect()) as c:
+            c.execute('BEGIN')
+            self._require_session(c, user_id, profile, session_id)
+            _, related = self._related_runs(c, profile, session_id, user_id)
+            return next((row['output'] for row in related if row['id'] == run_id), None)
+
     def session_statuses(self, user_id, profile, session_ids):
         """One allowlisted read for a page, scoped before newest-run selection."""
         from .session_telemetry import unknown_run

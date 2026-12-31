@@ -31,6 +31,17 @@ async function open(snapshot) {
 }
 const running=extra=>({items:[],run:{id:'r',session_id:'s',status:'running',input:'Ask',created_at:100},...extra});
 
+test('a very long answer is moved into place without one argument per block',async()=>{
+  const h=await open(running());try{
+    const most={replaceChildren:0,append:0};
+    for(const name of Object.keys(most)){const original=h.win.Element.prototype[name];h.win.Element.prototype[name]=function(...nodes){most[name]=Math.max(most[name],nodes.length);return original.apply(this,nodes);};}
+    const paragraphs=Array.from({length:600},(_,i)=>`Paragraph ${i}`);
+    await h.emit('done',{status:'completed',output:paragraphs.join('\n\n'),updated_at:140});
+    assert.deepEqual([...h.output().children].map(node=>node.textContent),paragraphs);
+    assert.ok(Math.max(...Object.values(most))<100,JSON.stringify(most));
+  }finally{h.end();}
+});
+
 test('a finished live answer has the Markdown and Copy button of the reopened answer',async()=>{
   const reopened=await open({items:[{id:1,role:'user',content:'Ask'},{id:2,role:'assistant',content:ANSWER,timestamp:140}],run:null});
   const saved=reopened.doc.querySelector('.assistant-message'),expected=saved.querySelector('.markdown').innerHTML;

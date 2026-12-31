@@ -207,7 +207,7 @@ test('REVIEW: old send acknowledgement preserves a newer attempt on same session
   click(h.doc,'Send message');await tick();
   const retry=h.calls.filter(c=>c.path==='/runs')[2].options.body;
   assert.equal(retry.idempotency_key,second.idempotency_key,'late first response discarded second request idempotency key');
-  assert.equal(input.value,'Second');assert.equal(h.win.sessionStorage.getItem('hermes:u:draft:s1'),'Second');
+  assert.equal(input.value,'','the message being sent has left the box');assert.match([...h.doc.querySelectorAll('.user-message')].at(-1).textContent,/Second/);assert.equal(h.win.sessionStorage.getItem('hermes:u:draft:s1'),'Second');
   assert.equal(JSON.parse(h.win.sessionStorage.getItem('hermes:u:attempt:s1')).idempotency_key,second.idempotency_key);
   ownAck.resolve({id:'r1',session_id:'s1',input:'Second',status:'completed',output:'Done second'});await tick();
   assert.equal(input.value,'');assert.equal(h.win.sessionStorage.getItem('hermes:u:draft:s1'),null);assert.equal(h.win.sessionStorage.getItem('hermes:u:attempt:s1'),null);

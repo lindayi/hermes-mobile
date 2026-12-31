@@ -1,6 +1,6 @@
 // Version this cache whenever a public asset changes. Never store authenticated responses.
-const CACHE='hermes-public-v6';
-const ASSETS=['/hermes/index.html','/hermes/styles.css','/hermes/app.js','/hermes/viewport.mjs','/hermes/disclosure-reachability.mjs','/hermes/api.mjs','/hermes/ui.mjs','/hermes/background-placement.mjs','/hermes/session-swipe.mjs','/hermes/tool-details.mjs','/hermes/model-controls.mjs','/hermes/markdown.mjs','/hermes/webauthn.mjs','/hermes/manifest.webmanifest','/hermes/icons/hermes.svg','/hermes/icons/icon-192.png','/hermes/icons/icon-512.png','/hermes/icons/apple-touch-icon.png'];
+const CACHE='hermes-public-v7';
+const ASSETS=['/hermes/index.html','/hermes/styles.css','/hermes/app.js','/hermes/viewport.mjs','/hermes/disclosure-reachability.mjs','/hermes/jump-latest.mjs','/hermes/turn-fold.mjs','/hermes/api.mjs','/hermes/ui.mjs','/hermes/background-placement.mjs','/hermes/session-swipe.mjs','/hermes/tool-details.mjs','/hermes/model-controls.mjs','/hermes/markdown.mjs','/hermes/model-images.mjs','/hermes/reading-place.mjs','/hermes/chat-memory.mjs','/hermes/older-messages.mjs','/hermes/outside-messages.mjs','/hermes/webauthn.mjs','/hermes/manifest.webmanifest','/hermes/icons/hermes.svg','/hermes/icons/icon-192.png','/hermes/icons/icon-512.png','/hermes/icons/apple-touch-icon.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS))));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
   for(const key of await caches.keys())if(key.startsWith('hermes-public-') && key!==CACHE)await caches.delete(key);

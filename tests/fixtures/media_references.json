@@ -1,0 +1,15 @@
+[
+  {"text": "Chart: MEDIA:/tmp/chart.png done", "paths": ["/tmp/chart.png"]},
+  {"text": "MEDIA:/tmp/a.png\nMEDIA:/tmp/b.jpg\nMEDIA:/tmp/a.png", "paths": ["/tmp/a.png", "/tmp/b.jpg"]},
+  {"text": "MEDIA:/tmp/a.pngMEDIA:/tmp/b.webp", "paths": ["/tmp/a.png", "/tmp/b.webp"]},
+  {"text": "MEDIA: /tmp/my chart 1.PNG.", "paths": ["/tmp/my chart 1.PNG"]},
+  {"text": "MEDIA:\"/tmp/q (1).gif\" and MEDIA:'/tmp/s.png' and MEDIA:`/tmp/t.png`", "paths": ["/tmp/q (1).gif", "/tmp/s.png", "/tmp/t.png"]},
+  {"text": "**MEDIA:/tmp/bold_name.png** _MEDIA:/tmp/it.png_ (MEDIA:/tmp/p.png)", "paths": ["/tmp/bold_name.png", "/tmp/it.png", "/tmp/p.png"]},
+  {"text": "MEDIA:/tmp/a.png_2.png and MEDIA:/tmp/b.png.bak", "paths": ["/tmp/a.png_2.png", "/tmp/b.png.bak"]},
+  {"text": "MEDIA:/tmp/report.pdf then /tmp/x.png", "paths": ["/tmp/report.pdf"]},
+  {"text": "MEDIA:/tmp/plain is not /tmp/x.png", "paths": ["/tmp/plain"]},
+  {"text": "MEDIA:/tmp/图表.png，看", "paths": ["/tmp/图表.png"]},
+  {"text": "| MEDIA:/tmp/cell.png | x |", "paths": ["/tmp/cell.png"]},
+  {"text": "![Sales](MEDIA:/tmp/sales.png)", "paths": ["/tmp/sales.png"]},
+  {"text": "media:/tmp/no.png MEDIA:relative.png MEDIA:~/home.png MEDIA:/ MEDIA:", "paths": []}
+]

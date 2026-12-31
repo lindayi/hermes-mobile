@@ -202,12 +202,18 @@ def _completed_turn(rows, run, tool_events=(), processes=(), reminders=()):
     return last['id'] if proven else None
 
 
+def _run_facts(run):
+    """Recorded identity, outcome and times of the owned run a user message started."""
+    return {'idempotency_key': run.get('idempotency_key'), 'run_status': run.get('status'),
+            'run_created_at': run.get('created_at'), 'run_updated_at': run.get('updated_at')}
+
+
 def _journal_turn(run, events):
     """Materialize one proved, completed admission before a later native turn."""
     common = {'tool_calls': None, 'timestamp': run['created_at'], 'run_id': run['id'],
               'run_status': run['status'], 'source': 'journal', 'run_error': run['error']}
     prefix = 'journal:' + run['id'] + ':'
-    user_item = dict(common, id=prefix + 'user', role='user', content=run['input'])
+    user_item = dict(common, id=prefix + 'user', role='user', content=run['input'], **_run_facts(run))
     if run.get('attachment_ids'):
         user_item['attachment_ids'] = list(run['attachment_ids'])
     items = [user_item]
@@ -389,6 +395,12 @@ def _relocated_anchor(anchor, rewrites):
     return dict(anchor, message_id=rewrites.get(anchor['message_id'], anchor['message_id'])) if anchor else None
 
 
+def _visible(columns):
+    if {'active', 'compacted'} <= columns:
+        return ' AND (active=1 OR compacted=1)'
+    return ' AND active=1' if 'active' in columns else ''
+
+
 class NativeCatalog:
     def __init__(self, profiles):
         self.profiles = {name: Path(path).resolve() for name, path in profiles.items()}
@@ -482,6 +494,20 @@ class NativeCatalog:
         return {'session_id': session_id, 'canonical_session_id': canonical_session_id or session_id,
                 'message_id': message_id}
 
+    def assistant_text(self, profile, session_id, message_id):
+        """One assistant message as messages() shows it, or None. Never a summary."""
+        from contextlib import closing
+        with closing(self._connect(profile)) as c:
+            c.execute('BEGIN')
+            if not c.execute('SELECT 1 FROM sessions WHERE id=?', (session_id,)).fetchone():
+                raise KeyError(session_id)
+            columns = {row[1] for row in c.execute('PRAGMA table_info(messages)')}
+            row = c.execute("SELECT content FROM messages WHERE session_id=? AND id=? AND role='assistant'"
+                            + _visible(columns), (session_id, message_id)).fetchone()
+            if row is None or message_id in compression_ids(c, session_id, columns):
+                return None
+            return row['content']
+
     def messages(self, profile, session_id, limit=100, offset=0, latest=False, *, snapshot=None, turn_boundary=False):
         from contextlib import closing
         limit, offset = max(1, min(int(limit), 500)), max(0, int(offset))
@@ -492,7 +518,7 @@ class NativeCatalog:
         has_public_text = bool(snapshot and any(event['name'] in ('delta', 'commentary')
                                                for event in snapshot.get('replay_events', ())))
         synthetic = []
-        native_run_ids = {}
+        native_runs = {}
         native_attachments = {}
         answer_id = None
         conservative = False
@@ -512,7 +538,7 @@ class NativeCatalog:
             reminders = reminder_projections(c, session_id, columns, snapshot, compressions, processes, rewrites)
             process_keep = (' OR id IN (' + ','.join(str(value) for value in sorted(processes)) + ')'
                                 if processes else '')
-            visibility=' AND (active=1 OR compacted=1)' if {'active','compacted'}<=columns else (' AND active=1' if 'active' in columns else '')
+            visibility = _visible(columns)
             if rewrites:
                 visibility += ' AND id NOT IN (' + ','.join(str(int(value)) for value in rewrites) + ')'
             rewritten_turn = _rewritten_turn_ids(c, session_id, anchor, run, rewrites, processes, reminders)
@@ -538,7 +564,7 @@ class NativeCatalog:
                     matched = matches_user(first, old, reminders)
                     complete = matched and isinstance(old['output'], str) and _completed_turn(iter(c.execute(query, args)), old, processes=processes, reminders=reminders)
                 if matched:
-                    native_run_ids[first['id']] = old['id']
+                    native_runs[first['id']] = old
                 if matched and old.get('attachment_ids'):
                     native_attachments[first['id']] = (old['id'], list(old['attachment_ids']))
                 if entry.get('replay_events'):
@@ -567,6 +593,8 @@ class NativeCatalog:
                             'timestamp': old['created_at'] if role == 'user' else old.get('updated_at'),
                             'run_id': old['id'], 'run_status': old['status'], 'source': 'journal',
                             'reconciliation': 'unverified', 'run_error': old['error']}
+                    if role == 'user':
+                        item.update(_run_facts(old))
                     if role == 'user' and old.get('attachment_ids'):
                         item['attachment_ids'] = list(old['attachment_ids'])
                     synthetic.append((position, index, item))
@@ -586,7 +614,7 @@ class NativeCatalog:
                                                     snapshot.get('tool_events', ()), processes, reminders))
                     if complete:
                         answer_id = complete
-                        native_run_ids[first['id']] = run['id']
+                        native_runs[first['id']] = run
                         if run.get('attachment_ids'):
                             native_attachments[first['id']] = (run['id'], list(run['attachment_ids']))
                         overlay = None
@@ -606,7 +634,7 @@ class NativeCatalog:
                     matched = (matches_user(first, run, reminders)
                                and anchor['canonical_session_id'] == session_id)
                     if matched:
-                        native_run_ids[first['id']] = run['id']
+                        native_runs[first['id']] = run
                         if run.get('attachment_ids'):
                             native_attachments[first['id']] = (run['id'], list(run['attachment_ids']))
                         next_user = next((row['id'] for row in tail if _ordinary_user(row, processes)), None)
@@ -666,8 +694,8 @@ class NativeCatalog:
             items = []
             for row in rows:
                 item = dict(row)
-                if item['id'] in native_run_ids:
-                    item['run_id'] = native_run_ids[item['id']]
+                if item['id'] in native_runs:
+                    item.update(_run_facts(native_runs[item['id']]), run_id=native_runs[item['id']]['id'])
                 if item['id'] in native_attachments:
                     run_id, attachment_ids = native_attachments[item['id']]
                     item['run_id'] = run_id

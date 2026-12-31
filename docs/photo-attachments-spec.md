@@ -155,6 +155,11 @@ creation and photo binding with HTTP 503 and code
 `photos_unavailable_before_admission`. This typed rejection also unlocks the
 original draft and photos. Generic 503 responses remain uncertain.
 A proven cancellation before dispatch clears only the captured current attempt.
+While a message is on its way, its photos show in that message and not in the
+composer, so they cannot be removed from it. A definite rejection, a failed
+upload, or leaving the chat during the upload puts them back before any newer
+selection. If the chat is closed at that moment, they wait in memory until it is
+opened again; a reload or signing out clears them.
 Legacy unresolved text attempts are frozen with explicit empty attachment IDs;
 finish or reconcile that original input, model, and key before sending new photos.
 

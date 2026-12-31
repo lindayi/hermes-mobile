@@ -10,7 +10,7 @@ import subprocess
 from urllib.parse import quote
 
 from fastapi import FastAPI, Depends, HTTPException, Request, Query
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.gzip import GZipMiddleware
@@ -756,6 +756,16 @@ def create_app(settings=None, *, gateway_client=None):
         journal.require_session(user['id'],user['profile'],sid)
         result = await asyncio.to_thread(conversation_snapshot,catalog,journal,user,sid,limit,offset,latest,turn_boundary=turn_boundary)
         journal.require_session(user['id'],user['profile'],sid)
+        if latest:
+            # Compression can move a chat to a new native session. Name it, so an
+            # open chat can say where later messages are. Never switch by itself.
+            try:
+                tip=(await asyncio.to_thread(background._lineage,user,sid))[1]
+                if tip!=sid:
+                    journal.require_session(user['id'],user['profile'],tip)
+                    result['continued_in']=tip
+            except (PermissionError,ValueError,RunConflict):
+                pass
         owners = [item for item in result.get('items', []) if item.get('attachment_ids')]
         owners.extend(run for key in ('run','last_run')
                       if (run := result.get(key)) and run.get('attachment_ids'))
@@ -767,6 +777,8 @@ def create_app(settings=None, *, gateway_client=None):
                 owner['attachments'] = [
                     metadata.get(attachment_id, {'id': attachment_id, 'status': 'expired'})
                     for attachment_id in owner['attachment_ids'][:4]]
+        # The lookups above can wait. A deletion that began meanwhile wins.
+        journal.require_session(user['id'],user['profile'],sid)
         return result
 
     @app.post(BASE+'/sessions/{sid}/attachments')
@@ -811,6 +823,27 @@ def create_app(settings=None, *, gateway_client=None):
         except BaseException:
             os.close(descriptor)
             raise
+
+    @app.get(BASE+'/sessions/{sid}/messages/{message}/images/{index}')
+    async def read_model_picture(sid:str,message:str,index:int,user=Depends(ready_user)):
+        # The address names a message and a number. The path stays on the server.
+        from . import model_images
+        journal.require_session(user['id'],user['profile'],sid)
+        try:
+            await asyncio.to_thread(catalog.messages,user['profile'],sid,limit=1)
+        except KeyError:
+            raise HTTPException(404,'Session not found') from None
+        journal.require_session(user['id'],user['profile'],sid)
+        try:
+            value,content_type=await attachments._upload_io(lambda: model_images.model_image(
+                catalog,journal,user,sid,message,index,account_home=Path.home(),
+                private_roots=(settings.state_dir,)))
+        except model_images.ImageUnavailable as exc:
+            raise HTTPException(404,str(exc)) from None
+        journal.require_session(user['id'],user['profile'],sid)
+        return Response(value,media_type=content_type,
+            headers={'X-Content-Type-Options':'nosniff','Cache-Control':'no-store',
+                     'Cross-Origin-Resource-Policy':'same-origin'})
 
     @app.delete(BASE+'/sessions/{sid}/attachments/{attachment_id}')
     async def release_photo(sid:str,attachment_id:str,request:Request,user=Depends(ready_user)):

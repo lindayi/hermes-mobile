@@ -8,8 +8,16 @@
 .photo-input[hidden]{display:none!important}
 .photo-tray{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.photo-preview{position:relative;width:84px;height:84px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--sand)}
 .photo-preview img{width:100%;height:100%;object-fit:cover}.photo-preview .photo-remove{position:absolute;right:2px;top:2px;min-width:44px;min-height:44px;padding:4px;background:var(--surface);font-size:11px}
-.photo-status{margin:4px 0}.message-photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.message-photos img{width:min(100%,320px);max-height:320px;object-fit:contain;border-radius:10px;background:var(--surface)}
-.expired-photo{margin:8px 0}
+.photo-status{margin:4px 0}.send-state{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:6px}.message-photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.message-photos img{width:min(100%,320px);max-height:320px;object-fit:contain;border-radius:10px;background:var(--surface)}
+.expired-photo{margin:8px 0}.older-messages[aria-busy=true]{opacity:.6}
+/* A saved view looks like the fresh one that is about to replace it. */
+.messages>.stale-view{margin:8px 0}.saved-view button:disabled{opacity:1}.stale-view{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px max(var(--reading-gutter),env(safe-area-inset-right)) 8px max(var(--reading-gutter),env(safe-area-inset-left));padding:8px 12px;background:var(--tint);border-radius:10px;font-size:13px}.stale-view[hidden]{display:none}.stale-view p{flex:1 1 180px;margin:0}
+/* The frame has its full height before the picture loads, so loading moves nothing. */
+.model-image{display:block;width:fit-content;min-width:120px;max-width:100%;height:220px;margin:8px 0;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:10px;background:var(--sand)}
+.model-image img{display:block;width:auto;max-width:100%;height:100%;object-fit:contain}.model-image-note{display:inline-block}
+.dialog-overlay.image-view{padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:#000e}
+.image-view img{min-width:0;min-height:0;max-width:100%;max-height:calc(100% - 104px);object-fit:contain}.image-view .model-image-note{color:#fff}
+.image-view-close{position:absolute;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));width:44px;height:44px;padding:10px;border-radius:22px;background:#fff;color:#111}
 .push-preferences .push-preference{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .push-preferences .push-preference input{flex:0 0 22px;width:22px;height:22px;min-height:0;margin:0;accent-color:var(--accent)}
 .push-preferences .push-preference span{min-width:0;overflow-wrap:anywhere}
@@ -109,6 +117,21 @@ select.model-control-button.reasoning-control{flex:0 1 24vw;width:min(24vw,120px
 .content.conversation>.messages,.content.conversation>.composer,.content.conversation>.technical-strip,.content.conversation>.approval-notice{margin-left:max(var(--reading-gutter),env(safe-area-inset-left));margin-right:max(var(--reading-gutter),env(safe-area-inset-right))}
 .content.conversation>.messages{flex:1;min-height:0}
 .content.conversation>.composer{flex:none}
+.live-activity-heading[hidden]{display:none}
+/* One line stands for a finished turn's steps. It sticks only while they are open and on screen. */
+.turn-fold{background:var(--bg);margin:0 0 8px}
+.turn-fold>button{display:flex;align-items:center;gap:7px;width:100%;padding:0;border:0;background:transparent;color:var(--muted);font-size:13px;text-align:left}
+.turn-fold>button[aria-expanded=true] .disclosure-icon{transform:rotate(90deg)}
+.turn-fold[data-stuck]{position:sticky;top:0;z-index:2;background:none;pointer-events:none}
+.turn-fold[data-stuck]>button{width:auto;max-width:46%;padding:0 12px 0 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:auto;border:1px solid var(--border);border-radius:22px;background:var(--surface);box-shadow:0 2px 10px #0003}
+.turn-fold[data-stuck]~.tool-activity[data-step-open]>summary{top:44px}
+[data-step-open],[data-step-open]>summary{scroll-margin-top:44px}
+[data-step-folded]{display:none!important}
+/* No height of its own: the button floats over the end of the chat, never the
+   composer. At the side it leaves the middle of a fold bar behind it reachable. */
+.jump-slot{position:relative;z-index:2;flex:none;height:0;margin:0 max(var(--reading-gutter),env(safe-area-inset-right)) 0 max(var(--reading-gutter),env(safe-area-inset-left))}
+.jump-latest{position:absolute;right:0;bottom:8px;max-width:100%;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-color:var(--border);border-radius:22px;background:var(--surface);color:var(--text);font-size:13px;white-space:nowrap;box-shadow:0 2px 10px #0003}
+.jump-latest[hidden]{display:none}.jump-latest[data-kind=approval]{border-color:var(--accent);color:var(--accent-hover)}
 @media(min-width:760px){.content.conversation{--reading-gutter:max(28px,calc((100% - 800px)/2));padding-bottom:16px}}
 .conversation-head{grid-area:auto;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));gap:4px;flex:none;min-width:0}
 .conversation-head button{width:44px;height:44px;padding:0;flex:none;font-size:20px}

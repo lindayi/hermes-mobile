@@ -2,7 +2,7 @@
 // every node is created here and every string becomes a text node.
 // Each scan moves forward only, and nesting is capped, so time stays linear.
 const MAX_BLOCK_DEPTH=8, MAX_OPEN_MARKS=64;
-const SPECIAL=/[\\`*_~[\n]|https?:\/\//gi;
+const SPECIAL=/[\\`*_~[\n]|https?:\/\/|MEDIA:/gi;
 const ESCAPABLE=/[\\`*_~[\](){}#+\-.!|<>]/;
 const URL_END=/[\s<>"`\u3000-\u303f\uff00-\uffef]/;
 const LIST_ITEM=/^( *)([-*+]|\d{1,9}[.)])(?: +|$)/;
@@ -10,11 +10,12 @@ const space=char=>char===undefined || /\s/.test(char);
 const punctuation=char=>char!==undefined && /[\p{P}\p{S}]/u.test(char);
 
 function safeLink(value) {
-  try {const url=new URL(value);return /^https?:\/\//i.test(value) && ['https:','http:'].includes(url.protocol) && !url.username && !url.password;}
+  try {const url=/^https?:\/\//i.test(value)?new URL(value):null;return !!url && ['https:','http:'].includes(url.protocol) && !url.username && !url.password;}
   catch{return false;}
 }
 
-export function renderMarkdown(doc, source) {
+// `images` comes from messageImages() for text that may show pictures.
+export function renderMarkdown(doc, source, images=null) {
   const root=doc.createElement('div');root.className='markdown';
   const element=(name,text)=>{const el=doc.createElement(name);if(text!=null)el.textContent=text;return el;};
   const link=(href,fill)=>{const a=element('a');a.href=href;a.rel='noopener noreferrer';a.target='_blank';fill(a);return a;};
@@ -67,14 +68,24 @@ export function renderMarkdown(doc, source) {
       } else if(char==='`') {
         const {size,end}=codeEnd(at);
         if(end===undefined){at+=size;continue;}
-        let code=text.slice(at+size,end).replace(/\n/g,' ');
+        let code=text.slice(at+size,end);images?.code(code);code=code.replace(/\n/g,' ');
         if(code.startsWith(' ') && code.endsWith(' ') && code.trim())code=code.slice(1,-1);
         push(end+size,{node:element('code',code)});
       } else if(char==='[') {
-        const stop=links?labelEnd(at):-1,end=stop>at+1 && text[stop+1]==='('?targetEnd(stop+1):undefined;
+        const picture=at>from && text[at-1]==='!',stop=links || picture?labelEnd(at):-1;
+        const end=stop>at+(picture?0:1) && text[stop+1]==='('?targetEnd(stop+1):undefined;
         if(end===undefined){at++;continue;}
-        const content=text.slice(at+1,stop),url=text.slice(stop+2,end);
-        push(end+1,safeLink(url)?{node:link(url,a=>inline(a,content,false))}:{text:text.slice(at,end+1)});
+        const content=text.slice(at+1,stop),url=text.slice(stop+2,end),raw=text.slice(picture?at-1:at,end+1);
+        const named=links?images?.media(text,stop+2):null;
+        const image=named?.end===end?named.build(content,raw):picture?images?.embedded(url,content,raw):null,safe=!image && links && safeLink(url);
+        // The mark before a picture belongs to it. A remote picture stays a link.
+        if(picture && (image || safe))at--;
+        if(image || safe)push(end+1,{node:image || link(url,a=>content?inline(a,content,false):a.append(url))});
+        else if(images && content.startsWith('!['))at++;
+        else push(end+1,{text:text.slice(at,end+1)});
+      } else if(char==='M' || char==='m') {
+        const named=links?images?.media(text,at):null;
+        if(named)push(named.end,{node:named.build()});else at+=6;
       } else if('*_~'.includes(char)) {
         let end=at;while(text[end]===char)end++;
         const size=end-at,before=text[at-1],after=text[end];
@@ -136,6 +147,7 @@ export function renderMarkdown(doc, source) {
   }
 
   function codeBlock(code) {
+    images?.code(code);
     const pre=element('pre');pre.append(element('code',code));
     const block=element('div');block.className='code-block';
     const copy=element('button','Copy code');copy.type='button';copy.className='copy-code';

@@ -59,6 +59,32 @@ def test_partial_native_turn_is_excluded_from_journal_overlay(chat, status):
     assert body['snapshot'] == {'mode': 'overlay', 'anchored': True}
 
 
+@pytest.mark.parametrize('prior', [False, True])
+@pytest.mark.parametrize('saved', [False, True])
+def test_a_saved_message_names_the_send_it_came_from(chat, saved, prior):
+    """An uncertain send can be recognized in history, so it is not shown twice."""
+    app, _, user, _ = chat
+    run = admit(chat)
+    app.state.journal.finish(user['id'], run['id'], 'completed', output='Answer')
+    if saved:
+        persist(chat, [('user', 'Next turn', None), ('assistant', 'Answer', None)])
+    if prior:
+        later = admit(chat, 'Later turn', 'two')
+        app.state.journal.finish(user['id'], later['id'], 'completed', output='Later answer')
+        persist(chat, [('user', 'Later turn', None), ('assistant', 'Later answer', None)])
+    body = latest(chat)
+    rows = [row for row in body['items'] if row['role'] == 'user' and row['content'] == 'Next turn']
+    if not saved and not prior:
+        assert rows == [] and body['run']['idempotency_key'] == 'one'
+        return
+    assert [row.get('idempotency_key') for row in rows] == ['one']
+    # The recorded outcome and times let a reopened turn read like the live one.
+    recorded = app.state.journal.get(user['id'], run['id'])
+    assert [(row['run_status'], row['run_created_at'], row['run_updated_at']) for row in rows] == [
+        ('completed', recorded['created_at'], recorded['updated_at'])]
+    assert [row.get('idempotency_key') for row in body['items'] if row['role'] == 'assistant'] == [None] * (2 + prior)
+
+
 @pytest.mark.parametrize('later_turn', [False, True])
 def test_completed_persisted_turn_becomes_authoritative_native_history(chat, later_turn):
     app, _, user, _ = chat
