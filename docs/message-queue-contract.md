@@ -60,8 +60,9 @@ has none. It stays available after the message started, for at least 30 days.
 | After Hermes accepted, before its reply is stored | the same | The same |
 | After the reply is stored | run has the ID from Hermes | The run is observed until it ends, then the queue goes on |
 
-The run is the record that sending began. Only memory work lies between the commit
-and the send, never a wait, so the second row is a very short moment.
+The run is the record that sending began. The commit is the last step before the
+request goes out: only the connection to Hermes follows it, so the second row is a
+very short moment. A connection that fails there also counts as "may have left".
 
 An `unknown` run without an ID from Hermes stays unresolved. The installed Hermes
 does keep idempotency keys, but that cannot prove the outcome here. There is no way to ask

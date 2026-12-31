@@ -624,6 +624,21 @@ def test_the_journal_never_starts_an_item_that_has_a_run(bench):
 
 
 @live
+async def test_a_restart_after_the_reply_follows_that_run_and_then_goes_on(bench):
+    await bench.send('first')
+    await bench.queue('two')
+    await bench.queue('three')
+    await bench.gateway.finish(1)
+    await until(lambda: len(bench.rows()) == 2 and bench.rows()[1]['status'] == 'running')
+    await asyncio.gather(*bench.crash(), return_exceptions=True)
+    bench.restart()
+    await bench.settle()
+    assert bench.gateway.texts == ['first', 'two'] and bench.view()['paused'] is None
+    await bench.gateway.finish(2)
+    await until(lambda: bench.gateway.texts == ['first', 'two', 'three'])
+
+
+@live
 async def test_bookkeeping_lost_after_the_run_exists_is_repaired_without_a_second_run(bench):
     """The state an item would have if its run and its bookkeeping were separate."""
     await bench.send('first')
@@ -645,7 +660,7 @@ async def test_restart_keeps_the_list_the_pause_and_the_order(bench):
     await bench.queue('two')
     await bench.queue('three')
     await bench.gateway.finish(1, 'failed')
-    await until(lambda: bench.view()['paused'])
+    await until(lambda: bench.rows('SELECT hold FROM message_queues')[0]['hold'])   # Noted by the worker, not only shown.
     before = bench.view()
     await asyncio.gather(*bench.crash(), return_exceptions=True)
     bench.restart()
