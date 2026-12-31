@@ -2058,9 +2058,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     renderApprovals=onlyKey=>{
       const count=approvalPending.size;
-      const summary=count?`${count} approval${count===1?'':'s'} require your review.`
+      const summary=count?`${count} approval${count===1?' requires':'s require'} your review.`
         :genericApproval?'An approval needs your review. Open this chat to check its current state.':'';
       approvalNotice.hidden=!count && !genericApproval && !approvalListIncomplete;
+      approvalNotice.classList.toggle('sr-only',Boolean(count) && !approvalListIncomplete);
       approvalNotice.textContent=approvalListIncomplete
         ?`${summary ? `${summary} ` : ''}More than 1,000 approvals are waiting in this chat; some are not shown.`
         :summary;
@@ -3204,7 +3205,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const followTail=()=>initialRestore.follow?.() ?? atTail();
     composerAction.attach?.(run);
     storage.set(key(`run:${sessionId}`),run.id,true);
-    const status=h('span',{role:'status','aria-hidden':'true'},run.status || 'submitted');
+    const statusWords=value=>({submitted:'Queued',queued:'Queued',running:'Working',waiting_for_approval:'Waiting for approval',waiting_for_clarification:'Waiting for an answer',stopping:'Stopping'})[value] || value;
+    const status=h('span',{role:'status','aria-hidden':'true'},statusWords(run.status || 'submitted'));
     const output=h('div',{class:'message-body'});
     let tools=toolActivity();
     let splitTools=false;
@@ -3246,7 +3248,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         throw error;
       }
     };
-    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},'Hermes',messageTime(run.created_at,'Started')),h('div',{class:'live-activity-heading'},h('strong',{},'Activity'),status),tools,output);
+    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},h('span',{class:'sr-only'},'Hermes'),messageTime(run.created_at,'Started')),h('div',{class:'live-activity-heading'},h('strong',{},'Activity'),status),tools,output);
     const clarificationOwner=state.user?.id;
     const clarificationCards=new Map(),clarificationTimes=new Map();
     const clarificationRecords=new Map();
@@ -3623,7 +3625,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       composerAction.set(stopPending && !finalStates.has(currentStatus)?'stopping':currentStatus,stop);
       const atBottom=followTail();
-      status.textContent=current.status || status.textContent;connection?.run(current.status);
+      status.textContent=current.status?statusWords(current.status):status.textContent;connection?.run(current.status);
       if(current.status==='running')void approvalState?.reconcile();
       // Only a terminal output supersedes streamed text. Active snapshots may
       // carry stale output; committed Progress already lives outside this tail.
@@ -4072,7 +4074,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(message.role==='assistant' && message.channel==='commentary'){const progress=publicActivity(text,message.timed_chunks,Object.hasOwn(message,'timestamp')?message.timestamp:message.observed_at);if(tools.length)progress.append(toolActivity(tools));return progress;}
     const answer=message.role==='assistant' && text.trim()?answerBody(text,message.id,message.session_id || state.session?.id || ''):null;
     const copy=message.role==='assistant' ? copyButton(answer?.copy ?? text) : null;
-    const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},message.role === 'user' ? 'You' : 'Hermes',messageTime(message.timestamp),copy),
+    const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},h('span',{class:'sr-only'},message.role === 'user' ? 'You' : 'Hermes'),messageTime(message.timestamp),copy),
       answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,tools.length ? toolActivity(tools) : null);
     if(message.role==='user' && message.kind==='guidance' && message.run_id && message.idempotency_key){
       node.dataset.guidanceRun=message.run_id;node.dataset.guidanceKey=message.idempotency_key;

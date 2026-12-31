@@ -1233,7 +1233,7 @@ for(const departure of [false,true])test(`generated resolved approval survives h
  await mount(page,'?notification=notice-target');
  const card=page.locator('[data-approval-id="approval-1"]');
  await card.getByRole('button',{name:'Approve once'}).waitFor();
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  const detailResponse=responseBatch(page,'/approvals/approval-1',1);
  const historyResponse=responseBatch(page,'/sessions/session-one/messages',1);
  control.approvalDetailHold=null;releaseDetail();await detailResponse;await historyResponse;
@@ -1414,7 +1414,7 @@ test('generated run status refresh removes an externally answered approval and p
  await answeredCard.getByRole('heading',{name:'Approval unavailable',exact:true}).waitFor();
  assert.equal(await answeredCard.getByRole('button').count(),0,'the externally answered card has no controls');
  assert.equal(await siblingCard.getByRole('button').count(),2,'the still-pending sibling remains actionable');
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Message Hermes','refresh does not steal focus');
  const refreshedReads=calls.filter(call=>call.p==='/approvals'&&call.method==='GET').length;
  emitRunEvent('status',{status:'waiting_for_approval'},'external-approval-response');
@@ -1456,7 +1456,7 @@ test('generated unavailable approval stays retired after list refresh and approv
  assert.equal(await page.locator(`[data-approval-id="${target.id}"]`).count(),1);
  assert.equal(await card.getByRole('button').count(),0);
  assert.equal(await other.getByRole('button').count(),2,'a sibling with a distinct request remains actionable');
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  assert.equal(calls.filter(call=>call.p==='/approvals'&&call.method==='GET').length,before+1,
   'replayed approval events do not start another list read');
  assert.equal(calls.filter(call=>call.p.endsWith('/decision')).length,0);
@@ -1483,7 +1483,7 @@ test('generated pending-list card loses controls after its held detail returns d
  await card.getByRole('heading',{name:'Approval unavailable',exact:true}).waitFor();
  assert.equal(await card.getByRole('button').count(),0);
  assert.equal(await other.getByRole('button').count(),2,'the other approval is unchanged');
- assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+ assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  assert.equal(calls.filter(call=>call.p.endsWith('/decision')).length,0);
 }));
 
@@ -1792,7 +1792,7 @@ for(const resumed of [false,true])test(`generated disconnected-stream polling re
   assert.equal(await page.locator('.approval-notice').isHidden(),true);
  }else{
   assert.equal(await siblingCard.getByRole('button').count(),2);
-  assert.equal(await page.locator('.approval-notice').innerText(),'1 approval require your review.');
+  assert.equal(await page.locator('.approval-notice').innerText(),'1 approval requires your review.');
  }
  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Message Hermes',
   'polling does not move reader focus');

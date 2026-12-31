@@ -1122,7 +1122,7 @@ for(const status of [404,409,410])test(`authoritative ${status} detail failure r
   assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
   assert.equal(doc.querySelector('[data-approval-id="b"] button.primary')!==null,true,
     'an unrelated approval stays actionable');
-  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval require your review.');
+  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval requires your review.');
   assert.equal(calls.filter(path=>path.endsWith('/decision')).length,0);
  }finally{app.destroy();win.close();}
 });
@@ -1157,7 +1157,7 @@ try{
  await waitFor(()=>doc.querySelector('[data-approval-id="a"] h3')?.textContent==='Approval unavailable');
  assert.equal(doc.querySelector('[data-approval-id="a"] button'),null);
  assert.equal(doc.querySelector('[data-approval-id="b"] button.primary')!==null,true);
- assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval require your review.');
+ assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval requires your review.');
  if(outcome==='complete')credential.resolve(fakeCredential());
  else credential.reject(new win.DOMException('Passkey cancelled','NotAllowedError'));
  await tick();await tick();
@@ -1215,7 +1215,7 @@ test('a transient detail failure does not make a mounted approval unavailable',a
   await tick();
   assert.equal(doc.querySelector('[data-approval-id="a"] h3').textContent,'Approval required');
   assert.equal(doc.querySelectorAll('[data-approval-id="a"] button').length,2);
-  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval require your review.');
+  assert.equal(doc.querySelector('.approval-notice').textContent,'1 approval requires your review.');
  }finally{app.destroy();win.close();}
 });
 

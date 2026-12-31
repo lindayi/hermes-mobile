@@ -124,7 +124,7 @@ test('existing watch refreshes receipts on focus, reconnect, visibility and boun
   await h.event('offline');items.push(item('receipt-3'));await h.event('online');assert.equal(h.doc.querySelectorAll('[data-background-id]').length,3);
   items.push(item('receipt-4'));h.doc.dispatchEvent(new h.win.Event('visibilitychange'));await tick();assert.equal(h.doc.querySelectorAll('[data-background-id]').length,4);
   assert.equal([...h.timers.values()].filter(t=>t.delay===30000).length,1);assert.equal(withoutUnitPresence(h.calls).filter(c=>c.options.method && c.options.method!=='GET').length,0);
-  click(h.doc,'Sessions');await tick();const reads=h.calls.filter(c=>c.path.endsWith('/background')).length;assert.equal(h.timers.size,0);await h.event('focus');await h.event('online');assert.equal(h.calls.filter(c=>c.path.endsWith('/background')).length,reads);
+  click(h.doc,'Sessions');await tick();const reads=h.calls.filter(c=>c.path.endsWith('/background')).length;assert.deepEqual([...h.timers.values()].map(t=>t.delay),[5000],'only the list refresh is left');await h.event('focus');await h.event('online');assert.equal(h.calls.filter(c=>c.path.endsWith('/background')).length,reads);
  }finally{h.close();}
 });
 test('count-saturated snapshots show newest receipts chronologically and disclose omitted older results on late focus',async()=>{
@@ -204,7 +204,7 @@ for(const transition of ['reset','delete'])test(`late saturated response cannot 
   else await h.open();
   stale.resolve({items:saturated});await tick();assert.equal(h.doc.querySelectorAll('[data-background-id],.background-omitted').length,0);assert.equal(oldMessages.innerHTML,oldHTML,'detached transcript is not changed by stale callbacks');
   if(transition==='reset'){await h.event('focus');assert.equal(h.doc.querySelectorAll('[data-background-id],.background-omitted').length,0);}
-  else assert.equal(h.timers.size,0);
+  else assert.deepEqual([...h.timers.values()].map(t=>t.delay),[5000],'only the list refresh is left');
  }finally{h.close();}
 });
 for(const status of [403,404,410])test(`removed saturated target ${status} clears cards and omission notice together`,async()=>{
