@@ -53,10 +53,10 @@ test('a long command can be approved only from the reader',async()=>{
   }finally{h.end();}
 });
 
-test('an expired request says that nothing ran, and Ask again only fills the message box',async()=>{
+test('an expired request cannot be decided, and Ask again only fills the message box',async()=>{
   const h=await open({approvals:[approval({expires_at:Date.now()/1000+.4})],snapshot:waiting});try{
     await waitFor(h.card,'card shows');await waitFor(()=>/expired/i.test(h.card().textContent),'card expires');
-    assert.match(h.card().textContent,/did not run/);assert.equal(h.named('Approve once',h.card()),undefined);
+    assert.match(h.card().textContent,/time limit has passed/);assert.equal(h.named('Approve once',h.card()),undefined);assert.equal(h.named('Deny',h.card()),undefined);
     h.named('Ask again',h.card()).click();await tick();
     assert.ok(h.doc.querySelector('.composer textarea').value.trim());assert.deepEqual(h.posts(),[]);
   }finally{h.end();}
@@ -133,5 +133,14 @@ test('a request that changes in the chat leaves one command to measure, and leav
     await waitFor(h.card,'card shows');approvals[0]=approval({command:'rm -r ./other'});h.win.dispatchEvent(new h.win.Event('focus'));
     await waitFor(()=>/other/.test(h.card()?.textContent),'the changed request shows');assert.deepEqual(h.measured().map(node=>node.textContent),['rm -r ./other']);
     h.named('Back to chats').click();await waitFor(()=>h.doc.querySelector('.session-row'),'list opens');assert.ok(h.measured().every(node=>node.isConnected),'nothing from the chat is kept');
+  }finally{h.end();}
+});
+
+test('in the chat, the phone clock alone never says that nothing ran',async()=>{
+  const approvals=[approval({expires_at:Date.now()/1000+.6})],h=await open({approvals,snapshot:waiting});try{
+    await waitFor(h.card,'card shows');await waitFor(()=>/Expired/.test(h.card().textContent),'the card expires');
+    assert.doesNotMatch(h.card().textContent,/did not run/);assert.match(h.card().textContent,/time limit has passed/);assert.ok(h.named('Ask again',h.card()));
+    approvals[0]={...approvals[0],status:'expired',executable:false,choices:[]};h.win.dispatchEvent(new h.win.Event('focus'));
+    await waitFor(()=>/did not run/.test(h.card().textContent),'the server confirms it');
   }finally{h.end();}
 });

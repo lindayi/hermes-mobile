@@ -684,9 +684,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const record=recordOf(entry.item),phase=record?.state.uncertain?'unknown':record?.needsFreshAuthority?'checking':record?.state.pending?'busy':expired(entry.item)?'ended':'pending';
       entry.phase=phase;entry.heading.textContent={pending:'Approval required',busy:'Decision pending',unknown:'Decision status unknown',checking:'Checking this request',ended:'Expired'}[phase];
       entry.left.hidden=phase!=='pending';if(phase!=='pending' && reader?.key===entry.key)reader.close();
-      entry.note.textContent=phase==='ended'?'Hermes did not run the command.':phase==='unknown'?'The decision was sent, but its result is not known. Open the chat to check. It is not sent again.':record?.state.error || entry.error;
+      entry.note.textContent=phase==='ended'?entry.confirmed?'Hermes did not run the command.':'The time limit has passed. Open the chat to see what happened.':phase==='unknown'?'The decision was sent, but its result is not known. Open the chat to check. It is not sent again.':record?.state.error || entry.error;
       entry.note.hidden=!entry.note.textContent;entry.actions.hidden=!['pending','busy'].includes(phase);entry.again.hidden=phase!=='ended';
       for(const control of entry.actions.children)control.disabled=phase!=='pending';
+      if(phase==='ended' && !entry.asked){entry.asked=true;void confirmEnd(entry);}
+    }
+    // The clock of this device ends the choice. Only the server knows if another app decided first.
+    async function confirmEnd(entry) {
+      const {item,key}=entry;let seen;
+      try{seen=await api.request(`/approvals/${encodeURIComponent(item.id)}`);}
+      catch(error){if(current() && error.status===401)expiredSession();return;}
+      if(!current() || cards.get(key)!==entry || entry.phase!=='ended' || !['id','run_id','request_id'].every(field=>seen?.[field]===item[field]))return;
+      if(seen.status==='expired'){entry.confirmed=true;draw(entry);}
+      else if(['resolved','resolved_external','cancelled'].includes(seen.status)){drop(key);settle();element.dispatchEvent(new win.CustomEvent('decided'));}
     }
     async function decide(entry,choice) {
       const {item,key}=entry,shown=()=>current() && cards.get(key)===entry;
@@ -2064,7 +2074,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       else if(!view.expires.childNodes.length)view.expires.append(countdown(item));
       const ran=effectiveStatus!=='expired' || !view.command.textContent;
       if(ran)view.ended.replaceChildren();
-      else if(!view.ended.childNodes.length)view.ended.append(h('p',{},'Hermes did not run the command.'),view.askAgain());
+      else{
+        if(!view.ended.childNodes.length)view.ended.append(h('p',{}),view.askAgain());
+        const words=locallyExpiredApproval(key)?'The time limit has passed.':'Hermes did not run the command.',line=view.ended.firstChild;
+        if(line.textContent!==words)line.textContent=words;
+      }
       view.ended.hidden=ran;
       if(reader?.key===key && effectiveStatus!=='pending')reader.close();
       view.detailsUnavailable.hidden=item.details_unavailable!==true && effectiveStatus!=='details_unavailable';

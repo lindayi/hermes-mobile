@@ -28,6 +28,7 @@ async function open({approvals=[approval()],items=[row('s','waiting_for_approval
     if(path.startsWith('/sessions?'))return {items:server.items,total:server.items.length,deletion_available:true};
     if(path.endsWith('/decision')){server.decisions.push([path,options.body.decision]);return server.decide();}
     if(path==='/approvals')return {items:server.approvals};
+    if(path==='/approvals/a')return server.detail?server.detail():{...server.approvals[0],status:'expired',executable:false,choices:[]};
     if(path==='/jobs' && server.jobs)return server.jobs();
     if(path.includes('/messages'))return {items:[],offset:0,total:0,run:null,last_run:null};
     return {items:[]};
@@ -130,5 +131,21 @@ test('a command that is gone is no longer measured',async()=>{
     await h.poll();await waitFor(()=>/other/.test(h.card()?.textContent),'the changed request shows');
     assert.deepEqual(h.measured().map(node=>node.textContent),['rm -r ./other']);
     h.named('Scheduled').click();await waitFor(()=>!h.card(),'the list goes');assert.deepEqual(h.measured(),[]);
+  }finally{h.end();}
+});
+
+test('at the time limit the list says that nothing ran only when the server confirms it',async()=>{
+  const soon=()=>approval({expires_at:Date.now()/1000+.4}),wait=()=>new Promise(resolve=>setTimeout(resolve,500));
+  for(const [detail,claim] of [[()=>({...approval(),status:'expired'}),true],[()=>Promise.reject(Object.assign(new Error('Down'),{status:503})),false],[()=>({...approval(),status:'unknown'}),false],[()=>({...approval({request_id:'other'}),status:'expired'}),false]]){
+    const h=await open({approvals:[soon()]});try{
+      h.server.detail=detail;await wait();await waitFor(()=>/Expired/.test(h.card()?.textContent),'the card expires');await tick();
+      assert.equal(/did not run/.test(h.card().textContent),claim);assert.match(h.card().textContent,claim?/did not run/:/time limit has passed/);assert.ok(h.named('Ask again',h.card()));assert.deepEqual(h.server.decisions,[]);
+    }finally{h.end();}
+  }
+});
+test('a request that was approved elsewhere just before the limit leaves the list',async()=>{
+  const h=await open({approvals:[approval({expires_at:Date.now()/1000+.4})]});try{
+    h.server.detail=()=>({...approval(),status:'resolved_external'});h.server.items=[row('s','running'),row('t','completed')];
+    await waitFor(()=>!h.card(),'the card goes');await waitFor(()=>/Working/.test(h.row('s')?.textContent),'its row says what happens now');assert.ok(!h.row('s').closest('[hidden]'));
   }finally{h.end();}
 });
