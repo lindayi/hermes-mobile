@@ -13,7 +13,7 @@ def conversation_snapshot(catalog, journal, user, session_id, limit=100, offset=
             # cursor includes excluded lifecycle events, so active SSE resumes
             # after this coherent seed without reordering text or tool rows.
             page['tool_replay'] = ({'run_id': page['run']['id'], 'events': state['replay_events'],
-                                    'cursor': state['event_cursor']}
+                                    'approval_steps': state['approval_steps'], 'cursor': state['event_cursor']}
                                    if page['run'] else None)
             return page
     from .hermes_client import IntegrationUnavailable

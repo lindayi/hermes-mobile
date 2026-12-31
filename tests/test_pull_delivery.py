@@ -1616,8 +1616,8 @@ SEC1_CASES = {
                                       "kind === 'register'"), 'sensitive'),
     'app_bootstrap_sw': (replace_once('app.js', "{scope:'/hermes/'}", "{scope:'/'}"), 'sensitive'),
     'index_auth_markup': (replace_once('index.html', 'secure passkey sign-in', 'sign-in'), 'sensitive'),
-    'markdown_links': (replace_once('markdown.mjs', 'const token=match[0];', 'const token=match[0];//'),
-                       'sensitive'),
+    'markdown_links': (replace_once('markdown.mjs', "['https:','http:'].includes(url.protocol)",
+                                    "['https:','http:','ftp:'].includes(url.protocol)"), 'sensitive'),
     'new_code_module': (add_file('profile-card.mjs', 'export const x = 1;\n'), 'sensitive'),
     'new_stylesheet': (add_file('extra.css', 'body{}\n'), 'sensitive'),
     'presentation_only': (lambda frontend: (frontend / 'styles.css').write_text(
