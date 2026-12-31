@@ -895,6 +895,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(live){live=false;send(false);}
     };
   }
+  // An answer is seen when it is finished and its page is visible, not when it arrives.
+  function markSeen(run,version) {
+    if(!run?.id || !['completed','failed','cancelled'].includes(run.status))return;
+    const send=()=>{
+      const current=!destroyed && version===routeVersion;
+      if(current && doc.visibilityState==='hidden')return;
+      doc.removeEventListener('visibilitychange',send);if(!current)return;
+      // A missed mark only leaves the answer new, so it never interrupts the reader.
+      void api.request(`/runs/${encodeURIComponent(run.id)}/seen`,{method:'POST',body:{}})
+        .catch(error=>{if(error.status===401 && !destroyed && version===routeVersion)expiredSession();});
+    };
+    doc.addEventListener('visibilitychange',send);send();
+  }
   async function openSession(session, notificationTarget=null) {
     if(deletions.get(deletionKey(state.user?.id,session.id))==='deleted'){inform('This session was deleted. Its stored history is no longer available.');return;}
     disconnect();leaveConversation();
@@ -2682,7 +2695,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const card=[...approvalCards.values()].find(node=>node.dataset.approvalId===notificationTarget.approval_id);
       card?.scrollIntoView?.({block:'center'});card?.focus();
     }
-    if(!result.run && result.last_run)composerAction.attach(result.last_run);
+    if(!result.run && result.last_run){composerAction.attach(result.last_run);markSeen(result.last_run,version);}
     if(Object.hasOwn(result,'run')) {
       if(result.run) {
         messages.querySelector('.empty')?.remove();
@@ -3146,6 +3159,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(current.error)inform(typeof current.error==='string' ? current.error : 'The run failed.',true);
       if(finalStates.has(current.status)) {
         article.dataset.historyFinal='true';
+        markSeen({id:run.id,status:current.status},version);
         approvalState?.finish(run.id,current.status);
         void composerAction.refresh?.();
         for(const item of pendingTools.splice(0)){
