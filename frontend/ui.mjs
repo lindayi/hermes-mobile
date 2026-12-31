@@ -1027,13 +1027,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
     messages.append(...renderPage(result.items));
     let oldestOffset=result.offset ?? 0,loadingOlder=null;
-    // Later turns can push the last answer off this page. Loaded pages reach the
-    // end of the chat, so any message of that run means its answer is shown too.
-    const noticeAnswer=items=>{
-      const run=result.run?null:result.last_run,answer=typeof run?.output==='string'?run.output.trim():'';
-      if([...messages.children].some(node=>node.dataset.historyRun===run?.id && !node.matches('.approval-card'))
-        || answer && items?.some(item=>item.role==='assistant' && typeof item.content==='string' && item.content.trim()===answer))markSeen(run,version);
-    };
+    // Later turns can push the last answer off this page, and two turns can have
+    // equal text, so the server names the run only on the page with its answer.
+    const noticeAnswer=page=>{if(!result.run && result.last_run?.id && page.answered_run_id===result.last_run.id)markSeen(result.last_run,version);};
     const turnHint=h('p',{class:'caption turn-continuation',hidden:!result.turn_boundary?.truncated},'This turn continues earlier. Load older messages to see the rest.');
     messages.prepend(turnHint);
     let more,renderApprovals=()=>{},approvalHistoryReader=null;
@@ -1066,7 +1062,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         turnHint.after(fragment);
         approvalHistoryAnchors=null;
         turnHint.hidden=!page.turn_boundary?.truncated;
-        oldestOffset=page.offset ?? offset;noticeAnswer(page.items);
+        oldestOffset=page.offset ?? offset;noticeAnswer(page);
         reflowBackground();
         renderApprovals();
         if(!page.items?.length || oldestOffset===0)more?.remove();
@@ -2705,7 +2701,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const card=[...approvalCards.values()].find(node=>node.dataset.approvalId===notificationTarget.approval_id);
       card?.scrollIntoView?.({block:'center'});card?.focus();
     }
-    if(!result.run && result.last_run){composerAction.attach(result.last_run);noticeAnswer(result.items);}
+    if(!result.run && result.last_run){composerAction.attach(result.last_run);noticeAnswer(result);}
     if(Object.hasOwn(result,'run')) {
       if(result.run) {
         messages.querySelector('.empty')?.remove();

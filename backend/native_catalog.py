@@ -176,17 +176,18 @@ def _completed_turn(rows, run, tool_events=(), processes=(), reminders=()):
     Anonymous callbacks cannot be attributed by globally matching tool names.
     Keep the coherent journal overlay unless every recorded call has a native
     result ID in this same admitted turn. Final text alone proves no tools.
+    Returns the ID of the proven answer row, or None.
     """
     expected = set()
     for event in tool_events:
         data = event['data']
         call_id = data.get('tool_call_id') or data.get('toolCallId') or data.get('call_id')
         if not isinstance(call_id, str) or not call_id:
-            return False
+            return None
         expected.add(call_id)
     first = _first_turn_row(rows, processes)
     if not matches_user(first, run, reminders):
-        return False
+        return None
     last, results = first, set()
     for row in rows:
         if row['id'] in processes:
@@ -196,8 +197,9 @@ def _completed_turn(rows, run, tool_events=(), processes=(), reminders=()):
         if row['role'] == 'tool' and 'tool_call_id' in row.keys():
             results.add(row['tool_call_id'])
         last = row
-    return (last['role'] == 'assistant' and not _tool_calls(last['tool_calls'])
-            and last['content'] == run['output'] and expected <= results)
+    proven = (last['role'] == 'assistant' and not _tool_calls(last['tool_calls'])
+              and last['content'] == run['output'] and expected <= results)
+    return last['id'] if proven else None
 
 
 def _journal_turn(run, events):
@@ -492,6 +494,7 @@ class NativeCatalog:
         synthetic = []
         native_run_ids = {}
         native_attachments = {}
+        answer_id = None
         conservative = False
         with closing(self._connect(profile)) as c:
             # Count, turn-completion proof, and page must share one native view.
@@ -582,6 +585,7 @@ class NativeCatalog:
                                 and _completed_turn(iter(c.execute(query, args)), run,
                                                     snapshot.get('tool_events', ()), processes, reminders))
                     if complete:
+                        answer_id = complete
                         native_run_ids[first['id']] = run['id']
                         if run.get('attachment_ids'):
                             native_attachments[first['id']] = (run['id'], list(run['attachment_ids']))
@@ -621,6 +625,7 @@ class NativeCatalog:
                     # do not search for matching text or attach tools at the end.
                     synthetic.extend((history_position, len(prior), item)
                                      for item in _journal_turn(run, snapshot['replay_events']))
+                    answer_id = 'journal:' + run['id'] + ':assistant'
                     overlay = None
             total = c.execute('SELECT count(*) FROM messages WHERE session_id=?'+visibility, (session_id,)).fetchone()[0]
             if not anchor and total:
@@ -726,6 +731,9 @@ class NativeCatalog:
         if snapshot is not None:
             mode = 'overlay' if overlay else ('legacy-unanchored' if run and not anchor else 'history')
             page.update(run=overlay, last_run=overlay or run, snapshot={'mode': mode, 'anchored': anchor is not None})
+            # Named only when this page holds the proven answer. Equal text is not proof.
+            page['answered_run_id'] = (run['id'] if answer_id is not None
+                                       and any(item['id'] == answer_id for item in items) else None)
             if conservative or synthetic:
                 page['snapshot']['reconciliation'] = 'conservative-union'
         return page
