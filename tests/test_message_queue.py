@@ -1230,6 +1230,36 @@ async def test_a_default_beside_a_choice_must_be_the_same_model_with_an_effort(b
 
 
 @live
+async def test_saving_the_same_model_once_it_is_back_ends_the_pause(bench):
+    fast = {'model': 'fast', 'provider': 'maker'}
+    bench.runtime.model_options = model_options('fast', 'slow')
+    await bench.send('first')
+    item = (await bench.queue('two', selection=fast))['items'][0]
+    bench.runtime.model_options = model_options('slow')
+    await bench.gateway.finish(1)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'model')
+    bench.runtime.model_options = model_options('fast', 'slow')
+    with pytest.raises(RunConflict, match='another device'):
+        await bench.runtime.queue_edit(USER, 'chat', item['id'], {'input': 'two', 'revision': 9, 'selection': fast})
+    await bench.runtime.queue_edit(USER, 'chat', item['id'], {'input': 'two', 'revision': 1, 'selection': fast})
+    await until(lambda: bench.gateway.texts == ['first', 'two'])
+
+
+@live
+async def test_a_slow_account_lookup_does_not_hold_up_the_app(bench):
+    import threading
+    loop_thread, seen = threading.get_ident(), []
+    lookup = bench.runtime.queue_user
+    def slow(user_id):
+        seen.append(threading.get_ident())
+        return lookup(user_id)
+    bench.runtime.queue_user = slow
+    await bench.queue('one')
+    await until(lambda: bench.gateway.texts == ['one'])
+    assert seen and seen[0] != loop_thread
+
+
+@live
 async def test_an_edit_cannot_take_the_model_away(bench):
     fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
     current = [fast]

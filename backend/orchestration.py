@@ -446,11 +446,12 @@ class Orchestrator:
                 pass
 
     async def _send_next(self, queue):
-        user = self._queued_user(queue['user_id'])
+        # These wait for the accounts database, so not on the event loop.
+        user = await asyncio.to_thread(self._queued_user, queue['user_id'])
         if user is None:
             self.queue.hold(queue['id'], 'account')
             return
-        if not self._can_observe(user):
+        if not await asyncio.to_thread(self._can_observe, user) or self._closed:
             return
         item = self.queue.claim(self.profile, queue['id'])
         if item is None:

@@ -329,7 +329,9 @@ class MessageQueue:
             saved, default = item['selection'], item['default_model']
             if replace_selection:
                 saved, default = _dumps(selection), _dumps(default_model)
-            if (item['input'], item['selection'], item['default_model']) != (text, saved, default):
+            # Saving a model for the item that the queue is paused for accepts it, also the same one again.
+            accepted = replace_selection and queue['hold'] in ITEM_HOLDS and queue['hold_ref'] == item_id
+            if accepted or (item['input'], item['selection'], item['default_model']) != (text, saved, default):
                 self._require_revision(item, revision)
                 if not saved and not default and (item['selection'] or item['default_model']):
                     raise RunConflict('This message needs a model. Choose one, then save it again.')

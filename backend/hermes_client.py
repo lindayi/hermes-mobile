@@ -67,7 +67,7 @@ class GatewayClient:
                 rejection = response.json()
                 error = rejection.get('error') if isinstance(rejection, dict) else None
                 code = error.get('code') if isinstance(error, dict) else None
-                if code == 'model_selection_rejected':
+                if response.status_code == 400 and code == 'model_selection_rejected':
                     raise NativeModelRejected('Selected reasoning is unavailable; refresh model choices and resend.')
                 # The installed Hermes sends these before it creates a run. Its other
                 # 503 answers can follow an accepted request, so they prove nothing.
