@@ -25,38 +25,44 @@ async function open(snapshot,{visible=true,fail=false}={}) {
   await waitFor(()=>doc.querySelector('.messages') && (!snapshot.run || doc.querySelector('.live-message')),'chat opens');
   await tick();await tick();
   return {doc,seen,
+    async reopen(){doc.querySelector('[aria-label="Back to chats"]').click();await waitFor(()=>doc.querySelector('.session-row'),'list opens');doc.querySelector('.session-row').click();await waitFor(()=>doc.querySelector('.messages'),'chat reopens');await tick();await tick();},
     async show(value){shown=value;doc.dispatchEvent(new win.Event('visibilitychange'));await tick();},
     async emit(name,data){streams.at(-1).on[name]({data:JSON.stringify(data),lastEventId:String(++id)});await tick();},
     end(){app.destroy();win.close();}};
 }
 const last=status=>({run:null,last_run:{id:'r',session_id:'s',status,input:'Ask',created_at:100,updated_at:140}});
 const running={items:[],total:0,run:{id:'r',session_id:'s',status:'running',input:'Ask',created_at:100}};
-const POST=[['POST','/runs/r/seen']];
+const MARK=[['PUT','/runs/r/seen']];
 
 test('opening a finished answer marks it seen once',async()=>{
   const h=await open(last('completed'));try{
-    assert.deepEqual(h.seen,POST);
-    await h.show(false);await h.show(true);assert.deepEqual(h.seen,POST,'returning does not repeat it');
+    assert.deepEqual(h.seen,MARK);
+    await h.show(false);await h.show(true);assert.deepEqual(h.seen,MARK,'returning does not repeat it');
   }finally{h.end();}
+});
+
+test('reopening the same answer does not mark it again, but a failed mark is tried again',async()=>{
+  const h=await open(last('completed'));try{await h.reopen();assert.deepEqual(h.seen,MARK);}finally{h.end();}
+  const failing=await open(last('completed'),{fail:true});try{await failing.reopen();assert.deepEqual(failing.seen,[...MARK,...MARK]);}finally{failing.end();}
 });
 
 test('a hidden page waits until it is visible',async()=>{
   const h=await open(last('completed'),{visible:false});try{
-    assert.deepEqual(h.seen,[]);await h.show(true);assert.deepEqual(h.seen,POST);
+    assert.deepEqual(h.seen,[]);await h.show(true);assert.deepEqual(h.seen,MARK);
   }finally{h.end();}
 });
 
 test('a live answer is seen when it finishes, not before',async()=>{
   const h=await open(running);try{
     await h.emit('delta',{text:'Part',observed_at:110});assert.deepEqual(h.seen,[]);
-    await h.emit('done',{status:'completed',output:'Answer',updated_at:140});assert.deepEqual(h.seen,POST);
+    await h.emit('done',{status:'completed',output:'Answer',updated_at:140});assert.deepEqual(h.seen,MARK);
   }finally{h.end();}
 });
 
 test('a live answer that finishes out of sight stays new until the reader returns',async()=>{
   const h=await open(running);try{
     await h.show(false);await h.emit('done',{status:'completed',output:'Answer',updated_at:140});assert.deepEqual(h.seen,[]);
-    await h.show(true);assert.deepEqual(h.seen,POST);
+    await h.show(true);assert.deepEqual(h.seen,MARK);
   }finally{h.end();}
 });
 
@@ -73,6 +79,6 @@ test('an unconfirmed or missing run is not marked',async()=>{
 
 test('a failed request stays quiet and leaves the chat alone',async()=>{
   const h=await open(last('completed'),{fail:true});try{
-    assert.deepEqual(h.seen,POST);assert.doesNotMatch(h.doc.body.textContent,/synthetic outage/);assert.match(h.doc.querySelector('.messages').textContent,/Answer/);
+    assert.deepEqual(h.seen,MARK);assert.doesNotMatch(h.doc.body.textContent,/synthetic outage/);assert.match(h.doc.querySelector('.messages').textContent,/Answer/);
   }finally{h.end();}
 });

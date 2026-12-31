@@ -925,7 +925,7 @@ def create_app(settings=None, *, gateway_client=None):
         except ValueError as exc:
             raise HTTPException(422,'Invalid steering request') from exc
 
-    @app.post(BASE+'/runs/{rid}/seen')
+    @app.put(BASE+'/runs/{rid}/seen')
     def see_run(rid:str,request:Request,user=Depends(ready_user)):
         auth.require_mutation(request,user)
         journal.mark_seen(user['id'],user['profile'],rid)

@@ -120,12 +120,12 @@ def test_the_list_carries_the_facts_and_the_request_is_guarded(tmp_path):
             return next(x for x in client.get(BASE + '/sessions?q=CLI').json()['items'] if x['id'] == 'cli-1')
         assert row()['attention'] == {'unread': True, 'step': None, 'started_at': row()['attention']['started_at']}
         csrf = client.headers.pop('X-CSRF-Token', None) or client.get(BASE + '/auth/me').json()['csrf_token']
-        assert client.post(f'{BASE}/runs/{rid}/seen').status_code == 403
+        assert client.put(f'{BASE}/runs/{rid}/seen').status_code == 403
         assert row()['attention']['unread'] is True
         headers = {'X-CSRF-Token': csrf}
-        assert client.post(f'{BASE}/runs/{rid}/seen', headers=headers).json() == {'seen': rid}
+        assert client.put(f'{BASE}/runs/{rid}/seen', headers=headers).json() == {'seen': rid}
         assert row()['attention']['unread'] is False
-        assert client.post(f'{BASE}/runs/{"0" * 32}/seen', headers=headers).status_code == 404
+        assert client.put(f'{BASE}/runs/{"0" * 32}/seen', headers=headers).status_code == 404
 
 
 def test_a_session_without_app_runs_has_no_facts(tmp_path):

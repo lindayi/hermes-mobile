@@ -896,15 +896,18 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
   }
   // An answer is seen when it is finished and its page is visible, not when it arrives.
+  // PUT, because repeating it is safe: it never submits, steers or stops work.
+  const seenRuns=new Set();
   function markSeen(run,version) {
-    if(!run?.id || !['completed','failed','cancelled'].includes(run.status))return;
+    if(!run?.id || seenRuns.has(run.id) || !['completed','failed','cancelled'].includes(run.status))return;
     const send=()=>{
       const current=!destroyed && version===routeVersion;
       if(current && doc.visibilityState==='hidden')return;
-      doc.removeEventListener('visibilitychange',send);if(!current)return;
+      doc.removeEventListener('visibilitychange',send);if(!current || seenRuns.has(run.id))return;
+      seenRuns.add(run.id);
       // A missed mark only leaves the answer new, so it never interrupts the reader.
-      void api.request(`/runs/${encodeURIComponent(run.id)}/seen`,{method:'POST',body:{}})
-        .catch(error=>{if(error.status===401 && !destroyed && version===routeVersion)expiredSession();});
+      void api.request(`/runs/${encodeURIComponent(run.id)}/seen`,{method:'PUT',body:{}})
+        .catch(error=>{seenRuns.delete(run.id);if(error.status===401 && !destroyed && version===routeVersion)expiredSession();});
     };
     doc.addEventListener('visibilitychange',send);send();
   }
