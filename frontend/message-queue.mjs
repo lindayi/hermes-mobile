@@ -13,7 +13,7 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     const node=button(content,()=>void change(run),'quiet',{'aria-label':name,title:label,'data-queue-action':name});
     node.addEventListener('mousedown',event=>event.preventDefault());node.disabled=busy;return node;
   };
-  const modelLabel=item=>item.selection?[item.selection.model,item.selection.reasoning_effort].filter(Boolean).join(' · '):'';
+  const modelLabel=item=>item.selection?[item.selection.model,item.selection.reasoning_effort].filter(Boolean).join(' · '):item.default_model?`Default — ${item.default_model.model}`:'';
   const row=(item,index)=>{
     const starting=item.state==='sending',number=index+1,url=`${path}/${encodeURIComponent(item.id)}`;
     const detail=starting?'Starting…':modelLabel(item);
@@ -75,8 +75,9 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     render();schedule();
   }
   function edit(item) {
-    const opener=doc.activeElement,shell=root.querySelector('.app-shell'),held=view.paused?.code==='model' && view.paused.item_id===item.id;
-    const text=h('textarea',{name:'queued-message','aria-label':'Queued message',maxlength:32000}),note=h('p',{class:'caption',role:'status','aria-live':'polite'},held?`${modelLabel(item)} is not available. Saving uses the model selected now.`:'');
+    const opener=doc.activeElement,shell=root.querySelector('.app-shell'),held=['model','default'].includes(view.paused?.code) && view.paused.item_id===item.id;
+    const before=view.paused?.code==='default'?`The default model was ${item.default_model?.model || 'different'}.`:`${modelLabel(item)} is not available.`;let picked=null;
+    const text=h('textarea',{name:'queued-message','aria-label':'Queued message',maxlength:32000}),note=h('p',{class:'caption',role:'status','aria-live':'polite'},held?`${before} Saving uses the model selected now.`:'');
     text.value=item.input;
     const save=button('Save',()=>void store(),'primary'),cancel=button('Cancel',()=>close(),'secondary');
     const dialog=h('section',{class:'editor-dialog queue-editor',role:'dialog','aria-modal':'true','aria-label':'Edit queued message'},h('h2',{},'Edit queued message'),text,note,h('div',{class:'form-actions'},cancel,save));
@@ -85,7 +86,7 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     async function store() {
       const input=text.value.trim();if(!input){note.textContent='A queued message needs text. Use Remove to delete it.';return;}
       save.disabled=true;const order=++asked,body={input,revision:item.revision};
-      if(held)body.selection=choice();
+      if(held)Object.assign(body,picked);
       try{const data=await api.request(`${path}/${encodeURIComponent(item.id)}`,{method:'PATCH',body});accept(data,order);if(editor===close)close();schedule();}
       catch(error){
         if(!live())return;if(error.status===401)return expired();
@@ -105,6 +106,8 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
       if(event.shiftKey && doc.activeElement===stops[0]){event.preventDefault();last.focus();}
       else if(!event.shiftKey && doc.activeElement===last){event.preventDefault();stops[0].focus();}
     });
+    // Name the new model before it can be accepted.
+    if(held){save.disabled=true;void choice().then(value=>{if(editor!==close)return;picked=value;save.disabled=false;const name=modelLabel(value);if(name)note.textContent=`${before} Saving uses the model selected now: ${name}.`;});}
     shell?.setAttribute('inert','');root.append(overlay);editor=close;text.focus();text.setSelectionRange(text.value.length,text.value.length);
   }
   const visible=()=>{if(doc.hidden){win.clearTimeout(timer);timer=null;}else void refresh();};

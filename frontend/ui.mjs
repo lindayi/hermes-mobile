@@ -2559,8 +2559,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       let attempt=null;try{attempt=JSON.parse(storage.get(queueKey));}catch{}
       if(attempt?.input!==input){
         if(!modelControls.canSubmit()){queueSaid('Saved model choice could not be checked. Reload before queueing.');return;}
-        const selection=modelControls.selection();
-        attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:{})};
+        const selection=modelControls.selection(),shown=modelControls.shownDefault();
+        attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:shown?{default_model:shown}:{})};
       }
       // The same key goes with every try of the same text, also after a reload.
       storage.set(queueKey,JSON.stringify(attempt));
@@ -2576,6 +2576,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(refused)storage.set(queueKey,null);
         if(version!==routeVersion)return;
         if(error.status===401){expiredSession();return;}
+        if(error.status===422)void modelControls.reload(); // Show the model that a new try would use.
         queueSaid(refused?`Message was not queued. Your text is kept. ${error.message || ''}`:'Not confirmed. Your text is kept. Press Queue again; it will be added only once.');
       }finally{queueBusy=false;offerQueue();}
     }
@@ -2738,7 +2739,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
     const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,queueButton,send));
     queue=createMessageQueue({doc,win,api,h,button,icon,root,sessionId:session.id,current,active:()=>!!steeringRun && !finalStates.has(steeringStatus) && steeringStatus!=='idle',
-      place:change=>keepPlace(messages,change),choice:()=>modelControls.selection() ?? null,
+      place:change=>keepPlace(messages,change),choice:async()=>{await modelControls.reload();const selection=modelControls.selection(),shown=modelControls.shownDefault();return {selection,...(shown?{default_model:shown}:{})};},
       changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
     const technical=h('details',{class:'technical-strip',hidden:true});
     const renderTelemetry=data=>{

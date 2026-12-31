@@ -100,9 +100,80 @@ Acceptance:
 
 1. Queue a message while a run is active, with edit, remove and send-now. The
    server owns the queue. Each item runs once, in order. Stop pauses the queue.
-2. Edit or retry an earlier message in a new branch of the chat, using the
-   native fork endpoint. Never rewrite the original. Say that completed actions
-   are not undone.
+   Built; the contract is `docs/message-queue-contract.md`.
+2. Edit or retry an earlier message in a new branch of the chat. Never change or
+   end the original. Say that completed actions are not undone. Not built; the
+   reason and the design are below.
+
+### PR 3 item 2: findings and design
+
+This spec first said to use the native fork endpoint. That was wrong. Checked
+read-only against the installed package, then run against it in a temporary home
+with synthetic rows:
+
+| Way to make a branch | Result |
+| --- | --- |
+| `POST /api/sessions/{id}/fork` | Copies all rows and ignores any cut point. Ends the original as `branched`, so the original changes. |
+| `POST /api/sessions` with history in the body | Creates an empty session. The history and the parent are ignored. |
+| `POST /v1/runs` on a new session with `conversation_history` | The model sees the history, but only the new turn is stored. The branch looks empty before it, and later turns lose it. |
+| `branch_in_transaction` | Refuses an API session: `runtime_coordination_required`. |
+| Storage: `sessions.create` with a `BRANCH` lineage, then `replace_transcript` with the rows before the cut | Works. The original session and message rows are identical before and after. The branch holds exactly the rows before the cut. |
+
+Details of the last one:
+
+- A cut directly before a user message kept every tool call with its result.
+  Content, timestamps, reasoning and tool-call IDs were equal. Only the row ID,
+  session ID, display order and an internal tool-call UID differed.
+- After compression, a cut in the newest session keeps the summary and the turns
+  after it. A cut in an archived session gives the full early history. Neither
+  changed the originals or where the original chat resumes.
+- Photos are not stored in native history. It holds a `[screenshot]` marker, and
+  the pictures belong to runs of the original chat. A branch cannot show or
+  resend them.
+
+**Blocker.** Only native storage code can write such a branch, and no installed
+HTTP route offers it. There are two places to call it from:
+
+1. Inside the native listener, as a new authenticated route. That changes the
+   protected native service files, which need the separate operator release.
+2. From the web app, by starting a helper with the native Python. This needs no
+   protected file, but the web app only reads native databases today. It would
+   become a second writer beside the running listener. Opening the store for
+   writing can also migrate or repair it. It would avoid the operator release
+   that exists to review this kind of change.
+
+The second way is not a safe reading of the release rules, so nothing was built.
+
+**Design for the operator release.**
+
+1. Add `POST /api/mobile/session-branches` to the native listener: `{operation_id,
+   session_id, before_message_id}`. Same key and profile checks as deletion.
+2. In one native transaction: check that the message is an active user row of
+   that session and not a compression summary, that no turn or compression lease
+   is held, and that every tool call before the cut has its result. Then create
+   the child and copy the rows. `sessions.create` followed by
+   `replace_transcript` is two transactions, so a crash between them would leave
+   an empty branch. Use one, or remove an unfinished child at startup.
+3. Store a receipt under `operation_id` in the same transaction. A retry returns
+   the same child. A lost reply is settled by a read-only receipt lookup.
+4. The web app checks user, profile, ownership, CSRF, deletion state and that no
+   run is active or unknown in the original. It records the operation first, then
+   calls the route. It then sends the edited text to the new session through the
+   normal run path with one stable idempotency key.
+5. UI: Edit and Retry on user messages. The dialog says: "This starts a new chat
+   from this point. The original chat stays as it is. Actions that were already
+   completed are not undone." A message with photos says that they are not copied.
+   Queued items stay with the original chat.
+
+**Test plan.** In a disposable native home: the original session and message rows
+are equal byte for byte before and after; the branch holds exactly the rows before
+the message; a cut at the first message gives an empty branch; parallel tool calls
+stay paired; compressed chats, cut before and after the summary; a photo message;
+a running turn and a held lease are refused; a crash at each step leaves no partial
+branch; the same operation twice gives one branch; another user, another profile,
+a missing CSRF token and a deleted chat are refused; deleting either chat leaves
+the other. In the browser: the wording, a lost reply, and that the original chat
+opens unchanged.
 
 ## Out of scope
 

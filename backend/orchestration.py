@@ -31,6 +31,10 @@ class ModelChoiceUnavailable(ValueError):
     """The list was read and does not contain the chosen model or effort."""
 
 
+class DefaultModelChanged(ValueError):
+    """The default model is no longer the one shown when a message was queued."""
+
+
 class QueueAccountUnavailable(IntegrationUnavailable):
     """The user of a queued message may no longer start work."""
 
@@ -125,6 +129,18 @@ class Orchestrator:
         effort=selection.get('reasoning_effort')
         if effort is not None and effort not in model['reasoning_efforts']:
             raise ModelChoiceUnavailable('Reasoning effort is unavailable for this model')
+
+    async def _check_default(self, user, session_id, default_model):
+        """A queued message without a choice still means the default the user saw."""
+        if default_model is None:
+            return
+        if not hasattr(self,'model_options'):
+            raise IntegrationUnavailable('Model controls are unavailable')
+        choices=await self.model_options(session_id,user)
+        if not choices.get('available'):
+            raise ModelOptionsUnavailable('Model selection is unavailable')
+        if choices.get('default') != default_model:
+            raise DefaultModelChanged('The default model shown here has changed and is unavailable. Check the model, then try again.')
 
     async def submit(self, user, body, *, queue_item=None):
         limits = {'session_id': 200, 'input': 100000, 'idempotency_key': 128}
@@ -254,26 +270,37 @@ class Orchestrator:
                 raise ValueError('Invalid queue request')
         if 'revision' in body and type(body['revision']) is not int:
             raise ValueError('Invalid queue request')
+        default = body.get('default_model')
+        if default is not None and (
+                not isinstance(default, dict) or set(default) != {'model', 'provider'}
+                or any(not isinstance(value, str) or not value or len(value) > 200 for value in default.values())
+                or body.get('selection') is not None or 'revision' in body and 'selection' not in body):
+            raise ValueError('Invalid queue request')
 
     def queue_view(self, user, session_id):
         return self.queue.view(user, session_id)
 
     async def queue_add(self, user, session_id, body):
-        self._queue_body(body, ('input', 'idempotency_key'), ('selection',))
-        selection = self._selection(body.get('selection'))
+        self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model'))
+        selection, default = self._selection(body.get('selection')), body.get('default_model')
         self._queue_access(user, session_id)
+        view = self.queue.repeated(user, session_id, body['input'], body['idempotency_key'], selection, default)
+        if view is not None:
+            return view     # Before the checks below: they judge new messages only.
         self.gateway.require_execution()
         await self._check_selection(user, session_id, selection)
-        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection)
+        await self._check_default(user, session_id, default)
+        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default)
         self._queue_wake.set()
         return view
 
     async def queue_edit(self, user, session_id, item_id, body):
-        self._queue_body(body, ('input', 'revision'), ('selection',))
-        selection = self._selection(body.get('selection'))
+        self._queue_body(body, ('input', 'revision'), ('selection', 'default_model'))
+        selection, default = self._selection(body.get('selection')), body.get('default_model')
         self._queue_access(user, session_id)
         await self._check_selection(user, session_id, selection)
-        view = self.queue.edit(user, session_id, item_id, body['input'], body['revision'], selection,
+        await self._check_default(user, session_id, default)
+        view = self.queue.edit(user, session_id, item_id, body['input'], body['revision'], selection, default,
                                replace_selection='selection' in body)
         self._queue_wake.set()
         return view
@@ -332,6 +359,7 @@ class Orchestrator:
         try:
             self.catalog.history_anchor(self.profile, item['session_id'])
             async with asyncio.timeout(60):
+                await self._check_default(user, item['session_id'], item['default_model'])
                 run = await self.submit(user, body, queue_item=item['id'])
             self.queue.sent(item, run['id'])
         except asyncio.CancelledError:
@@ -341,6 +369,8 @@ class Orchestrator:
             self.queue.put_back(item, waiting=exc.code if exc.code != 'active' else None)
         except ModelChoiceUnavailable:
             self.queue.put_back(item, hold='model')
+        except DefaultModelChanged:
+            self.queue.put_back(item, hold='default')
         except QueueAccountUnavailable:
             self.queue.put_back(item, hold='account')
         except KeyError:

@@ -218,6 +218,11 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
     return {...{model: model.id, provider: model.provider},
       ...(appliedEffort ? {reasoning_effort: appliedEffort} : {})};
   }
+  // The default on screen, when nothing else is chosen. A message that waits keeps it.
+  function shownDefault() {
+    if (!current() || appliedModel || appliedEffort || !defaultModel) return null;
+    return {model: defaultModel.id, provider: defaultModel.provider};
+  }
   const canSubmit = () => current() && !pendingSaved;
   // Effective model for the next message: explicit choice, else current default.
   function effective() {
@@ -226,5 +231,5 @@ export function createModelControls({doc, win, api, sessionId, userId, isCurrent
     const model = selectedModel();
     return model ? {model: model.id, provider: model.provider} : null;
   }
-  return {element, reasoningElement, selection, setLocked, destroy, canSubmit, effective};
+  return {element, reasoningElement, selection, shownDefault, reload: load, setLocked, destroy, canSubmit, effective};
 }

@@ -22,6 +22,7 @@ PAUSED = {
     'stopping': 'Paused because the current run is being stopped.',
     'unresolved': 'Paused because the last run has no confirmed result yet. Nothing new can start until it does.',
     'model': 'Paused because the model chosen for the next message is not available. Edit or remove that message.',
+    'default': 'Paused because the default model has changed. Edit the next message to accept the new one, or remove it.',
     'account': 'Paused because this account was turned off.',
     'missing': 'Paused because Hermes cannot find this chat.',
     'refused': 'Paused because Hermes did not accept the next message. Edit or remove that message.',
@@ -35,7 +36,15 @@ WAITING = {
     'unavailable': 'Waiting because Hermes cannot be reached. It will be tried again.',
 }
 # These belong to one item. Changing or removing that item clears them.
-ITEM_HOLDS = ('model', 'refused')
+ITEM_HOLDS = ('model', 'default', 'refused')
+
+
+def _dumps(value):
+    return json.dumps(value, sort_keys=True) if value is not None else None
+
+
+def _loads(value):
+    return json.loads(value) if value else None
 
 
 class MessageQueue:
@@ -53,7 +62,7 @@ class MessageQueue:
             c.execute('''CREATE TABLE IF NOT EXISTS message_queue_items(
                 id TEXT PRIMARY KEY, queue_id TEXT NOT NULL, user_id TEXT NOT NULL,
                 session_id TEXT NOT NULL, request_key TEXT NOT NULL, request_digest TEXT NOT NULL,
-                input TEXT NOT NULL, selection TEXT, position INTEGER NOT NULL,
+                input TEXT NOT NULL, selection TEXT, default_model TEXT, position INTEGER NOT NULL,
                 revision INTEGER NOT NULL, state TEXT NOT NULL, run_id TEXT,
                 created_at REAL NOT NULL, updated_at REAL NOT NULL,
                 UNIQUE(user_id,request_key))''')
@@ -179,7 +188,7 @@ class MessageQueue:
             return dict(items=[], revision=0, limit=LIMIT, paused=None, waiting=None, sent=None)
         items = [dict({key: item[key] for key in ('id', 'input', 'revision', 'state', 'created_at')},
                       idempotency_key=item['request_key'],
-                      selection=json.loads(item['selection']) if item['selection'] else None)
+                      selection=_loads(item['selection']), default_model=_loads(item['default_model']))
                  for item in self._items(c, queue['id'])]
         view = dict(items=items, revision=queue['revision'], limit=LIMIT, paused=None, waiting=None,
                     sent=self._last_sent(c, queue))
@@ -203,9 +212,27 @@ class MessageQueue:
 
     # -- changes from a device ----------------------------------------------
 
-    def add(self, user, session_id, text, key, selection=None):
-        saved = json.dumps(selection, sort_keys=True) if selection is not None else None
-        digest = hashlib.sha256(json.dumps([user['profile'], session_id, text, saved]).encode()).hexdigest()
+    @staticmethod
+    def _digest(user, session_id, text, selection, default_model):
+        parts = [user['profile'], session_id, text, _dumps(selection), _dumps(default_model)]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+    def repeated(self, user, session_id, text, key, selection=None, default_model=None):
+        """The list, if this request was already accepted. The reply may have been lost."""
+        with closing(self.journal.connect()) as c:
+            c.execute('BEGIN')
+            self.journal._require_session(c, user['id'], user['profile'], session_id)
+            existing = c.execute('SELECT request_digest FROM message_queue_items WHERE user_id=? AND request_key=?',
+                                 (user['id'], key)).fetchone()
+            if existing is None:
+                return None
+            if existing['request_digest'] != self._digest(user, session_id, text, selection, default_model):
+                raise RunConflict('Idempotency key already used for another queued message')
+            return self._view(c, user, session_id, self._find(c, user, session_id))
+
+    def add(self, user, session_id, text, key, selection=None, default_model=None):
+        saved, default = _dumps(selection), _dumps(default_model)
+        digest = self._digest(user, session_id, text, selection, default_model)
         now = time.time()
         with closing(self.journal.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
@@ -234,8 +261,8 @@ class MessageQueue:
                             seen_run=self._seen_before_latest(c, user['profile'], session_id))
             position = c.execute('SELECT COALESCE(MAX(position),-1)+1 FROM message_queue_items WHERE queue_id=?',
                                  (queue['id'],)).fetchone()[0]
-            c.execute('INSERT INTO message_queue_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                      (uuid.uuid4().hex, queue['id'], user['id'], session_id, key, digest, text, saved,
+            c.execute('INSERT INTO message_queue_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                      (uuid.uuid4().hex, queue['id'], user['id'], session_id, key, digest, text, saved, default,
                        position, 1, 'queued', None, now, now))
             self._touch(c, queue['id'])
             return self._view(c, user, session_id, self._find(c, user, session_id))
@@ -260,18 +287,19 @@ class MessageQueue:
         if item['revision'] != revision:
             raise RunConflict('This message was changed on another device. Check it and try again.')
 
-    def edit(self, user, session_id, item_id, text, revision, selection=None, *, replace_selection=False):
+    def edit(self, user, session_id, item_id, text, revision, selection=None, default_model=None, *,
+             replace_selection=False):
         with closing(self.journal.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
             queue, item = self._item(c, user, session_id, item_id)
             self._require_waiting(item)
-            saved = item['selection']
+            saved, default = item['selection'], item['default_model']
             if replace_selection:
-                saved = json.dumps(selection, sort_keys=True) if selection is not None else None
-            if (item['input'], item['selection']) != (text, saved):
+                saved, default = _dumps(selection), _dumps(default_model)
+            if (item['input'], item['selection'], item['default_model']) != (text, saved, default):
                 self._require_revision(item, revision)
-                c.execute('UPDATE message_queue_items SET input=?,selection=?,revision=revision+1,updated_at=? WHERE id=?',
-                          (text, saved, time.time(), item_id))
+                c.execute('''UPDATE message_queue_items SET input=?,selection=?,default_model=?,
+                    revision=revision+1,updated_at=? WHERE id=?''', (text, saved, default, time.time(), item_id))
                 self._item_changed(c, queue, item_id)
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
@@ -395,7 +423,7 @@ class MessageQueue:
             self._touch(c, queue['id'])
             self._sending.add(chosen['id'])
             return dict(id=chosen['id'], queue_id=queue['id'], session_id=chosen['session_id'], input=chosen['input'],
-                        selection=json.loads(chosen['selection']) if chosen['selection'] else None,
+                        selection=_loads(chosen['selection']), default_model=_loads(chosen['default_model']),
                         run_key=self._key(chosen['id']))
 
     @staticmethod

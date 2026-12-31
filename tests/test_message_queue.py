@@ -554,6 +554,49 @@ async def test_the_model_shown_when_queued_is_used_or_the_queue_pauses(bench):
 
 
 @live
+async def test_a_changed_default_model_pauses_instead_of_switching_silently(bench):
+    def options(default):
+        async def read(sid, user):
+            return {**await model_options('fast', 'slow')(sid, user),
+                    'default': {'model': default, 'provider': 'maker'}}
+        return read
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    bench.runtime.model_options = options('fast')
+    await bench.send('first')
+    with pytest.raises(ValueError, match='unavailable'):
+        await bench.queue('stale page', default_model=slow)
+    await bench.queue('two', default_model=fast)
+    await bench.queue('three', default_model=fast)
+    await bench.gateway.finish(1)
+    await until(lambda: len(bench.gateway.starts) == 2)
+    assert bench.gateway.starts[1][1:] == ('two', {}), 'an unchanged default is still sent as the default'
+    bench.runtime.model_options = options('slow')
+    await bench.gateway.finish(2)
+    await until(lambda: bench.view()['paused'])
+    assert bench.view()['paused']['code'] == 'default'
+    await bench.runtime.queue_resume(USER, 'chat')
+    await until(lambda: bench.view()['paused'])
+    assert bench.gateway.texts == ['first', 'two'], 'Resume alone does not accept another model'
+    item = bench.view()['items'][0]
+    assert item['default_model'] == fast
+    await bench.runtime.queue_edit(USER, 'chat', item['id'], {
+        'input': 'three', 'revision': item['revision'], 'selection': None, 'default_model': slow})
+    await until(lambda: len(bench.gateway.starts) == 3)
+    assert bench.gateway.starts[2][1:] == ('three', {})
+
+
+@live
+async def test_a_retry_after_a_lost_reply_is_recognised_even_if_the_model_changed(bench):
+    chosen = {'model': 'fast', 'provider': 'maker'}
+    bench.runtime.model_options = model_options('fast')
+    await bench.send('first')
+    saved = await bench.queue('two', selection=chosen)
+    bench.runtime.model_options = model_options('slow')
+    assert (await bench.queue('two', selection=chosen))['items'] == saved['items']
+    assert bench.texts() == ['two']
+
+
+@live
 async def test_model_list_that_cannot_be_read_waits_instead_of_pausing(bench):
     chosen = {'model': 'fast', 'provider': 'maker'}
     bench.runtime.model_options = model_options('fast')

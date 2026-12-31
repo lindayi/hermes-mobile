@@ -158,8 +158,20 @@ using('a pause says why and Resume continues',{run:null},async(h,s)=>{
 using('a message whose model is gone is saved with the model selected now, and only after saying so',{},async(h,s)=>{
   s.items=[{id:'q1',input:'Two',idempotency_key:'k',revision:1,state:'queued',selection:{model:'old',provider:'maker'}}];s.paused={code:'model',reason:'Paused because the model is not available.',item_id:'q1'};s.revision=3;await h.focus();
   assert.match(h.panel().querySelector('li').textContent,/old/);h.click('Edit queued message 1');
-  assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/old is not available.*model selected now/);h.click('Save');await tick();
+  assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/old is not available.*model selected now/);await tick();h.click('Save');await tick();
   assert.deepEqual(s.posts.at(-1),['PATCH q1',{input:'Two',revision:1,selection:null}]);
+});
+
+test('the default model on screen goes with a message, and a changed default is accepted only by saving',async()=>{
+  const s=server(),real=s.request,options=name=>({available:true,models:['fast','slow'].map(id=>({id,provider:'maker',label:id,reasoning_efforts:[]})),default:{model:name,provider:'maker'}});
+  let name='fast';s.request=(path,request)=>path.endsWith('/model-options')?Promise.resolve(options(name)):real(path,request);
+  const h=await open(s);
+  try{
+    await h.queue('Two');assert.deepEqual(s.posts[0][1].default_model,{model:'fast',provider:'maker'});assert.equal('selection' in s.posts[0][1],false);
+    name='slow';s.items[0].default_model={model:'fast',provider:'maker'};s.paused={code:'default',reason:'Paused because the default model has changed.',item_id:'q1'};s.revision++;await h.focus();
+    h.click('Edit queued message 1');assert.equal(h.named('Save').disabled,true);await tick();assert.match(h.doc.querySelector('.queue-editor .caption').textContent,/default model was fast.*model selected now: Default — slow/);
+    h.click('Save');await tick();assert.deepEqual(s.posts.at(-1),['PATCH q1',{input:'Two',revision:1,selection:null,default_model:{model:'slow',provider:'maker'}}]);
+  }finally{h.end();}
 });
 
 using('an item that starts becomes one message in the chat and is followed',{},async(h,s)=>{
