@@ -36,6 +36,7 @@ async function phone(t,{rows=chat(14),images={}}={}) {
       if(path==='/sessions/s/messages'){
         if(state.hold)await state.hold;
         if(state.fail)return json({detail:'Synthetic failure'},state.fail);
+        if(state.failOlder && !url.searchParams.has('latest'))return json({detail:'Synthetic failure'},state.failOlder);
         const total=state.rows.length,limit=Number(url.searchParams.get('limit') || 100),offset=url.searchParams.get('latest')==='true'?Math.max(0,total-limit):Number(url.searchParams.get('offset') || 0);
         return json({items:state.rows.slice(offset,offset+limit),offset,total,run:state.run,...state.extra});
       }
@@ -152,6 +153,16 @@ test('messages from elsewhere join the open chat without moving the reader',{tim
   state.extra={continued_in:'other'};await returned();const bar=page.locator('.continued-view');await bar.waitFor();await page.waitForTimeout(100);assert.ok((await scroll()).left<=1);await proof('continued.png');assert.deepEqual(errors,[]);
 });
 
+test('a reader far up keeps their place when the older messages fail to load on reopening',{timeout:60000},async t=>{
+  const {page,state,errors,open,leave,wheel,until}=await phone(t,{rows:chat(150)}),saved=page.locator('.saved-view'),first=page.locator('.message',{hasText:/Message number 1\n/});
+  await wheel(-90000);await first.waitFor({state:'attached'});await leave();
+  let release;state.hold=new Promise(resolve=>{release=resolve;});await open();await wheel(-90000);const place=await first.evaluate(node=>node.getBoundingClientRect().top);
+  state.failOlder=503;state.hold=null;release();const note=page.locator('.stale-view');await note.waitFor();
+  assert.ok(Math.abs(await first.evaluate(node=>node.getBoundingClientRect().top)-place)<=1,'still reading the same line');
+  state.rows=[...state.rows,...chat(2,151)];state.failOlder=null;await page.getByRole('button',{name:'Retry opening session'}).click();await saved.waitFor({state:'detached'});await page.waitForTimeout(150);
+  assert.ok(Math.abs(await first.evaluate(node=>node.getBoundingClientRect().top)-place)<=1,'and after the update');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByText('Message number 152').waitFor({state:'attached'});assert.deepEqual(errors,[]);
+});
 test('a failed update says the view may be out of date and stays readable',{timeout:60000},async t=>{
   const {page,state,errors,open,leave,scroll,proof}=await phone(t,{rows:chat(30)});
   await leave();state.fail=503;await open();const note=page.locator('.stale-view');await note.waitFor();
