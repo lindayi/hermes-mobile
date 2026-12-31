@@ -2,46 +2,83 @@
 // Messages from WhatsApp or the CLI join this way. It draws nothing itself.
 export const MAX_PAGES=5;
 
-const digest=text=>{let value=0;for(let i=0;i<text.length;i++)value=Math.imul(value,31)+text.charCodeAt(i)|0;return `${text.length}:${value}`;};
-// Compression copies a message under a new ID. Role, time and words stay the same.
-function names(item) {
-  if(item.id==null)return [];
-  const list=[`id:${item.id}`];
-  if(Number.isFinite(item.timestamp)){
-    if(typeof item.content==='string')list.push(`${item.role}:${item.timestamp}:${digest(item.content)}`);
-    if(item.role==='tool' && item.tool_call_id)list.push(`call:${item.timestamp}:${item.tool_call_id}`);
-  }
-  return list;
-}
+// Compression copies a message under a new ID. Nothing else that the server
+// returns changes, so all of it is compared, as it is and not as a checksum.
+// _native_rewrites in backend/native_catalog.py uses the same rule.
+const FIELDS=['content','tool_call_id','tool_name'];
+const calls=item=>item.tool_calls?.length?JSON.stringify(item.tool_calls):'';
+const equal=(one,other)=>FIELDS.every(name=>(one[name] ?? null)===(other[name] ?? null)) && calls(one)===calls(other);
 
 export function trackSaved(messages) {
-  const known=new Map(),stand=new Map();
-  const shown=item=>{for(const name of names(item))if(known.has(name))return known.get(name);return undefined;};
-  const has=item=>item.id==null || shown(item)!==undefined;
-  const note=item=>{const id=shown(item) ?? String(item.id);for(const name of names(item))if(!known.has(name))known.set(name,id);};
+  const known=new Map(),drawn=new Map(),stand=new Map();let count=0;
+  const moment=item=>`${item.role}:${item.timestamp}`;
+  // Only a message with a time or without an ID can be told by its content.
+  const telling=item=>Number.isFinite(item.timestamp) || item.id==null;
+  const note=item=>{
+    if(item.id!=null && known.has(String(item.id)))return;
+    const id=String(item.id ?? `none:${count}`);count++;
+    if(item.id!=null)known.set(id,id);
+    if(telling(item))drawn.set(moment(item),[...(drawn.get(moment(item)) || []),{id,item}]);
+  };
+  // Which of these the chat already shows, and under which ID. Each message on screen
+  // stands for one of them: the same word can really be sent twice in one second.
+  const match=items=>{
+    const found=new Map(),taken=new Set();
+    for(const item of items){const id=item.id==null?undefined:known.get(String(item.id));if(id!==undefined){found.set(item,id);taken.add(id);}}
+    // From the newest back, because the oldest may be further up than the screen reaches.
+    for(const item of [...items].reverse()){
+      if(found.has(item) || !telling(item))continue;
+      const copy=drawn.get(moment(item))?.findLast(({id,item:other})=>!taken.has(id) && equal(other,item));
+      if(copy){found.set(item,copy.id);taken.add(copy.id);}
+    }
+    return found;
+  };
   const starts=item=>item.role==='user' && item.kind!=='guidance';
   const top=node=>{while(node && node.parentElement!==messages)node=node.parentElement;return node;};
   return {
-    note,has,hasId:id=>known.has(`id:${id}`),
+    note,hasId:id=>known.has(String(id)),size:()=>count,
     // True when these messages reach back to something the chat already shows.
-    meets:(items,own)=>items.some(item=>item.id!=null && (shown(item)!==undefined || starts(item) && !!own(item))),
+    meets:(items,own)=>{const found=match(items);return items.some(item=>found.has(item) || starts(item) && !!own(item));},
     // Groups of new messages, each with the part of the chat it comes after.
     // `own` gives the element of a turn this chat ran itself, which stands for all its messages.
-    place(items,own) {
-      const places=new Map(),groups=[];let after=null,group=null,mine=null,met=!known.size && !messages.querySelector('.message,.live-message');
+    // `first` is the position of these messages in the saved history and `oldest` that of
+    // the oldest one on screen. `sent` has the messages without an outcome and their times.
+    // `ends` gives the time an own turn ended.
+    // Every message is known, part of an own turn, older than the screen, or in a group.
+    place(items,own,{first=0,oldest=0,sent=new Map(),ends=()=>NaN}={}) {
+      const found=match(items),places=new Map(),groups=[],kids=[...messages.children].filter(node=>!node.matches('.empty'));
+      let slot=null,mine=null,past=null,met=false,position=first,early=[];
       for(const node of messages.querySelectorAll('[data-history-id]'))places.set(node.dataset.historyId,top(node));
+      const anchored=node=>node.dataset.historyId || node.dataset.historyRun;
+      // History says nothing about an uncertain message, so there the time decides. A turn stays together.
+      const pass=item=>{for(let next=slot;next<kids.length && !anchored(kids[next]);next++)if(sent.has(kids[next]) && item.timestamp>=sent.get(kids[next]))slot=next+1;};
+      const put=item=>{if(groups.at(-1)?.slot!==slot)groups.push({slot,after:kids[slot-1] || null,items:[]});groups.at(-1).items.push(item);};
+      // New messages before everything that is known go in front of it.
+      const lead=end=>{
+        if(!early.length)return;
+        slot=end;while(sent.has(kids[slot-1]))slot--;
+        early.forEach((item,i)=>{if(!i || starts(item))pass(item);put(item);});early=[];
+      };
       for(const item of items){
+        const at=position;if(item.kind!=='guidance')position++;// guidance is not counted by the server
         // Later work of a subagent starts from its result, not from a user message.
-        if(starts(item))mine=has(item)?null:own(item);else if(item.kind==='delegation')mine=null;
-        if(mine || has(item)){
-          if(item.id!=null)note(item);
-          const id=shown(item);if(mine && id!==undefined)stand.set(id,mine);
-          after=stand.get(id) || places.get(id) || after;met=true;group=null;
-        }else if(met){
-          if(!group)groups.push(group={after,items:[]});
-          group.items.push(item);
-        }// Otherwise it is older than the chat on screen, which loads it from the top.
+        if(starts(item)){mine=found.has(item)?null:own(item);past=stand.get(found.get(item)) || null;}else if(item.kind==='delegation')mine=past=null;
+        // An own turn matched before still stands for what was saved in its time, such as
+        // its answer under a new ID. Anything after its end is new.
+        const turn=mine || (!found.has(item) && past && item.timestamp<=ends(past)+5?past:null);
+        if(turn || found.has(item)){
+          met=true;const id=found.get(item) ?? String(item.id);
+          if(found.has(item)){if(item.id!=null)known.set(String(item.id),id);}else note(item);
+          if(turn)stand.set(id,turn);
+          const node=stand.get(id) || places.get(id),index=kids.indexOf(node);if(index<0)continue;
+          // An own turn is named by its end, so go back to its question.
+          const asked=turn?kids.slice(0,index+1).findLastIndex(kid=>kid.dataset.turnStart==='true'):-1;
+          lead(asked<0?index:asked);slot=index+1;
+        }else if(slot!==null){if(starts(item))pass(item);put(item);}
+        else if(met || at>=oldest)early.push(item);
+        // Otherwise the reader gets it with the older messages, from the top.
       }
+      lead(kids.length);
       return groups;
     }};
 }

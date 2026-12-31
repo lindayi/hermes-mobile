@@ -53,6 +53,14 @@ def test_hostile_text_is_read_in_linear_time():
     assert time.monotonic() - started < 5
 
 
+def test_a_long_run_of_spaces_is_read_once():
+    import time
+    started = time.monotonic()
+    assert image_paths('MEDIA:/a' + ' ' * 1_000_000) == ['/a']
+    assert image_paths('MEDIA:/a' + ' \t' * 500_000 + '/b.png') == ['/a']
+    assert time.monotonic() - started < 1
+
+
 @pytest.mark.parametrize('kind,content_type', [('PNG', 'image/png'), ('JPEG', 'image/jpeg'),
                                               ('GIF', 'image/gif'), ('WEBP', 'image/webp')])
 def test_route_serves_the_four_types_by_content(tmp_path, kind, content_type):
@@ -193,6 +201,30 @@ def test_member_reads_only_their_own_media_folders(places):
     for path in (account / 'chart.png', homes['default'] / 'cache/images/a.png', homes['member_a'] / 'notes/a.png'):
         refused(read, make(path, picture()), 'member_a')
     refused(read, own, 'unknown')
+
+
+def test_private_roots_win_over_a_media_folder_that_contains_them(tmp_path):
+    home = tmp_path / 'account/.hermes'
+    state = home / 'cache/images/state'
+    options = dict(profile='default', homes={'default': home}, account_home=tmp_path / 'account', private_roots=(state,))
+    upload = make(state / 'attachments/a.png', picture())
+    refused(lambda path: read_model_image(path, **options), str(upload))
+    beside = make(home / 'cache/images/a.png', picture())
+    assert read_model_image(str(beside), **options)[1] == 'image/png'
+
+
+@pytest.mark.parametrize('outer,inner', [('default', 'member_a'), ('member_a', 'default'), ('member_a', 'member_b')])
+def test_a_home_nested_in_another_profiles_media_folder_stays_its_own(tmp_path, outer, inner):
+    homes = {outer: tmp_path / 'account/home'}
+    homes[inner] = homes[outer] / 'cache/images/nested'
+    options = dict(homes=homes, account_home=tmp_path / 'account')
+    for name in ('cache/images/a.png', 'a.png'):
+        path = make(homes[inner] / name, picture())
+        refused(lambda path: read_model_image(path, profile=outer, **options), str(path))
+    own = make(homes[inner] / 'cache/images/a.png', picture())
+    assert read_model_image(str(own), profile=inner, **options)[1] == 'image/png'
+    beside = make(homes[outer] / 'cache/images/a.png', picture())
+    assert read_model_image(str(beside), profile=outer, **options)[1] == 'image/png'
 
 
 def test_path_must_be_exact(places):

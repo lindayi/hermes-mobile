@@ -9,7 +9,7 @@ import {createRequire} from 'node:module';
 import {generatedAssets} from './generated-assets.mjs';
 const {chromium}=createRequire('/usr/local/lib/hermes-agent/package.json')('playwright');
 const types={html:'text/html',css:'text/css',js:'text/javascript',mjs:'text/javascript',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};
-const ANSWER=`Intro line\nwrapped line.\n\n| ${Array.from({length:9},(_,i)=>`Column ${i}`).join(' | ')} |\n|${'---|'.repeat(9)}\n| ${Array.from({length:9},(_,i)=>`value-${i}`).join(' | ')} |\n\n1. one\n   - inner\n2. two\n\nLast paragraph.`;
+const ANSWER=`Intro line\nsecond line.\n\n| ${Array.from({length:9},(_,i)=>`Column ${i}`).join(' | ')} |\n|${'---|'.repeat(9)}\n| ${Array.from({length:9},(_,i)=>`value-${i}`).join(' | ')} |\n\n1. one\n   - inner\n2. two\n   with a second line\n\nLast paragraph.`;
 
 test('the decision is visible at the bottom and a wide table scrolls inside itself',{timeout:60000},async()=>{
   const temporary=await mkdtemp(join(tmpdir(),'hmprem-'));let browser,server,events,approvals=[],id=0;
@@ -52,7 +52,10 @@ test('the decision is visible at the bottom and a wide table scrolls inside itse
     assert.equal(await scroller.evaluate(node=>node.scrollWidth>node.clientWidth && node.getBoundingClientRect().right<=innerWidth),true);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth || document.querySelector('.messages').scrollWidth>document.querySelector('.messages').clientWidth),false,'only the table scrolls sideways');
     assert.equal(await page.locator('.live-message .message-body').evaluate(node=>getComputedStyle(node).whiteSpace),'normal');
-    assert.match(await page.locator('.live-message .message-body>p').first().innerText(),/^Intro line wrapped line\.$/);
+    assert.equal(await page.locator('.live-message .message-body>p').first().innerText(),'Intro line\nsecond line.','one point per line stays one point per line');
+    assert.equal(await page.locator('.live-message .message-body li').nth(1).innerText(),'inner','a list has no empty lines from its source');
+    assert.equal(await page.locator('.live-message .message-body li').last().innerText(),'two\nwith a second line');
+    assert.ok(await page.locator('.live-message .message-body').evaluate(node=>node.innerText.endsWith('Last paragraph.') && !/\n{3}/.test(node.innerText)),'no blank gaps between blocks');
     assert.match(await page.locator('.user-message .markdown').first().innerText(),/^Earlier message 0\nsecond line$/,'typed line breaks stay');
     assert.equal(await page.locator('.live-message [aria-label="Copy message"]').count(),1);
     if(process.env.HERMES_PROOF)await page.screenshot({path:process.env.HERMES_PROOF});

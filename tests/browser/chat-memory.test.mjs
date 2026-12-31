@@ -21,7 +21,7 @@ async function app(extra={}) {
     if(path==='/auth/logout')return {};
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Synthetic chat'},{id:'two',title:'Second'}],total:2,deletion_available:true};
     const read=/^\/sessions\/([^/]+)\/messages/.exec(path);
-    if(read){if(server.hold)await server.hold;if(server.fail)throw failure(server.fail);const items=server.items[read[1]];return {items:structuredClone(items),offset:0,total:items.length,run:server.run,...server.extra};}
+    if(read){if(server.hold)await server.hold;if(server.fail)throw failure(server.fail);if(server.failPage && /turn_boundary/.test(path))throw failure(server.failPage);const items=server.items[read[1]];return {items:structuredClone(items),offset:0,total:items.length,run:server.run,...server.extra};}
     if(options.method==='DELETE' && /^\/sessions\/[^/]+$/.test(path)){if(server.refuseDelete)throw failure(409);return {id:path.split('/')[2],deleted:true};}
     if(path==='/approvals' || path.startsWith('/approvals?'))return {items:server.approvals,complete:true};
     if(path.startsWith('/approvals/'))return server.approvals[0];
@@ -125,6 +125,12 @@ test('signing out, an expired session, another account and deletion forget the v
     await opened(h);await h.leave();h.server.user='member';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);await h.ready();await h.leave();
     h.server.user='owner';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
   }finally{h.end();}
+  for(const left of [true,false]){
+    h=await app();try{ // another account that opens no chat, then the first one again
+      await opened(h);if(left)await h.leave();h.server.user='member';await h.app.start();await waitFor(()=>h.$('.session-row'));
+      h.server.user='owner';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
+    }finally{h.end();}
+  }
   h=await app();try{ // deletion forgets it when it starts, so a refused one is read afresh
     await opened(h);await h.leave();const remove=async()=>{h.button('Session actions: Synthetic chat').click();await tick();h.button('Delete session: Synthetic chat').click();await waitFor(()=>h.$('.dialog'));[...h.doc.querySelectorAll('.dialog button')].find(node=>node.textContent==='Delete session').click();await tick();await tick();};
     h.server.refuseDelete=true;await remove();await hidden(h);await h.ready();await h.leave();
@@ -154,4 +160,91 @@ test('the memory holds a few chats of a limited size and only passive content',a
   assert.equal(memory.view('someone','image'),null);assert.equal(memory.view('me','image'),null,'another account clears everything');
   memory.keep('me','s',chat('text'));memory.forget('s');assert.equal(memory.view('me','s'),null);
   memory.keep('me','s',chat('text'));memory.clear();assert.equal(memory.view('me','s'),null);
+});
+
+test('what was open when the chat was left is still open after the update',async()=>{
+  const h=await app(),steps=[{id:1,role:'user',content:'Do it',timestamp:10},{id:2,role:'tool',name:'terminal',tool_call_id:'c1',status:'success',content:'first output',timestamp:12},
+    {id:3,role:'assistant',content:'All done',timestamp:20}];
+  h.server.items.s=[...steps,{id:4,role:'user',content:'And again',timestamp:30},{...steps[1],id:5,tool_call_id:'c2',timestamp:32},{id:6,role:'assistant',content:'Done again',timestamp:40}];
+  try{
+    await h.open();await h.ready();
+    const lines=()=>[...h.doc.querySelectorAll('.turn-fold>button')],cards=()=>[...h.doc.querySelectorAll('.messages .tool-activity')];
+    assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['false','false']);
+    lines()[0].click();cards()[0].open=true;await h.leave();
+    const release=h.pause();await h.open();
+    assert.equal(cards()[0].open,true,'open in the saved view');assert.equal(lines()[0].getAttribute('aria-expanded'),'true');
+    release();await h.ready();
+    assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['true','false'],'only the line the reader opened');
+    assert.deepEqual(cards().map(node=>node.open),[true,false]);assert.equal(cards()[0].hasAttribute('data-step-folded'),false);assert.equal(cards()[1].hasAttribute('data-step-folded'),true);
+    lines()[0].click();assert.equal(lines()[0].getAttribute('aria-expanded'),'false','and it still closes');
+  }finally{h.end();}
+});
+test('what the reader closed over the saved view stays closed',async()=>{
+  const h=await app();h.server.items.s.push({id:3,role:'assistant',channel:'commentary',content:'A note on the way',timestamp:30});try{
+    await h.open();await h.ready();const note=()=>h.$('.messages .activity-summary');assert.equal(note().open,true);await h.leave();
+    const release=h.pause();await h.open();note().open=false;release();await h.ready();assert.equal(note().open,false);
+  }finally{h.end();}
+});
+test('a saved message whose ID changed is found by its run, or by its time, role and words, and never confused with another',async()=>{
+  const {sameNode}=await import('../../frontend/chat-memory.mjs'),{doc}={doc:new JSDOM('').window.document};
+  const node=(kind,words,data)=>{const item=doc.createElement(kind==='tools'?'details':'article');item.className=kind==='tools'?'tool-activity':`message ${kind}-message`;const body=doc.createElement('div');body.className='markdown';body.textContent=words;item.append(body);Object.assign(item.dataset,data);return item;};
+  const user=(words,data)=>node('user',words,{turnStart:'true',...data}),view=(...nodes)=>{const root=doc.createElement('div');root.append(...nodes);return root;};
+  const old=user('Go',{historyId:'journal:r:user',historyRun:'r',historyTime:'100'});
+  let fresh=user('Go\n[screenshot]',{historyId:'7',historyRun:'r',historyTime:'100.4'});
+  assert.equal(sameNode(view(user('Go',{historyId:'3',historyRun:'q',historyTime:'100'}),fresh),old),fresh,'the same run, not only the same words');
+  assert.equal(sameNode(view(user('Go',{historyId:'3',historyRun:'q',historyTime:'100'})),old),null,'another run is another message');
+  fresh=user('Hello',{historyId:'70',historyTime:'50'});
+  const other=node('assistant','Hello',{historyId:'71',historyTime:'50'}),copied=user('Hello',{historyId:'7',historyTime:'50'});
+  assert.equal(sameNode(view(other,fresh),copied),fresh,'a copy made by compression');
+  assert.equal(sameNode(view(other),copied),null,'another role');
+  assert.equal(sameNode(view(user('Hello there',{historyId:'70',historyTime:'50'})),copied),null,'other words');
+  assert.equal(sameNode(view(user('Hello',{historyId:'70',historyTime:'51'})),copied),null,'another time');
+  const known=user('Hello',{historyId:'7',historyTime:'50'});assert.equal(sameNode(view(fresh,known),copied),known,'the ID wins');
+  const guidance=node('user','Also this',{historyId:'journal:r:steering:1',historyRun:'r',historyTime:'110'}),asked=user('Go',{historyId:'7',historyRun:'r',historyTime:'100'});
+  assert.equal(sameNode(view(asked),guidance),null,'guidance is not the question of its run');
+  const answer=node('assistant','Done',{historyId:'journal:r:assistant',historyRun:'r',historyTime:'120'}),step=node('assistant','On it',{historyId:'8',historyTime:'110',turnStep:'true'}),saved=node('assistant','Done',{historyId:'9',historyTime:'119'});
+  assert.equal(sameNode(view(asked,step,saved),answer),saved,'the answer of the same turn');
+  assert.equal(sameNode(view(asked,step,user('Next',{historyId:'10',historyTime:'130'}),node('assistant','Done',{historyId:'11',historyTime:'131'})),answer),null,'not the answer of a later turn');
+  const card=node('tools','Worked',{historyId:'5',historyTime:'60'}),moved=node('tools','Worked, 2 steps',{historyId:'55',historyTime:'60'});
+  assert.equal(sameNode(view(node('assistant','Worked',{historyId:'54',historyTime:'60'}),moved),card),moved);
+});
+test('the place in the chat survives when saved messages get other IDs',async()=>{
+  const h=await app();h.server.items.s=Array.from({length:12},(_,i)=>({id:i+1,role:i%2?'assistant':'user',content:`Part ${i+1}`,timestamp:10*(i+1),...(i===6?{run_id:'r'}:{})}));
+  try{
+    // Every message is 100 high, so the test can tell where the reader is.
+    const box=function(){const view=this.closest('.messages');if(!view || this===view)return {top:0,bottom:300,height:300};const all=[...view.querySelectorAll('.message')],top=all.indexOf(this)*100-view.scrollTop;return all.includes(this)?{top,bottom:top+100,height:100}:{top:0,bottom:0,height:0};};
+    h.win.Element.prototype.getBoundingClientRect=box;h.win.Element.prototype.getClientRects=function(){return [box.call(this)];};
+    Object.defineProperty(h.win.Element.prototype,'scrollHeight',{configurable:true,get(){return this.querySelectorAll('.message').length*100;}});Object.defineProperty(h.win.Element.prototype,'clientHeight',{configurable:true,get:()=>300});
+    await h.open();await h.ready();await h.leave();const release=h.pause();await h.open();h.saved().scrollTop=620;
+    h.server.items.s=h.server.items.s.map(item=>({...item,id:item.id+500}));h.server.items.s.push({id:900,role:'user',content:'Newer',timestamp:500});
+    release();await h.ready();assert.equal(h.$('.messages').scrollTop,620);
+  }finally{h.end();}
+});
+test('a sign-in that ends between a check and the messages it found signs out and forgets the views',async()=>{
+  const h=await app();try{
+    await h.open();await h.ready();await h.leave();await h.open('Second');await h.ready();
+    h.server.items.two.push({id:51,role:'user',content:'New elsewhere',timestamp:60});
+    h.server.failPage=401;h.win.dispatchEvent(new h.win.Event('focus'));await waitFor(()=>!h.$('.app-shell'),'the 401 of the second read counts');
+    h.server.failPage=null;await h.app.start();await waitFor(()=>h.$('.session-row'));
+    const release=h.pause();await h.open();assert.equal(h.saved(),null);release();
+  }finally{h.end();}
+});
+test('when only the read of the new messages fails, the status stays and the next check adds them',async()=>{
+  const h=await app();try{
+    await h.open();await h.ready();const status=()=>h.$('.conversation-status').textContent;h.win.dispatchEvent(new h.win.Event('focus'));await tick();await tick();const before=status();
+    h.server.items.s.push({id:3,role:'user',content:'New elsewhere',timestamp:60});
+    for(const failPage of [503,502]){h.server.failPage=failPage;const asked=h.server.requests.length;h.win.dispatchEvent(new h.win.Event('focus'));await tick();await tick();
+      assert.ok(h.server.requests.slice(asked).some(path=>/turn_boundary/.test(path)),'it was read');assert.equal(status(),before);assert.ok(h.$('.app-shell'));assert.doesNotMatch(h.text(),/New elsewhere/);}
+    h.server.failPage=null;h.win.dispatchEvent(new h.win.Event('focus'));await waitFor(()=>/New elsewhere/.test(h.text()));assert.equal(status(),before);
+  }finally{h.end();}
+});
+test('steps that were open stay open when compression gave their turn other IDs',async()=>{
+  const h=await app(),turn=(id,words,time)=>[{id,role:'user',content:words,timestamp:time},{id:id+1,role:'tool',name:'terminal',tool_call_id:`c${id}`,status:'success',content:'output',timestamp:time+2},{id:id+2,role:'assistant',content:`Done: ${words}`,timestamp:time+10}];
+  h.server.items.s=[...turn(1,'On WhatsApp',10),...turn(4,'Later there',40)];
+  try{
+    await h.open();await h.ready();const states=()=>[...h.doc.querySelectorAll('.turn-fold>button')].map(node=>node.getAttribute('aria-expanded'));
+    h.doc.querySelector('.turn-fold>button').click();assert.deepEqual(states(),['true','false']);await h.leave();
+    h.server.items.s=h.server.items.s.map(item=>({...item,id:item.id+100}));await h.open();await h.ready();
+    assert.deepEqual(states(),['true','false']);
+  }finally{h.end();}
 });

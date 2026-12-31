@@ -26,7 +26,7 @@ _KNOWN = '|'.join(_ENDINGS.split() + _ENDINGS.upper().split())
 _SPACE = r' \t\r\n\f\v\u00a0\u3000'
 MEDIA_REFERENCE = re.compile(
     r'MEDIA:[ \t]*(?:"(/[^"\r\n]+)"|' r"'(/[^'\r\n]+)'|" r'`(/[^`\r\n]+)`|'
-    r'''(/(?:(?!MEDIA:|[ \t]+/)[^\r\n"'`<>|]){0,4095}?\.(?:''' + _KNOWN + r'''))(?:(?=MEDIA:)|(?![A-Za-z0-9/-]|[._]+[A-Za-z0-9/-]))|'''
+    r'''(/(?:(?!MEDIA:|[ \t]/)[^\r\n"'`<>|]){0,4095}?\.(?:''' + _KNOWN + r'''))(?:(?=MEDIA:)|(?![A-Za-z0-9/-]|[._]+[A-Za-z0-9/-]))|'''
     r'''(/(?:(?!MEDIA:)[^"'`<>|''' + _SPACE + r'''])*(?!MEDIA:)[^"'`<>|.,;:!?)\]}*_''' + _SPACE + r''']))''')
 
 # Where Hermes keeps files it made or fetched, below one profile's own home.
@@ -70,12 +70,17 @@ def _readable_place(path, profile, homes, account_home, private_roots):
 
     if profile not in homes:
         return False
-    if any(open_below(Path(homes[profile]) / folder) for folder in _MEDIA_FOLDERS):
+    # Private places come first: no allowance below may reach into one. A home
+    # inside this profile's own home belongs to the other profile.
+    own, others = Path(homes[profile]), [Path(home) for name, home in homes.items() if name != profile]
+    if any(target.is_relative_to(root) for root in (*private_roots, *(home for home in others if own in home.parents))):
+        return False
+    if any(open_below(own / folder) for folder in _MEDIA_FOLDERS):
         return True
     # Profiles are not a file sandbox. Only the owner may see the owner's files.
     if profile != 'default' or parts[1] in _SYSTEM:
         return False
-    if any(target.is_relative_to(root) for root in (*homes.values(), *private_roots)):
+    if any(target.is_relative_to(home) for home in (own, *others)):
         return False
     account_home = Path(account_home)
     return (len(account_home.parts) > 2 and open_below(account_home)) or open_below('/tmp')

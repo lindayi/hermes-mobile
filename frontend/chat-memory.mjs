@@ -58,19 +58,28 @@ export function readingMarks(view) {
   return marks;
 }
 
-// The fresh node that shows the same thing. A finished live turn has other IDs once saved.
+const kindOf=node=>['user-message','assistant-message'].find(name=>node.classList.contains(name)) || node.classList[0];
+const wordsOf=node=>node.matches('.message')?node.querySelector('.markdown')?.textContent ?? '':null;
+
+// The fresh node that shows the same thing. A finished live turn has other IDs once
+// saved, and compression or a late save gives a saved message a new one.
 export function sameNode(messages,node) {
-  const {historyId,historyRun,historyTime}=node.dataset,find=(selector,test)=>[...messages.querySelectorAll(selector)].find(test) || null;
+  const {historyId,historyRun,historyTime,turnStart}=node.dataset,find=(selector,test)=>[...messages.querySelectorAll(selector)].find(test) || null;
   const ofRun=item=>item.dataset.historyRun===historyRun;
-  if(historyId)return find('[data-history-id]',item=>item.dataset.historyId===historyId);
-  if(historyRun && node.matches('.user-message'))return find('.user-message[data-history-run]',ofRun);
-  if(historyRun && node.matches('.message-body')){
+  const same=historyId && find('[data-history-id]',item=>item.dataset.historyId===historyId);if(same)return same;
+  // Without its ID, a saved message must agree in more than its place.
+  const agrees=item=>!historyId || kindOf(item)===kindOf(node) && wordsOf(item)===wordsOf(node) && (!historyRun || !item.dataset.historyRun || ofRun(item));
+  if(historyRun && node.matches('.user-message')){
+    const asked=find('.user-message[data-history-run]',item=>ofRun(item) && (!historyId || item.dataset.turnStart===turnStart && (turnStart || agrees(item))));
+    if(asked || !historyId)return asked;
+  }
+  if(historyRun && node.matches('.message-body,.assistant-message[data-history-id]')){
     const live=find('.live-message',ofRun);if(live)return live.querySelector(':scope > .message-body');
     let item=find('[data-turn-start=true]',ofRun),answer=null;
-    while((item=item?.nextElementSibling) && item.dataset.turnStart!=='true')if(item.matches('.assistant-message'))answer=item.querySelector('.markdown') || item;
-    return answer;
+    while((item=item?.nextElementSibling) && item.dataset.turnStart!=='true')if(item.matches('.assistant-message') && agrees(item))answer=historyId?item:item.querySelector('.markdown') || item;
+    if(answer || !historyId)return answer;
   }
-  return historyTime?find('[data-history-time]',item=>item.dataset.historyTime===historyTime && item.classList[0]===node.classList[0]):null;
+  return historyTime?find('[data-history-time]',item=>item.dataset.historyTime===historyTime && item.classList[0]===node.classList[0] && agrees(item)):null;
 }
 
 // Puts the reader of the saved view back where they were. False when that part is not there.
@@ -83,15 +92,16 @@ export function restoreMarks(messages,marks) {
   return false;
 }
 
-// Remembers what is open now. The result opens or closes the same parts in the fresh view.
+// The result gives the same parts of the fresh view the open state they have here.
+// A running turn is drawn later, so what was not found yet can be asked for again.
 export function watchOpened(view) {
-  const before=new Map([...view.querySelectorAll('details')].map(node=>[node,node.open]));
+  let left=[...view.querySelectorAll('details')];
+  const parts=root=>[root,...root.querySelectorAll('details')].filter(item=>item.matches('details'));
   return messages=>{
-    for(const [node,open] of before){
-      if(node.open===open)continue;
-      const owner=node.closest('[data-history-id]') || node,fresh=sameNode(messages,owner);if(!fresh)continue;
-      const parts=root=>[root,...root.querySelectorAll('details')].filter(item=>item.matches('details'));
-      const target=parts(fresh)[parts(owner).indexOf(node)];if(target)target.open=node.open;
-    }
+    left=left.filter(node=>{
+      const owner=node.closest('[data-history-id]') || node,fresh=sameNode(messages,owner);if(!fresh)return true;
+      const target=parts(fresh)[parts(owner).indexOf(node)];if(target && target.open!==node.open)target.open=node.open;
+      return false;
+    });
   };
 }

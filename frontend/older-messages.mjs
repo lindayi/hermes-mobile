@@ -8,6 +8,7 @@ export function observeOlder(messages,{current,more,load,failed}) {
   let last=size();
   const near=()=>Math.max(400,messages.clientHeight);
   const active=()=>!disposed && !stopped && current() && more();
+  const stop=error=>{stopped=true;if(!disposed && current())failed(error);};
   async function run() {
     busy=true;
     try{
@@ -18,7 +19,7 @@ export function observeOlder(messages,{current,more,load,failed}) {
         last=size();
         if(messages.scrollTop>=near() || messages.scrollHeight-before>=near())break;
       }
-    }catch(error){stopped=true;if(!disposed && current())failed(error);}
+    }catch(error){stop(error);}
     finally{busy=false;last=size();}
   }
   // Only scrolling counts. A tap can make the app adjust the position by itself.
@@ -38,6 +39,7 @@ export function observeOlder(messages,{current,more,load,failed}) {
   messages.addEventListener('click',tapped,true);messages.addEventListener('scroll',scrolled,{passive:true});
   return {
     // After a failure only the reader starts again, with the button.
+    stop,
     resume(){stopped=false;last=size();},
     destroy(){
       disposed=true;for(const name of inputs)messages.removeEventListener(name,scrolls);

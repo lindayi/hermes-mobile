@@ -1,5 +1,7 @@
 // A finished turn reads as one line and an answer. Steps are marked, never
 // moved: background results and approvals are placed against the same nodes.
+import {sameNode} from './chat-memory.mjs';
+
 const STEPS='.tool-activity:not([hidden]),.activity-summary,.assistant-message[data-turn-step]';
 const DONE=new Set(['completed','done']);
 
@@ -10,9 +12,24 @@ export function workedFor(started,finished) {
   return [hours && `${hours}h`,minutes && `${minutes}m`,!hours && seconds && `${seconds}s`].filter(Boolean).join(' ');
 }
 
+// What started each turn whose steps are open in a view.
+export function openTurns(view) {
+  return [...view.querySelectorAll('.turn-fold>button[aria-expanded=true]')].flatMap(({parentElement:bar})=>{
+    let owner=bar.closest('.live-message') || bar.previousElementSibling;
+    while(owner && !owner.matches('.live-message,[data-turn-start=true],.delegation-result'))owner=owner.previousElementSibling;
+    return owner?[owner]:[];
+  });
+}
+
 export function observeTurnFolds(messages,disclosure,current=()=>true) {
   const doc=messages.ownerDocument,win=doc.defaultView,folds=new Map(),runs=new WeakMap(),opened=new WeakSet();
-  let frame=0,disposed=false;
+  let frame=0,disposed=false,wanted=[];
+  // Each turn is opened once. After that the reader decides.
+  const wants=owner=>{
+    const {historyId,historyRun}=owner.dataset;
+    const at=wanted.findIndex(old=>historyId && old.dataset.historyId===historyId || historyRun && old.dataset.historyRun===historyRun || sameNode(messages,old)===owner);
+    if(at>=0)wanted.splice(at,1);return at>=0;
+  };
   const step=node=>node.matches(STEPS),shows=node=>node?.textContent.trim() || node?.querySelector('.model-image');
 
   function turns() {
@@ -88,7 +105,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
       let fold=folds.get(turn.owner);kept.add(turn.owner);
       if(!fold){
         fold=create(turn);folds.set(turn.owner,fold);
-        fold.open=older?done.steps.some(node=>!older.has(node)):!!turn.live && reading(done.steps,following);
+        fold.open=wants(turn.owner) || (older?done.steps.some(node=>!older.has(node)):!!turn.live && reading(done.steps,following));
       }
       if(!turn.live && !fold.bar.isConnected)done.steps[0].before(fold.bar);
       clear(fold.steps.filter(node=>!done.steps.includes(node)));fold.steps=done.steps;
@@ -116,6 +133,8 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
   for(const target of resized)target.addEventListener('resize',schedule);
   messages.addEventListener('click',noteOpen,true);messages.addEventListener('scroll',schedule,{passive:true});
   return {refresh,hold,
+    // Turns that were open before stay open, also those that are drawn later.
+    restore(turns){wanted=[...turns];for(const [owner,fold] of folds)if(wants(owner)){fold.open=true;show(fold);}stick();},
     // What the server recorded about the turn a user message started.
     saved(node,item){if(node.dataset?.turnStart==='true' && (item.run_status || item.run_error))runs.set(node,{status:item.run_status,error:item.run_error,started:item.run_created_at,finished:item.run_updated_at});},
     // Steps a reader away from the bottom can see are never folded.

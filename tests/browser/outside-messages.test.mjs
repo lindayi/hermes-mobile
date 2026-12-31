@@ -173,3 +173,214 @@ test('a reply that arrives after leaving, or an expired session, changes nothing
     h.doc.querySelector('[data-view=inbox]').click();await tick();h.server.hold=null;release();await tick();await tick();assert.doesNotMatch(h.doc.body.textContent,/Too late/);
   }finally{h.end();}
 });
+
+test('two different messages that share a time and a checksum are both shown',async()=>{
+  const h=await open();try{
+    h.server.rows=[...start(),row(3,'assistant','Aa',{timestamp:2000}),row(4,'assistant','BB',{timestamp:2000})];await h.check();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','Aa','BB']);
+    h.server.rows.push(row(5,'assistant','C#',{timestamp:2000}));await h.check();assert.deepEqual(h.texts().slice(-3),['Aa','BB','C#']);
+  }finally{h.end();}
+});
+test('the same words typed again while a send is open are not taken for the sent draft',async()=>{
+  const h=await open();try{
+    let answer;h.server.reply=()=>new Promise((resolve,reject)=>{answer={resolve,reject};});h.say('Yes');await tick();const key=h.server.posts[0].idempotency_key;
+    const box=h.doc.querySelector('textarea[name=message]');box.value='Yes';box.dispatchEvent(new h.win.Event('input'));
+    answer.reject(failure(502));await tick();h.server.rows.push(row(3,'user','Yes',{run_id:'r',idempotency_key:key}),row(4,'assistant','Its answer'));await h.focus();
+    assert.deepEqual(h.texts().slice(2),['Yes','Its answer']);assert.equal(h.doc.querySelector('[data-send-state]'),null);
+    assert.equal(box.value,'Yes','the newer draft stays');assert.equal(h.win.sessionStorage.getItem('hermes:owner:draft:s'),'Yes');
+  }finally{h.end();}
+});
+test('every uncertain message that history holds loses its copy, not only the newest',async()=>{
+  const h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('First');await tick();h.say('Second');await tick();
+    const [one,two]=h.server.posts.map(post=>post.idempotency_key);assert.equal(h.doc.querySelectorAll('[data-send-state]').length,2);
+    h.server.rows.push(row(3,'user','First',{run_id:'r1',idempotency_key:one}),row(4,'assistant','Answer one'));await h.focus();
+    assert.deepEqual(h.texts().filter(text=>text==='First').length,1);assert.equal(h.doc.querySelectorAll('[data-send-state]').length,1,'the second is still open');
+    assert.equal(JSON.parse(h.win.sessionStorage.getItem('hermes:owner:attempt:s')).idempotency_key,two,'and can still be retried');
+    h.server.rows.push(row(5,'user','Second',{run_id:'r2',idempotency_key:two}),row(6,'assistant','Answer two'));await h.focus();
+    assert.deepEqual(h.texts().slice(2),['First','Answer one','Second','Answer two']);assert.equal(h.doc.querySelector('[data-send-state]'),null);assert.equal(h.server.posts.length,2);
+  }finally{h.end();}
+});
+const call=(id,name='terminal')=>({id,function:{name,arguments:'{}'}});
+test('steps that share a time and their words but not their calls are different steps',async()=>{
+  const h=await open(),same={timestamp:2000},previews=()=>h.doc.querySelectorAll('.messages .tool-preview').length;try{
+    for(const content of ['',null]){
+      const before=previews(),id=h.server.rows.length+1;
+      h.server.rows.push(row(id,'assistant',content,{...same,tool_calls:[call(`a${id}`)]}));await h.check();assert.equal(previews(),before+1);
+      h.server.rows.push(row(id+1,'assistant',content,{...same,tool_calls:[call(`b${id}`)]}));await h.check();assert.equal(previews(),before+2,'the second call is not a copy of the first');
+    }
+    const id=h.server.rows.length+1;h.server.rows.push(row(id,'tool','ok',{...same,tool_call_id:'x',name:'terminal',tool_name:'terminal'}));await h.check();const before=previews();
+    h.server.rows.push(row(id+1,'tool','ok',{...same,tool_call_id:'y',name:'terminal',tool_name:'terminal'}));await h.check();assert.equal(previews(),before+1,'nor is the result of another call');
+  }finally{h.end();}
+});
+test('the same word sent twice in one second is two messages, also after compression copied both',async()=>{
+  const h=await open(),same={timestamp:2000};try{
+    h.server.rows.push(row(3,'user','ok',same));await h.check();h.server.rows.push(row(4,'user','ok',same));await h.check();await h.check();
+    assert.deepEqual(h.texts().slice(2),['ok','ok']);
+    h.server.rows=[...start(),row(13,'user','ok',same),row(14,'user','ok',same),row(15,'assistant','Hello',{timestamp:2001})];await h.check();await h.check();
+    assert.deepEqual(h.texts().slice(2),['ok','ok','Hello']);
+  }finally{h.end();}
+});
+test('a compression copy of a step is still recognised by all that the server returns',async()=>{
+  const step=[row(3,'user','Work'),row(4,'assistant',null,{tool_calls:[{...call('a'),summary:'Terminal'}]}),row(5,'tool','ok',{tool_call_id:'a',name:'terminal',tool_name:'terminal'}),row(6,'assistant','Done')];
+  const h=await open({rows:[...start(),...step]});try{
+    const steps=h.doc.querySelectorAll('.messages .tool-preview').length;
+    h.server.rows=[...start(),...step.map(item=>({...structuredClone(item),id:item.id+100})),row(200,'user','Next',{timestamp:2000})];await h.check();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','Work','Done','Next']);assert.equal(h.doc.querySelectorAll('.messages .tool-preview').length,steps);assert.equal(h.doc.querySelector('.history-gap'),null);
+  }finally{h.end();}
+});
+test('a turn that ran here is not shown again when its saved answer gets another ID',async()=>{
+  const h=await open({run:{id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1010}});try{
+    await h.emit('done',{status:'completed',output:'Answer here',updated_at:1015});h.server.run=null;
+    h.server.rows.push(row(10,'user','Ask here',{run_id:'r'}),row('journal:r:assistant','assistant','Answer here',{run_id:'r',source:'journal',timestamp:1015}));await h.check();
+    h.server.rows.splice(3,1,row(11,'assistant','Answer here',{timestamp:1014.5}));await h.check();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','Ask here','Answer here']);
+    h.server.rows.push(row(40,'assistant','A later notice'));await h.check();
+    assert.deepEqual(h.texts().slice(2),['Ask here','Answer here','A later notice'],'what came after the turn is still shown');
+  }finally{h.end();}
+});
+for(const status of ['completed','running'])test(`an earlier message that is accepted as ${status} after a newer one was sent still gets its whole turn`,async()=>{
+  const h=await open(),answers=[];try{
+    h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
+    h.say('Second');await tick();assert.equal(answers.length,2);
+    answers[0]({id:'r1',status,...(status==='completed'?{output:'Answer one'}:{}),created_at:1010,updated_at:1012});await tick();
+    assert.deepEqual(h.texts().slice(2),status==='completed'?['First','Answer one','Second']:['First','Second'],'a finished answer shows at once, before the newer message');
+    answers[1]({id:'r2',status:'running',created_at:1020});await tick();
+    await h.emit('done',{status:'completed',output:'Answer two',updated_at:1025});
+    const turn=[row(10,'user','First',{run_id:'r1'}),row(11,'assistant','',{tool_calls:[{id:'c',function:{name:'terminal',arguments:'{}'}}]}),row(12,'tool','ok',{tool_call_id:'c',name:'terminal'}),row(13,'assistant','Answer one')];
+    h.server.rows.push(...turn,row(20,'user','Second',{run_id:'r2'}),row(24,'assistant','Answer two'));await h.focus();await h.focus();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','First','Answer one','Second','Answer two']);
+    assert.equal(h.doc.querySelectorAll('.messages .tool-preview').length,1,'with its steps');assert.equal(h.server.posts.length,2);
+  }finally{h.end();}
+});
+test('an earlier message that is accepted after a newer one has finished gets its answer beside its question',async()=>{
+  const h=await open(),answers=[];try{
+    h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
+    h.say('Second');await tick();assert.equal(answers.length,2);
+    answers[1]({id:'r2',status:'running',created_at:1020});await tick();await h.emit('done',{status:'completed',output:'Answer two',updated_at:1025});
+    answers[0]({id:'r1',status:'completed',output:'Answer one',created_at:1010,updated_at:1012});await tick();await tick();
+    const order=['First','Answer one','Second','Answer two'];assert.deepEqual(h.texts().slice(2),order);
+    h.server.rows.push(row(10,'user','First',{run_id:'r1'}),row(12,'assistant','Answer one'),row(20,'user','Second',{run_id:'r2'}),row(24,'assistant','Answer two'));await h.focus();await h.focus();
+    assert.deepEqual(h.texts().slice(2),order,'and history changes nothing');assert.equal(h.server.posts.length,2);
+  }finally{h.end();}
+});
+test('a reader below an uncertain message stays in place when history settles it',async()=>{
+  const now=Date.now()/1000,h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();
+    for(let i=0;i<20;i++)h.server.rows.push(row(3+i,i%2?'assistant':'user',`Outside ${i}`,{timestamp:now+60+i}));await h.check();
+    const size=h.size(800),own=h.win.Element.prototype.getBoundingClientRect,box=(top,height)=>({top,height,bottom:top+height});
+    h.win.Element.prototype.getBoundingClientRect=function(){
+      if(this===h.messages())return box(0,VIEW);
+      return this.matches('.messages > .message')?box([...h.messages().querySelectorAll('.message')].indexOf(this)*HEIGHT-size.top,HEIGHT):own.call(this);
+    };
+    h.win.Element.prototype.getClientRects=()=>[{}];
+    const first=[...h.messages().querySelectorAll('.message')].find(node=>node.getBoundingClientRect().bottom>0),top=first.getBoundingClientRect().top;assert.match(first.textContent,/Outside/);
+    h.server.rows.push(row(40,'user','Uncertain',{timestamp:now+100,run_id:'r',idempotency_key:h.server.posts[0].idempotency_key}));await h.check();
+    assert.equal(h.doc.querySelector('[data-send-state]'),null);assert.equal(h.texts().at(-1),'Uncertain');
+    assert.equal(first.getBoundingClientRect().top,top,'the line being read does not move');
+  }finally{h.end();}
+});
+for(const outcome of ['fails again','starts now','had already run'])test(`a retry that ${outcome} keeps the chat in order`,async()=>{
+  const now=Date.now()/1000,h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();
+    const later=[row(5,'user','After',{timestamp:now+60}),row(6,'assistant','Reply after',{timestamp:now+61})];h.server.rows.push(...later);await h.check();
+    assert.deepEqual(h.texts().slice(2),['Uncertain','After','Reply after']);
+    if(outcome!=='fails again')h.server.reply=async body=>({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,id:'r',
+      ...(outcome==='starts now'?{status:'running',created_at:now+100}:{status:'completed',output:'Its answer',created_at:now,updated_at:now+5})});
+    h.doc.querySelector('[aria-label="Retry this message"]').click();await tick();await tick();
+    const [one,two]=h.server.posts;assert.equal(h.server.posts.length,2);assert.equal(one.idempotency_key,two.idempotency_key);
+    if(outcome==='fails again'){assert.deepEqual(h.texts().slice(2),['Uncertain','After','Reply after']);assert.ok(h.doc.querySelector('[data-send-state=uncertain]'));return;}
+    const turn=time=>[row(7,'user','Uncertain',{timestamp:time,run_id:'r',idempotency_key:one.idempotency_key}),row(8,'assistant','Its answer',{timestamp:time+5})];
+    if(outcome==='starts now'){await h.emit('done',{status:'completed',output:'Its answer',updated_at:now+105});h.server.rows.push(...turn(now+100));}
+    else h.server.rows.splice(2,0,...turn(now));
+    const order=outcome==='starts now'?['After','Reply after','Uncertain','Its answer']:['Uncertain','Its answer','After','Reply after'];
+    assert.deepEqual(h.texts().slice(2),order,'the answer is next to its question');await h.focus();await h.focus();assert.deepEqual(h.texts().slice(2),order);
+    assert.equal(h.doc.querySelector('[data-send-state]'),null);assert.equal(h.doc.querySelector('.send').disabled,false);
+  }finally{h.end();}
+});
+test('an answer that is shown before history has it shows its pictures too',async()=>{
+  const h=await open(),answers=[];try{
+    h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();h.say('Second');await tick();
+    answers[0]({id:'r1',status:'completed',output:'Here: MEDIA:/tmp/chart.png',created_at:1010,updated_at:1012});await tick();
+    assert.match(decodeURIComponent(h.doc.querySelector('.messages .model-image img')?.getAttribute('src') || ''),/\/sessions\/s\/messages\/journal:r1:assistant\/images\/0$/);
+  }finally{h.end();}
+});
+test('messages join an empty chat around one whose sending is uncertain',async()=>{
+  const now=Date.now()/1000,h=await open({rows:[]});try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();assert.ok(h.doc.querySelector('[data-send-state=uncertain]'));
+    h.server.rows=[row(1,'user','Earlier, on WhatsApp',{timestamp:now-60}),row(2,'assistant','Earlier reply',{timestamp:now+30}),row(3,'user','Later, on WhatsApp',{timestamp:now+60}),row(4,'assistant','Later reply',{timestamp:now+70})];await h.check();
+    assert.deepEqual(h.texts(),['Earlier, on WhatsApp','Earlier reply','Uncertain','Later, on WhatsApp','Later reply'],'a turn stays together');
+    h.server.rows.push(row(5,'user','Last',{timestamp:now+80}));await h.check();await h.check();assert.equal(h.texts().at(-1),'Last');assert.equal(h.texts().length,6);
+    assert.ok(h.doc.querySelector('[data-send-state=uncertain]'),'still marked');assert.equal(h.server.posts.length,1);
+    h.server.rows.push(row(6,'user','Uncertain',{timestamp:now,run_id:'r',idempotency_key:h.server.posts[0].idempotency_key}));await h.check();
+    assert.deepEqual(h.texts(),['Earlier, on WhatsApp','Earlier reply','Later, on WhatsApp','Later reply','Last','Uncertain'],'history decides once it holds the message');
+  }finally{h.end();}
+});
+test('a later message in a chat with history also goes after an uncertain one',async()=>{
+  const now=Date.now()/1000,h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();
+    h.server.rows.push(row(3,'user','Before',{timestamp:now-60}),row(4,'assistant','Reply before',{timestamp:now+30}));await h.check();
+    h.server.rows.push(row(5,'user','After',{timestamp:now+60}),row(6,'assistant','Reply after',{timestamp:now+61}));await h.check();
+    assert.deepEqual(h.texts().slice(2),['Before','Reply before','Uncertain','After','Reply after']);
+  }finally{h.end();}
+});
+test('a message that history puts before the first turn of an empty chat is shown there',async()=>{
+  const h=await open({rows:[],run:{id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1010}});try{
+    await h.emit('done',{status:'completed',output:'Answer here',updated_at:1015});h.server.run=null;
+    h.server.rows=[row(3,'user','On WhatsApp'),row(4,'assistant','Reply there'),row(10,'user','Ask here',{run_id:'r'}),row(11,'assistant','Answer here')];await h.check();await h.check();
+    assert.deepEqual(h.texts(),['On WhatsApp','Reply there','Ask here','Answer here']);
+  }finally{h.end();}
+});
+test('a message that history puts before a saved turn goes before its question, not into it',async()=>{
+  const h=await open({rows:[row(3,'user','Asked here before',{run_id:'p'}),row(4,'assistant','Answered before')]});try{
+    h.server.rows=[row(1,'user','On WhatsApp'),row(2,'assistant','Reply there'),row('journal:p:user','user','Asked here before',{run_id:'p',source:'journal',timestamp:1002.4}),row('journal:p:assistant','assistant','Answered before',{run_id:'p',source:'journal',timestamp:1004.6})];await h.check();
+    assert.deepEqual(h.texts(),['On WhatsApp','Reply there','Asked here before','Answered before']);
+  }finally{h.end();}
+});
+test('messages that cannot be linked to the chat on screen are announced, not dropped',async()=>{
+  const h=await open();try{
+    h.server.rows=[row(50,'user','Rewritten question'),row(51,'assistant','Rewritten answer')];await h.check();
+    assert.match(h.doc.querySelector('.history-gap')?.textContent || '',/More new messages/);assert.deepEqual(h.texts(),['Saved question','Saved answer']);
+  }finally{h.end();}
+});
+test('no check counts as done while a message was neither shown nor announced',async()=>{
+  // Every mix of saved, copied, new and own messages, whole or partly loaded. This is the rule itself.
+  const {trackSaved}=await import('../../frontend/outside-messages.mjs'),doc=new JSDOM('').window.document;
+  let seed=7;const random=count=>{seed=seed*1103515245+12345&0x7fffffff;return (seed>>8)%count;};
+  for(let round=0;round<600;round++){
+    const messages=doc.createElement('div'),saved=trackSaved(messages),own=new Map(),sent=new Map(),oldest=random(3)?0:random(4),items=[],shown=new Set(),covered=new Set(),added=[];
+    const element=(data,name)=>{const node=doc.createElement('article');node.className='message';node.textContent=name;Object.assign(node.dataset,data);messages.append(node);return node;};
+    element({},'hint');let mine=null;
+    for(let i=0,count=random(9);i<count;i++){
+      const item=row(i+1,random(2)?'user':'assistant',['Yes','No',''][random(3)],{timestamp:1000+(i>>1)}),kind=random(4);
+      if(item.role==='user')mine=null;
+      if(i<oldest){items.push(item);covered.add(item);continue;}// the reader can load it from the top
+      if(kind===0 && item.role==='user'){item.content=`Own ${i}`;mine=element({historyRun:`r${i}`},`own ${i}`);own.set(item.id,mine);covered.add(item);}
+      else if(mine && item.role!=='user'){item.content=`Own answer ${i}`;covered.add(item);}
+      else if(kind===1){saved.note(item);element({historyId:String(item.id)},`saved ${i}`);covered.add(item);if(random(2))item.id+=100;}
+      else added.push(item);
+      items.push(item);
+    }
+    for(let i=random(3);i>0;i--)sent.set(element({},'sent'),1000+random(6));
+    const find=item=>own.get(item.id) || null,linked=saved.meets(items,find) || saved.size()===0;
+    if(!linked)continue;// the chat says so instead, as the test above shows
+    for(const {after,items:group} of saved.place(items,find,{oldest,sent}))for(const item of group){assert.ok(!shown.has(item),'once');assert.ok(after===null || after.parentElement===messages);shown.add(item);}
+    // Rows that are equal in everything stand for each other, so they are counted.
+    const counted=list=>[...list].map(item=>`${item.role}:${item.timestamp}:${item.content}`).sort();
+    assert.deepEqual(counted(shown),counted(added),`round ${round}: ${JSON.stringify(items)}`);
+  }
+});
+test('messages that cannot be drawn leave the notice, never a silent gap',async()=>{
+  const h=await open();try{
+    h.server.rows.push(row(3,'user','Fine'),row(4,'assistant','Reply'));
+    const real=h.win.Element.prototype.after;h.win.Element.prototype.after=function(...nodes){if(nodes.some(node=>/Fine/.test(node.textContent)))throw new Error('Synthetic drawing failure');return real.apply(this,nodes);};
+    await h.check();h.win.Element.prototype.after=real;await h.check();
+    assert.ok(/Fine/.test(h.messages().textContent) || h.doc.querySelector('.history-gap'));
+  }finally{h.end();}
+});
