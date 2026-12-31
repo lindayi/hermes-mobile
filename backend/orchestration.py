@@ -6,11 +6,11 @@ import math
 import time
 import uuid
 import sqlite3
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 
-from .hermes_client import (IntegrationUnavailable, NativeRunNotFound,
+from .hermes_client import (IntegrationUnavailable, NativeRunNotFound, NativeRunRejected,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
 from .attachments import AttachmentError
 from .photo_policy import PhotoPolicyError, PhotosDisabled
@@ -95,6 +95,8 @@ class Orchestrator:
         self._queue_wake = asyncio.Event()
         # The app replaces this with a read of the current account row.
         self.queue_user = lambda user_id: {'id': user_id, 'profile': self.profile}
+        # And this with one that keeps the row from changing while it is open.
+        self.queue_authority = lambda user_id: nullcontext(self.queue_user(user_id))
         with closing(journal.connect()) as c, c:
             c.execute('''CREATE TABLE IF NOT EXISTS orchestration_approvals(
                 id TEXT PRIMARY KEY, run_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -189,7 +191,8 @@ class Orchestrator:
             return existing
         if attachment_ids and not self._photos_enabled():
             raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
-        await self._check_selection(user, body['session_id'], selection)
+        if queue_item is None:
+            await self._check_selection(user, body['session_id'], selection)
         if self.history_loader is None:
             raise IntegrationUnavailable('Complete native history loader is required')
         context = self.history_loader(user['profile'], body['session_id'])
@@ -242,16 +245,14 @@ class Orchestrator:
             return existing
         if attachment_ids and not self._photos_enabled():
             raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
-        if queue_item is not None and self._queued_user(user['id']) is None:
-            # No request vouches for a queued message. Ask again after the waits above.
-            raise QueueAccountUnavailable('This account may not start work')
+        if queue_item is not None:
+            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'])
         try:
             run, created = self.journal.submit(user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
                 history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id), selection=selection,
                 conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
                 attachment_ids=attachment_ids, attachment_store=self.attachments,
-                admission_guard=(self.photo_policy.require_enabled if attachment_ids and self.photo_policy else None),
-                queue_item=queue_item)
+                admission_guard=(self.photo_policy.require_enabled if attachment_ids and self.photo_policy else None))
         except PhotosDisabled as exc:
             raise PhotosDisabledBeforeAdmission(str(exc)) from exc
         except PhotoPolicyError as exc:
@@ -267,6 +268,53 @@ class Orchestrator:
             self._tasks[task] = (dict(user), run)
             task.add_done_callback(self._run_ended)
         return run
+
+    async def _start_queued(self, user, body, selection, item, canonical_id, history):
+        """Start a queued message with one check, in the step that sends it.
+
+        No request vouches for it and its chat took time to load. So the run is
+        written only when the request to Hermes is ready to leave: before that
+        nothing was sent and the item stays, after that it is never sent again.
+        """
+        await self._check_selection(user, body['session_id'], selection)
+        await self._check_default(user, body['session_id'], item['default_model'])
+        native_run = {'session_id': canonical_id, 'input': body['input'], 'selection': selection,
+                      'default_model': item['default_model']}
+        admitted = asyncio.get_running_loop().create_future()
+
+        def guard(connection, held):
+            # Turning the account off waits until the run is on disk.
+            current = held.enter_context(self.queue_authority(user['id']))
+            if not current or current['profile'] != self.profile:
+                raise QueueAccountUnavailable('This account may not start work')
+            self.queue.require_next(connection, item)
+
+        def admit():
+            if self._closed:
+                raise IntegrationUnavailable('Orchestrator is closed')
+            run, created = self.journal.submit(
+                user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
+                history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id),
+                selection=selection, conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
+                queue_item=item['id'], queue_guard=guard)
+            if not created:
+                raise RunDeferred('Queued message has already started', 'active')
+            native_run['id'] = run['id']
+            self._dispatching.add(run['id'])
+            self._tasks[task] = (dict(user), run)
+            task.add_done_callback(self._run_ended)
+            admitted.set_result(run)
+
+        task = asyncio.create_task(self._execute(user, native_run, history, admit))
+        try:
+            await asyncio.wait({task, admitted}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if not admitted.done():
+                task.cancel()
+                outcome, = await asyncio.gather(task, return_exceptions=True)
+        if not admitted.done():
+            raise outcome if isinstance(outcome, Exception) else IntegrationUnavailable('Hermes did not start this message')
+        return admitted.result()
 
     def _run_ended(self, task):
         self._tasks.pop(task, None)
@@ -382,8 +430,7 @@ class Orchestrator:
         try:
             self.catalog.history_anchor(self.profile, item['session_id'])
             async with asyncio.timeout(60):
-                await self._check_default(user, item['session_id'], item['default_model'])
-                run = await self.submit(user, body, queue_item=item['id'])
+                run = await self.submit(user, body, queue_item=item)
             self.queue.sent(item, run['id'])
         except asyncio.CancelledError:
             self.queue.put_back(item)
@@ -398,6 +445,8 @@ class Orchestrator:
             self.queue.put_back(item, hold='account')
         except KeyError:
             self.queue.put_back(item, hold='missing')
+        except NativeRunRejected:
+            self.queue.put_back(item, hold='refused')
         except (IntegrationUnavailable, ModelOptionsUnavailable, TimeoutError, sqlite3.OperationalError):
             self.queue.put_back(item, waiting='unavailable')
         except (RunConflict, ValueError):
@@ -687,13 +736,13 @@ class Orchestrator:
                 self.journal.finish(user['id'], rid, 'unknown', error='Stop outcome is unresolved')
         return self.get(user, rid)
 
-    async def _execute(self, user, run, history):
+    async def _execute(self, user, run, history, admit=None):
         try:
-            await self._stream(user, run, history)
+            await self._stream(user, run, history, admit)
             return
         except Exception as exc:
-            from .attachments import AttachmentError
-            from .hermes_client import NativeRunRejected
+            if 'id' not in run:
+                raise   # A queued message that never left: there is no run to record it on.
             if isinstance(exc, (AttachmentError, NativeRunRejected)) and not self.get(user, run['id']).get('upstream_id'):
                 self.journal.finish(user['id'], run['id'], 'failed', error=str(exc))
                 return
@@ -720,12 +769,16 @@ class Orchestrator:
                     return
                 yield event
 
-    async def _stream(self, user, run, history):
-        self._dispatching.add(run['id'])
+    async def _stream(self, user, run, history, admit=None):
+        if admit is None:
+            self._dispatching.add(run['id'])
         try:
             kwargs={'history':history}
             if run.get('selection') is not None:
                 kwargs.update(run['selection'])
+            if admit is not None:
+                # Name the default too, so Hermes cannot use one it changed to since.
+                kwargs.update(run['default_model'] or {}, before_send=admit)
             attachment_ids = run.get('attachment_ids', [])
             if attachment_ids:
                 if self.attachments is None:
@@ -739,7 +792,7 @@ class Orchestrator:
             async with asyncio.timeout(self.run_timeout):
                 upstream = await self.gateway.start(run['session_id'], run['input'], **kwargs)
         finally:
-            self._dispatching.discard(run['id'])
+            self._dispatching.discard(run.get('id'))
         stopping = self.get(user, run['id'])['status'] == 'stopping'
         self.journal.set_upstream(user['id'], run['id'], upstream['run_id'])
         self.journal.event(user['id'], run['id'], 'status', {'status': 'running'})

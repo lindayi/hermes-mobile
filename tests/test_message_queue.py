@@ -19,12 +19,20 @@ class QueueGateway:
     def __init__(self):
         self.starts, self.queues, self.stops, self.status = [], {}, [], {}
         self.available = True
+        self.building = self.sending = None     # Hooks: before the run is written, and after it.
 
     def require_execution(self):
         if not self.available:
             raise IntegrationUnavailable('Hermes is not reachable')
 
-    async def start(self, session_id, text, history=None, **selection):
+    async def start(self, session_id, text, history=None, *, before_send=None, **selection):
+        """As the real client: build the request, call before_send, then send."""
+        if self.building is not None:
+            await self.building(text)
+        if before_send is not None:
+            before_send()
+        if self.sending is not None:
+            await self.sending(text)
         rid = f'native-{len(self.starts) + 1}'
         self.starts.append((session_id, text, selection))
         self.queues[rid] = asyncio.Queue()
@@ -393,7 +401,7 @@ def test_run_and_item_commit_together_or_not_at_all(bench):
     assert bench.rows() == []
 
 
-@pytest.mark.parametrize('step', ['claimed', 'loading', 'committed', 'started'])
+@pytest.mark.parametrize('step', ['claimed', 'loading', 'building', 'committed', 'started'])
 @pytest.mark.asyncio
 async def test_a_crash_at_any_step_neither_repeats_nor_loses_an_item(bench, step):
     bench.runtime.start_recovery()
@@ -409,14 +417,10 @@ async def test_a_crash_at_any_step_neither_repeats_nor_loses_an_item(bench, step
             bench.runtime.submit = hang
         if step == 'loading':
             bench.gate = hang
+        if step == 'building':
+            bench.gateway.building = hang
         if step == 'committed':
-            real = bench.runtime.journal.event
-            def die(user, run, name, data):
-                if data == {'status': 'queued'}:
-                    reached.set()
-                    raise SystemError('process died after the commit')
-                return real(user, run, name, data)
-            bench.runtime.journal.event = die
+            bench.gateway.sending = hang
         if step == 'started':
             started = bench.gateway.start
             async def start(*args, **kwargs):
@@ -427,14 +431,17 @@ async def test_a_crash_at_any_step_neither_repeats_nor_loses_an_item(bench, step
         await reached.wait()
         await asyncio.gather(*bench.crash(), return_exceptions=True)
         # The cancelled process may tidy up. Put back what a killed one leaves.
-        if step in ('claimed', 'loading'):
+        unsent = step in ('claimed', 'loading', 'building')
+        if unsent:
+            assert len(bench.rows()) == 1, 'a run exists only once its request may have left'
+
             with closing(sqlite3.connect(bench.path)) as c, c:
                 assert c.execute("UPDATE message_queue_items SET state='sending' WHERE position=0").rowcount == 1
-        bench.gate = None
+        bench.gate = bench.gateway.building = bench.gateway.sending = None
         if step == 'started':
             bench.gateway.start = started
         bench.restart()
-        if step in ('claimed', 'loading'):
+        if unsent:
             await until(lambda: bench.gateway.texts == ['first', 'two'])
             await bench.gateway.finish(2)
             await until(lambda: bench.gateway.texts == ['first', 'two', 'three'])
@@ -448,6 +455,172 @@ async def test_a_crash_at_any_step_neither_repeats_nor_loses_an_item(bench, step
         assert bench.rows("SELECT run_id FROM message_queue_items WHERE position=0")[0]['run_id'] == bench.rows()[1]['id']
     finally:
         await bench.close()
+
+
+def busy_profile(bench, count=250):
+    """Finished runs of other chats, newer than everything there is now."""
+    with closing(bench.runtime.journal.connect()) as c, c:
+        c.executemany("INSERT INTO runs(id,user_id,profile,session_id,input,idempotency_key,status,created_at,updated_at)"
+                      " VALUES(?,'owner','default',?,'x',?,'completed',1,1)",
+                      [(f'busy-run-{n}', f'busy-chat-{n}', f'busy-key-{n}') for n in range(count)])
+
+
+@pytest.mark.parametrize('sid', ['chat', 'tip'])
+@pytest.mark.asyncio
+async def test_a_run_older_than_many_others_still_counts_for_its_own_chat(bench, sid):
+    bench.runtime.start_recovery()
+    try:
+        await bench.send('first')
+        busy_profile(bench)
+        if sid == 'tip':
+            with closing(sqlite3.connect(bench.catalog.profiles['default'] / 'state.db')) as c, c:
+                c.execute("UPDATE sessions SET end_reason='compression' WHERE id='chat'")
+            native_row(bench.catalog, 'tip', 'chat')
+        await bench.queue('two', sid=sid)
+        await bench.gateway.finish(1, 'failed')
+        await until(lambda: bench.rows()[0]['status'] == 'failed')
+        await bench.settle()
+        assert bench.gateway.texts == ['first']
+        assert bench.view(sid)['paused']['code'] == 'failed'
+    finally:
+        await bench.close()
+
+
+@live
+async def test_a_chat_without_runs_starts_at_once_in_a_busy_profile(bench):
+    busy_profile(bench)
+    await bench.queue('one')
+    await until(lambda: bench.gateway.texts == ['one'])
+
+
+def only_the_first(entered, release):
+    """Hold the queue worker while it loads, but let a direct message pass."""
+    async def gate():
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+    return gate
+
+
+@pytest.mark.parametrize('ending,code', [('failed', 'failed'), ('stopped', 'stopped')])
+@pytest.mark.asyncio
+async def test_a_direct_run_that_ends_badly_while_an_item_loads_pauses_the_queue(bench, ending, code):
+    bench.runtime.start_recovery()
+    try:
+        entered, release = asyncio.Event(), asyncio.Event()
+        await bench.send('first')
+        await bench.queue('two')
+        bench.gate = only_the_first(entered, release)
+        await bench.gateway.finish(1)
+        await entered.wait()
+        run = await bench.send('by hand')
+        if ending == 'stopped':
+            await bench.runtime.stop(USER, run['id'])
+        await bench.gateway.finish(2, 'failed' if ending == 'failed' else 'completed')
+        await until(lambda: bench.runtime.get(USER, run['id'])['status'] in ('failed', 'completed'))
+        release.set()
+        await bench.settle()
+        assert bench.gateway.texts == ['first', 'by hand']
+        assert bench.view()['paused']['code'] == code and bench.texts() == ['two']
+        await bench.runtime.queue_resume(USER, 'chat')
+        await until(lambda: bench.gateway.texts == ['first', 'by hand', 'two'])
+        await bench.settle()
+        assert bench.gateway.texts.count('two') == 1
+    finally:
+        await bench.close()
+
+
+@live
+async def test_send_now_wins_over_an_item_that_is_still_loading(bench):
+    entered, release = asyncio.Event(), asyncio.Event()
+    await bench.send('first')
+    await bench.queue('two')
+    view = await bench.queue('three')
+    bench.gate = only_the_first(entered, release)
+    await bench.gateway.finish(1)
+    await entered.wait()
+    bench.runtime.queue_next(USER, 'chat', view['items'][1]['id'], {'revision': 1})
+    release.set()
+    await until(lambda: len(bench.gateway.starts) == 2)
+    await bench.settle()
+    assert bench.gateway.texts == ['first', 'three'] and bench.texts() == ['two']
+    await bench.gateway.finish(2)
+    await until(lambda: bench.gateway.texts == ['first', 'three', 'two'])
+
+
+@live
+async def test_an_account_disabled_while_the_request_is_built_keeps_the_item(bench):
+    accounts = {'owner': dict(USER)}
+    bench.runtime.queue_user = accounts.get
+    await bench.send('first')
+    await bench.queue('two')
+    async def disable(text):
+        accounts.clear()
+    bench.gateway.building = disable
+    await bench.gateway.finish(1)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'account')
+    await bench.settle()
+    assert bench.gateway.texts == ['first'] and len(bench.rows()) == 1
+    assert bench.texts() == ['two']
+
+
+@live
+async def test_the_account_cannot_change_until_the_start_is_written(bench):
+    """Turning an account off is either before the start, or waits until after it."""
+    from contextlib import contextmanager
+    written = []
+    @contextmanager
+    def authority(user_id):
+        yield dict(USER)
+        written.append(len(bench.rows()))
+    bench.runtime.queue_authority = authority
+    await bench.send('first')
+    await bench.queue('two')
+    await bench.gateway.finish(1)
+    await until(lambda: bench.gateway.texts == ['first', 'two'])
+    assert written == [2], 'the run was on disk before the account was released'
+
+
+@live
+async def test_a_closed_app_leaves_an_unsent_item_in_the_queue(bench):
+    entered = asyncio.Event()
+    async def hang(text):
+        entered.set()
+        await asyncio.Event().wait()
+    await bench.send('first')
+    await bench.queue('two')
+    bench.gateway.building = hang
+    await bench.gateway.finish(1)
+    await entered.wait()
+    await bench.runtime.close()
+    assert len(bench.rows()) == 1
+    assert [row['state'] for row in bench.rows('SELECT state FROM message_queue_items')] == ['queued']
+    bench.gateway.building = None
+    bench.restart()
+    await until(lambda: bench.gateway.texts == ['first', 'two'])
+
+
+@live
+async def test_a_request_refused_before_it_leaves_pauses_that_item(bench):
+    from backend.hermes_client import NativeRunRejected
+    await bench.send('first')
+    await bench.queue('two')
+    async def too_large(text):
+        raise NativeRunRejected('too large')
+    bench.gateway.building = too_large
+    await bench.gateway.finish(1)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'refused')
+    assert bench.gateway.texts == ['first'] and bench.texts() == ['two'] and len(bench.rows()) == 1
+
+
+def test_the_journal_never_starts_an_item_that_has_a_run(bench):
+    """One stable key per item: the second attempt gets the first run and may not send."""
+    journal, queue = bench.runtime.journal, bench.runtime.queue
+    queue.add(USER, 'chat', 'two', 'key')
+    item = queue.claim('default')
+    first, created = journal.submit('owner', 'default', 'chat', 'two', item['run_key'], queue_item=item['id'])
+    again, repeated = journal.submit('owner', 'default', 'chat', 'two', item['run_key'], queue_item=item['id'])
+    assert created and not repeated and first['id'] == again['id'] and len(bench.rows()) == 1
 
 
 @live
@@ -569,7 +742,8 @@ async def test_a_changed_default_model_pauses_instead_of_switching_silently(benc
     await bench.queue('three', default_model=fast)
     await bench.gateway.finish(1)
     await until(lambda: len(bench.gateway.starts) == 2)
-    assert bench.gateway.starts[1][1:] == ('two', {}), 'an unchanged default is still sent as the default'
+    assert bench.gateway.starts[1][1:] == ('two', fast), 'the checked default is named, so Hermes cannot use another'
+    assert 'selection' not in bench.runtime.get(USER, bench.rows()[1]['id']), 'it stays a default, not a choice'
     bench.runtime.model_options = options('slow')
     await bench.gateway.finish(2)
     await until(lambda: bench.view()['paused'])
@@ -582,7 +756,60 @@ async def test_a_changed_default_model_pauses_instead_of_switching_silently(benc
     await bench.runtime.queue_edit(USER, 'chat', item['id'], {
         'input': 'three', 'revision': item['revision'], 'selection': None, 'default_model': slow})
     await until(lambda: len(bench.gateway.starts) == 3)
-    assert bench.gateway.starts[2][1:] == ('three', {})
+    assert bench.gateway.starts[2][1:] == ('three', slow)
+
+
+@pytest.mark.parametrize('moment', ['loading', 'building'])
+@pytest.mark.asyncio
+async def test_a_default_that_changes_late_is_never_used_silently(bench, moment):
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    current = [fast]
+    async def options(sid, user):
+        return {**await model_options('fast', 'slow')(sid, user), 'default': current[0]}
+    bench.runtime.model_options = options
+    bench.runtime.start_recovery()
+    try:
+        await bench.send('first')
+        await bench.queue('two', default_model=fast)
+        async def change(*args):
+            current[0] = slow
+        if moment == 'loading':
+            bench.gate = change
+        else:
+            bench.gateway.building = change
+        await bench.gateway.finish(1)
+        if moment == 'loading':
+            await until(lambda: (bench.view()['paused'] or {}).get('code') == 'default')
+            assert bench.gateway.texts == ['first'] and bench.texts() == ['two']
+        else:
+            await until(lambda: len(bench.gateway.starts) == 2)
+            assert bench.gateway.starts[1][1:] == ('two', fast), 'the message runs on the model it was queued with'
+    finally:
+        await bench.close()
+
+
+@live
+async def test_an_edit_cannot_take_the_model_away(bench):
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    current = [fast]
+    async def options(sid, user):
+        return {**await model_options('fast', 'slow')(sid, user), 'default': current[0]}
+    bench.runtime.model_options = options
+    await bench.send('first')
+    item = (await bench.queue('two', default_model=fast))['items'][0]
+    current[0] = slow
+    await bench.gateway.finish(1)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'default')
+    for body in ({'selection': None}, {'selection': None, 'default_model': None}):
+        with pytest.raises(RunConflict, match='model'):
+            await bench.runtime.queue_edit(USER, 'chat', item['id'], {'input': 'changed', 'revision': 1, **body})
+    await bench.settle()
+    assert bench.gateway.texts == ['first'] and bench.view()['paused']['code'] == 'default'
+    assert bench.view()['items'][0]['input'] == 'two' and bench.view()['items'][0]['default_model'] == fast
+    # Changed words alone keep the old model, so the queue stops at it again.
+    await bench.runtime.queue_edit(USER, 'chat', item['id'], {'input': 'changed', 'revision': 1})
+    await bench.settle()
+    assert bench.gateway.texts == ['first'] and bench.view()['paused']['code'] == 'default'
 
 
 @live

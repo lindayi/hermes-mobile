@@ -1,6 +1,6 @@
 """Hermes Mobile ASGI assembly. Private state lives outside the public document root."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 import os
@@ -489,11 +489,16 @@ def create_app(settings=None, *, gateway_client=None):
         return bool(owner and owner['status'] == 'ready' and owner['profile'] == user['profile']
                     and owner['profile'] in catalog.profiles and binding.matches(owner))
 
-    def queue_user(user_id):
-        """The current account row, or None once it may not start work."""
+    @contextmanager
+    def queue_authority(user_id):
+        """The account row, or None once it may not start work. It cannot change while open."""
         with auth.store.transaction() as db:
             row=db.execute('SELECT id,role,profile,status FROM users WHERE id=?',(user_id,)).fetchone()
-        return dict(row) if row and row['status']=='ready' else None
+            yield dict(row) if row and row['status']=='ready' else None
+
+    def queue_user(user_id):
+        with queue_authority(user_id) as user:
+            return user
 
     notifications.approval_validator=valid_approval
 
@@ -921,9 +926,10 @@ def create_app(settings=None, *, gateway_client=None):
             raise HTTPException(422,str(exc)) from exc
 
     for runtime in runtimes.values():
-        # Queued messages start without a request, so they need both of these.
+        # Queued messages start without a request, so they need all of these.
         runtime.model_options=model_options
         runtime.queue_user=queue_user
+        runtime.queue_authority=queue_authority
 
     async def queue_change(request,user,change,*,body=True):
         auth.require_mutation(request,user)

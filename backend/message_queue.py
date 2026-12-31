@@ -1,9 +1,10 @@
 """Server-owned queue of text messages for one chat. Never a run outcome.
 
 An item starts through Orchestrator.submit with one stable idempotency key. Its
-move to ``sent`` commits in the same transaction as its run, so a crash cannot
-run it twice or lose it. Older code ignores these tables; no column or table it
-uses changes. Text leaves this table once it is a run or is removed.
+move to ``sent`` commits in the same transaction as its run, in the step that
+sends the request to Hermes. An item without a run was therefore never sent, and
+an item with one is never sent again. Older code ignores these tables; no column
+or table it uses changes. Text leaves this table once it is a run or is removed.
 """
 from contextlib import closing
 import hashlib
@@ -11,7 +12,7 @@ import json
 import time
 import uuid
 
-from .runs import RunConflict
+from .runs import RunConflict, RunDeferred
 
 LIMIT = 20
 KEEP_SECONDS = 30 * 86400
@@ -70,9 +71,15 @@ class MessageQueue:
 
     # -- identity ---------------------------------------------------------
 
-    def _same_chat(self, c, profile, session_id):
+    def _same_chat(self, c, profile, session_id, rows=()):
         """Tell whether an ID belongs to this chat, through compression only."""
         known, aliases = {}, []
+        if rows:
+            ids = {session_id, *(sid for row in rows for sid in (row['session_id'], row['anchor'], row['canonical']) if sid)}
+            try:
+                known.update(self.roots(profile, ids))   # One read, not one for each ID.
+            except ValueError:
+                pass    # One unclear lineage must not decide for the others.
 
         def root(sid):
             if sid not in known:
@@ -116,25 +123,30 @@ class MessageQueue:
 
     # -- what the chat's runs allow ----------------------------------------
 
-    def _runs(self, c, profile, after=None, newest=None):
+    def _runs(self, c, profile, after=None):
         start = c.execute('SELECT rowid FROM runs WHERE id=?', (after,)).fetchone() if after else None
         return c.execute('''SELECT r.id,r.session_id,r.status,a.session_id AS anchor,
             a.canonical_session_id AS canonical,
             EXISTS(SELECT 1 FROM run_stop_intents s WHERE s.run_id=r.id) AS stopped
             FROM runs r LEFT JOIN run_history_anchors a ON a.run_id=r.id
-            WHERE r.profile=? AND r.rowid>? ORDER BY r.rowid ''' + ('DESC LIMIT 200' if newest else ''),
-            (profile, start[0] if start else 0)).fetchall()
+            WHERE r.profile=? AND r.rowid>? ORDER BY r.rowid''', (profile, start[0] if start else 0)).fetchall()
 
     def _seen_before_latest(self, c, profile, session_id):
         """The run just before this chat's latest one, which is still to be judged."""
-        rows = self._runs(c, profile, newest=True)
-        same = self._same_chat(c, profile, session_id)
-        for row in rows:
-            if same(row['session_id'], row['anchor'], row['canonical']):
-                before = c.execute('''SELECT id FROM runs WHERE profile=? AND rowid<(SELECT rowid FROM runs WHERE id=?)
-                    ORDER BY rowid DESC LIMIT 1''', (profile, row['id'])).fetchone()
-                return before['id'] if before else None
-        return rows[0]['id'] if rows else None
+        _, own = self.journal._related_runs(c, profile, session_id)
+        latest = own[-1]['admission_order'] if own else 0
+        # The journal may not know every ID of a compressed chat. Hermes does, so
+        # ask about each chat that has a newer run, however many there are.
+        newer = c.execute('''SELECT MAX(r.rowid) AS admission_order,r.session_id,a.session_id AS anchor,
+            a.canonical_session_id AS canonical FROM runs r LEFT JOIN run_history_anchors a ON a.run_id=r.id
+            WHERE r.profile=? AND r.rowid>? GROUP BY r.session_id,a.session_id,a.canonical_session_id
+            ORDER BY admission_order DESC''', (profile, latest)).fetchall()
+        same = self._same_chat(c, profile, session_id, newer)
+        latest = next((row['admission_order'] for row in newer
+                       if same(row['session_id'], row['anchor'], row['canonical'])), latest)
+        before = c.execute('SELECT id FROM runs WHERE profile=? AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT 1',
+                           (profile, latest, latest)).fetchone()
+        return before['id'] if before else None
 
     def _look(self, c, queue):
         """Judge every run of this chat since the last look, in admission order.
@@ -144,7 +156,7 @@ class MessageQueue:
         hold, ref, seen, following = queue['hold'], queue['hold_ref'], queue['seen_run'], queue['next_item']
         active = None
         rows = self._runs(c, queue['profile'], after=seen)
-        same = self._same_chat(c, queue['profile'], queue['session_id']) if rows else None
+        same = self._same_chat(c, queue['profile'], queue['session_id'], rows)
         for row in rows:
             if same(row['session_id'], row['anchor'], row['canonical']):
                 if row['status'] not in TERMINAL:
@@ -178,7 +190,7 @@ class MessageQueue:
         if item is None:
             return None
         later = self._runs(c, queue['profile'], after=item['run_id'])
-        same = self._same_chat(c, queue['profile'], queue['session_id'])
+        same = self._same_chat(c, queue['profile'], queue['session_id'], later)
         if any(same(row['session_id'], row['anchor'], row['canonical']) for row in later):
             return None
         return {'id': item['id'], 'run_id': item['run_id'], 'idempotency_key': item['request_key']}
@@ -298,6 +310,8 @@ class MessageQueue:
                 saved, default = _dumps(selection), _dumps(default_model)
             if (item['input'], item['selection'], item['default_model']) != (text, saved, default):
                 self._require_revision(item, revision)
+                if not saved and not default and (item['selection'] or item['default_model']):
+                    raise RunConflict('This message needs a model. Choose one, then save it again.')
                 c.execute('''UPDATE message_queue_items SET input=?,selection=?,default_model=?,
                     revision=revision+1,updated_at=? WHERE id=?''', (text, saved, default, time.time(), item_id))
                 self._item_changed(c, queue, item_id)
@@ -408,11 +422,8 @@ class MessageQueue:
                             next_item=look['next_item'], seen_run=look['seen_run'])
             elif look['seen_run'] != queue['seen_run']:
                 c.execute('UPDATE message_queues SET seen_run=? WHERE id=?', (look['seen_run'], queue['id']))
-            items = self._items(c, queue['id'])
-            chosen = next((item for item in items if item['id'] == look['next_item']), None)
-            if look['hold'] is None and chosen is None and items:
-                chosen = items[0]
-            if look['blocked'] or look['hold'] == 'deleting' or chosen is None:
+            chosen = self._choose(self._items(c, queue['id']), look)
+            if chosen is None:
                 self._waiting.pop(queue['id'], None)
                 return None
             delay = self._delay(c, queue)
@@ -425,6 +436,25 @@ class MessageQueue:
             return dict(id=chosen['id'], queue_id=queue['id'], session_id=chosen['session_id'], input=chosen['input'],
                         selection=_loads(chosen['selection']), default_model=_loads(chosen['default_model']),
                         run_key=self._key(chosen['id']))
+
+    @staticmethod
+    def _choose(items, look):
+        """The item that may start now, judged by the runs of its chat."""
+        if look['blocked'] or look['hold'] == 'deleting':
+            return None
+        chosen = next((item for item in items if item['id'] == look['next_item']), None)
+        return items[0] if chosen is None and look['hold'] is None and items else chosen
+
+    def require_next(self, c, item):
+        """Make the same choice again, in the transaction that inserts the run.
+
+        Loading the chat takes time. Another run may have started and failed since
+        the item was taken, or another item may have been moved to the front.
+        """
+        queue = c.execute('SELECT * FROM message_queues WHERE id=?', (item['queue_id'],)).fetchone()
+        chosen = self._choose(self._items(c, queue['id']), self._look(c, queue)) if queue is not None else None
+        if chosen is None or (chosen['id'], chosen['state']) != (item['id'], 'sending'):
+            raise RunDeferred('Queued message changed before it started', 'active')
 
     @staticmethod
     def _delay(c, queue):

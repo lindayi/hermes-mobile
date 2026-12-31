@@ -24,24 +24,47 @@ latest in the chat. A lost race is 409 with a plain reason and changes nothing.
 ## Rules
 
 1. An item starts through `Orchestrator.submit` with the key `queue-<item id>`.
-   Its move to `sent` commits in the same transaction as the run. A crash can
-   therefore neither repeat nor lose it.
+   Its run is written, and the item moves to `sent`, in one transaction that
+   commits in the step that sends the request to Hermes. That transaction checks
+   the account, the item and every run of the chat again. See "Crash steps".
 2. Only a completed run starts the next item. A stopped, failed or unknown run
    pauses the queue. Resume starts it again, but never past an unresolved run.
 3. Send now moves an item to the front. It never stops the current run. On a
    paused queue it runs only that item.
 4. The model is the one shown when the item was queued, whether chosen or the
-   default. If it is no longer valid, or the default has changed, the queue
-   pauses. Only saving the item again accepts another model.
+   default. It is checked after the chat has loaded, and the request names it, so
+   a later change of the default cannot switch it. If it is no longer valid, or
+   the default has changed, the queue pauses. Only saving the item again accepts
+   another model. An edit cannot remove the model without naming another. A model
+   that was not known when the item was queued cannot be checked or named.
 5. Capacity, a deployment, an open deletion or an unreachable Hermes only delay
    an item. They never fail it.
-6. A disabled account never starts an item. Deleting a chat deletes its queue; a
+6. A disabled account never starts an item. Disabling waits while a start is being
+   written, so it falls either before it or after it. Deleting a chat deletes its queue; a
    refused deletion leaves it paused.
 7. The queue follows a chat through compression. Branches, delegates and resets
    are other chats.
 8. At most 20 items per chat. Text only. Text is never logged or pushed, and is
    removed from the table when the item becomes a run or is removed.
 9. Items are not runs. `wait_idle` ignores them and they survive a restart.
+
+## Crash steps
+
+| The app stops | What is stored | After the restart |
+| --- | --- | --- |
+| While the item is taken, checked, loaded or its request is built | item `sending`, no run | Never sent. It goes back in the queue and starts once |
+| After the commit, before or during the send | run `queued`, item `sent` | The request may have left. The run becomes `unknown`, the queue pauses and nothing is repeated |
+| After Hermes accepted, before its reply is stored | the same | The same |
+| After the reply is stored | run has the ID from Hermes | The run is observed until it ends, then the queue goes on |
+
+The run is the record that sending began. Only memory work lies between the commit
+and the send, never a wait, so the second row is a very short moment.
+
+An `unknown` run without an ID from Hermes stays unresolved. The installed Hermes
+does keep idempotency keys, but that cannot prove the outcome here. There is no way to ask
+about a key without sending the request again, and a missing key proves nothing:
+finished keys go after 24 hours, belong to one access token, and are only in memory
+if their file cannot be opened. A changed chat history is refused without naming the run.
 
 The tables are created with `IF NOT EXISTS` and older code ignores them, so a
 rollback needs no migration. Items then wait until the newer code returns.

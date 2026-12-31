@@ -1,5 +1,5 @@
 """Durable app run journal. Local admission is NOT a cross-channel gateway lock."""
-from contextlib import closing
+from contextlib import ExitStack, closing
 import json
 import math
 import sqlite3
@@ -257,8 +257,9 @@ class RunJournal:
 
     def submit(self, user_id, profile, session_id, text, key, *, history_anchor=None, selection=None,
                conversation_roots=None, attachment_ids=(), attachment_store=None,
-               admission_guard=None, queue_item=None):
-        with closing(self.connect()) as c, c:
+               admission_guard=None, queue_item=None, queue_guard=None):
+        # Leaves last: what queue_guard takes is held until the run is on disk.
+        with ExitStack() as held, closing(self.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
             if c.execute('SELECT 1 FROM deployment_gate').fetchone():
                 raise RunDeferred('Bridge deployment in progress; retry later', 'deployment')
@@ -314,6 +315,8 @@ class RunJournal:
                 roots = conversation_roots(identities | active_ids)
                 if {roots[sid] for sid in identities} & {roots[sid] for sid in active_ids}:
                     raise RunDeferred('Session has an active or unresolved run', 'active')
+            if queue_guard is not None:
+                queue_guard(c, held)
             rid = uuid.uuid4().hex
             now = time.time()
             c.execute('INSERT INTO runs(id,user_id,profile,session_id,input,idempotency_key,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)', (rid,user_id,profile,session_id,text,key,'queued',now,now))
@@ -334,6 +337,8 @@ class RunJournal:
                 from .message_queue import MessageQueue
                 if not MessageQueue.mark_sent(c, queue_item, rid):
                     raise RunDeferred('Queued message changed before it started', 'active')
+                c.execute('INSERT INTO events(run_id,name,data,created_at) VALUES(?,?,?,?)',
+                          (rid, 'status', json.dumps({'status': 'queued'}), now))
             extra = {'selection':selection} if selection is not None else {}
             if attachment_ids:
                 extra['attachment_ids'] = list(attachment_ids)
@@ -618,6 +623,7 @@ class RunJournal:
 
     def recover(self):
         # Dispatch may have reached Hermes before a crash. Never retry it blindly.
+        # A queued message has no run until its request leaves, so an unsent one is not here.
         with closing(self.connect()) as c,c:
             c.execute("INSERT OR IGNORE INTO run_stop_intents SELECT id FROM runs WHERE status='stopping' OR error='Stop outcome is unresolved'")
             c.execute("UPDATE runs SET status='unknown',error='Bridge restarted; upstream outcome must be reconciled',updated_at=? WHERE status IN ('queued','running','stopping','waiting_for_approval','waiting_for_clarification')",(time.time(),))

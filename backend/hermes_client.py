@@ -161,7 +161,9 @@ class GatewayClient:
         return reply
 
     async def start(self,session_id,text,history=None,*,model=None,provider=None,reasoning_effort=None,
-                    attachments=None,attachment_ids=None,photo_preflight=None,photo_owner=None):
+                    attachments=None,attachment_ids=None,photo_preflight=None,photo_owner=None,
+                    before_send=None):
+        """before_send runs last, once the request is built. If it raises, nothing is sent."""
         self.require_execution()
         payload=self._run_payload(session_id,text,history,model=model,provider=provider,
                                   reasoning_effort=reasoning_effort,
@@ -187,6 +189,8 @@ class GatewayClient:
                     raise NativeRunRejected(str(exc)) from None
             elif photo_preflight != binding:
                 raise NativeRunRejected('Native photo preflight no longer matches this request; no image was dispatched.')
+        if before_send is not None:
+            before_send()
         return await self.request('POST','/v1/runs',content=request.content,
                                   headers={'Content-Type':'application/json'})
 

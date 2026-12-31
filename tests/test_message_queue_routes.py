@@ -157,21 +157,22 @@ def test_a_disabled_account_pauses_the_queue_and_a_restart_keeps_it(tmp_path):
         assert posts == []
 
 
-def test_a_restarted_app_sends_the_next_item_with_its_saved_model(tmp_path, monkeypatch):
+@pytest.mark.parametrize('kind', ['selection', 'default_model'])
+def test_a_restarted_app_sends_the_next_item_with_its_saved_model(tmp_path, monkeypatch, kind):
     """No request has to come in first: the dispatcher has its own model check."""
     from backend import model_controls
     posts, seen = [], []
     choice = {'model': 'fast', 'provider': 'maker'}
     async def options(client):
         seen.append('checked')
-        return {'available': True, 'models': [{'id': 'fast', 'provider': 'maker', 'reasoning_efforts': []}]}
+        return {'available': True, 'default': choice, 'models': [{'id': 'fast', 'provider': 'maker', 'reasoning_efforts': []}]}
     monkeypatch.setattr(model_controls, 'options', options)
     monkeypatch.setattr(model_controls, 'standalone_owner_verified', lambda: True)
     from backend import app as app_module
     monkeypatch.setattr(app_module, 'MODEL_OWNER_HOME', tmp_path / 'home')
     with environment(tmp_path, upstream(posts)) as (app, client, user, rid, _):
         app.state.gateway.client.base_url = httpx.URL('http://127.0.0.1:18642')
-        assert add(client, 'one', selection=choice).json()['items'][0]['selection'] == choice
+        assert add(client, 'one', **{kind: choice}).json()['items'][0][kind] == choice
         settings = app.state.settings
     restarted = create_app(settings, gateway_client=GatewayClient(
         'http://127.0.0.1:18642', 'test', True, transport=httpx.MockTransport(upstream(posts))))
@@ -180,5 +181,48 @@ def test_a_restarted_app_sends_the_next_item_with_its_saved_model(tmp_path, monk
     with TestClient(restarted, base_url=ORIGIN):
         restarted.state.journal.finish(user['id'], rid, 'completed')
         assert wait(lambda: posts)
-    assert seen and posts[0]['input'] == 'one' and posts[0]['model'] == 'fast'
+    assert seen and posts[0]['input'] == 'one' and posts[0]['model'] == 'fast' and posts[0]['provider'] == 'maker'
     assert len(posts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('refuse', [False, True])
+async def test_the_client_asks_last_and_sends_nothing_when_refused(refuse):
+    """The run is written here, so nothing slow and no check may come after it."""
+    steps = []
+    def handler(request):
+        steps.append('sent')
+        return httpx.Response(202, json={'run_id': 'native-1', 'status': 'started'})
+    gateway = GatewayClient('http://127.0.0.1:8642', 'test', True, transport=httpx.MockTransport(handler))
+    build = gateway.client.build_request
+    def built(*args, **kwargs):
+        if kwargs.get('json') is not None:
+            steps.append('built')
+        return build(*args, **kwargs)
+    gateway.client.build_request = built
+    def before_send():
+        steps.append('asked')
+        if refuse:
+            raise RuntimeError('refused')
+    try:
+        if refuse:
+            with pytest.raises(RuntimeError, match='refused'):
+                await gateway.start('wa-1', 'text', before_send=before_send)
+        else:
+            await gateway.start('wa-1', 'text', before_send=before_send)
+    finally:
+        await gateway.close()
+    assert steps == ['built', 'asked'] + ([] if refuse else ['sent'])
+
+
+def test_turning_an_account_off_waits_for_a_start_that_is_being_written(tmp_path):
+    with environment(tmp_path, upstream([])) as (app, _, user, _, _):
+        store, runtime = app.state.auth.store, app.state.orchestrator
+        with runtime.queue_authority(user['id']) as current:
+            assert current['id'] == user['id'] and current['status'] == 'ready'
+            with closing(sqlite3.connect(store.path, timeout=0)) as other, pytest.raises(sqlite3.OperationalError, match='locked'):
+                other.execute("UPDATE users SET status='disabled' WHERE id=?", (user['id'],))
+        with store.transaction() as db:
+            db.execute("UPDATE users SET status='disabled' WHERE id=?", (user['id'],))
+        with runtime.queue_authority(user['id']) as current:
+            assert current is None
