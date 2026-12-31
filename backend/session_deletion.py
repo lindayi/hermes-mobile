@@ -107,6 +107,9 @@ class SessionDeletion:
             if row['state'] in ('deleted', 'refused'):
                 return row['state']
             c.execute('UPDATE session_deletion_operations SET state=? WHERE user_id=? AND profile=? AND operation_id=?', (state, *params))
+            from .message_queue import MessageQueue
+            if state == 'refused':
+                MessageQueue.finish_deletion(c, *params, deleted=False)
             if state == 'deleted':
                 import time
                 aliases = set(targets)
@@ -115,6 +118,7 @@ class SessionDeletion:
                     aliases.update(related)
                 c.executemany('INSERT OR IGNORE INTO session_deletions VALUES(?,?,?,?,?,?)',
                     [(user['id'], user['profile'], sid, operation_id, 'deleted', time.time()) for sid in aliases])
+                MessageQueue.finish_deletion(c, *params, deleted=True, aliases=aliases)
             if state == 'refused':
                 c.execute('DELETE FROM session_deletions WHERE user_id=? AND profile=? AND operation_id=?', params)
             else:

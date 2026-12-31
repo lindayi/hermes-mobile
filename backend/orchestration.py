@@ -7,7 +7,7 @@ import uuid
 import sqlite3
 from contextlib import closing
 
-from .runs import NATIVE_RUN_LOST_ERROR, RunConflict
+from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 
 from .hermes_client import (IntegrationUnavailable, NativeRunNotFound,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
@@ -21,6 +21,18 @@ class ClarificationNotSent(IntegrationUnavailable):
 
 class PhotosDisabledBeforeAdmission(IntegrationUnavailable):
     """New photo submission was rejected without admitting a run."""
+
+
+class ModelOptionsUnavailable(ValueError):
+    """The list of models could not be read, so a choice cannot be checked."""
+
+
+class ModelChoiceUnavailable(ValueError):
+    """The list was read and does not contain the chosen model or effort."""
+
+
+class QueueAccountUnavailable(IntegrationUnavailable):
+    """The user of a queued message may no longer start work."""
 
 
 class Orchestrator:
@@ -50,6 +62,12 @@ class Orchestrator:
         from .clarifications import ClarificationJournal
         self.clarifications = ClarificationJournal(journal)
         self.clarifications.recover()
+        from .message_queue import MessageQueue
+        self.queue = MessageQueue(journal, roots=lambda profile, ids: self.catalog.conversation_roots(profile, ids))
+        self._queue_task = None
+        self._queue_wake = asyncio.Event()
+        # The app replaces this with a read of the current account row.
+        self.queue_user = lambda user_id: {'id': user_id, 'profile': self.profile}
         with closing(journal.connect()) as c, c:
             c.execute('''CREATE TABLE IF NOT EXISTS orchestration_approvals(
                 id TEXT PRIMARY KEY, run_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -74,9 +92,41 @@ class Orchestrator:
         busy.update(rid for rid, lock in self._control_locks.items() if lock.locked())
         busy.update(key[2] for key, lock in self._clarification_locks.items() if lock.locked())
         busy.update(rid for rid, lock in self._observation_locks.items() if lock.locked())
-        return self.journal.claim_deletion(user['id'], user['profile'], session_id, busy_run_ids=busy)
+        return self.journal.claim_deletion(user['id'], user['profile'], session_id, busy_run_ids=busy,
+            conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids))
 
-    async def submit(self, user, body):
+    @staticmethod
+    def _selection(selection):
+        if selection is None:
+            return None
+        if (not isinstance(selection,dict)
+                or not {'model','provider'} <= set(selection)
+                or set(selection) - {'model','provider','reasoning_effort'}
+                or any(not isinstance(selection.get(k),str) or not selection[k]
+                       or len(selection[k])>200 for k in ('model','provider'))
+                or ('reasoning_effort' in selection
+                    and (not isinstance(selection['reasoning_effort'],str)
+                         or len(selection['reasoning_effort'])>32))):
+            raise ValueError('Invalid model selection')
+        return dict(selection)
+
+    async def _check_selection(self, user, session_id, selection):
+        if selection is None:
+            return
+        if not hasattr(self,'model_options'):
+            raise IntegrationUnavailable('Model controls are unavailable')
+        choices=await self.model_options(session_id,user)
+        if not choices.get('available'):
+            raise ModelOptionsUnavailable('Model selection is unavailable')
+        model=next((m for m in choices.get('models',[])
+                    if m['id']==selection['model'] and m['provider']==selection['provider']),None)
+        if model is None:
+            raise ModelChoiceUnavailable('Model selection is unavailable')
+        effort=selection.get('reasoning_effort')
+        if effort is not None and effort not in model['reasoning_efforts']:
+            raise ModelChoiceUnavailable('Reasoning effort is unavailable for this model')
+
+    async def submit(self, user, body, *, queue_item=None):
         limits = {'session_id': 200, 'input': 100000, 'idempotency_key': 128}
         if (not isinstance(body, dict) or set(body) - {'selection', 'attachments'} != set(limits)
                 or any(not isinstance(body[k], str) or not body[k].strip() or len(body[k]) > limit for k, limit in limits.items())):
@@ -88,18 +138,7 @@ class Orchestrator:
                        for value in attachment_ids)
                 or len(set(attachment_ids)) != len(attachment_ids)):
             raise ValueError('Invalid photo attachment references')
-        selection=body.get('selection')
-        if selection is not None:
-            if (not isinstance(selection,dict)
-                    or not {'model','provider'} <= set(selection)
-                    or set(selection) - {'model','provider','reasoning_effort'}
-                    or any(not isinstance(selection.get(k),str) or not selection[k]
-                           or len(selection[k])>200 for k in ('model','provider'))
-                    or ('reasoning_effort' in selection
-                        and (not isinstance(selection['reasoning_effort'],str)
-                             or len(selection['reasoning_effort'])>32))):
-                raise ValueError('Invalid model selection')
-            selection=dict(selection)
+        selection=self._selection(body.get('selection'))
         if self._closed:
             raise IntegrationUnavailable('Orchestrator is closed')
         if user['profile'] != self.profile or self.profile not in self.catalog.profiles:
@@ -111,17 +150,7 @@ class Orchestrator:
             return existing
         if attachment_ids and not self._photos_enabled():
             raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
-        if selection is not None:
-            if not hasattr(self,'model_options'):
-                raise IntegrationUnavailable('Model controls are unavailable')
-            choices=await self.model_options(body['session_id'],user)
-            model=next((m for m in choices.get('models',[])
-                        if m['id']==selection['model'] and m['provider']==selection['provider']),None)
-            if not choices.get('available') or model is None:
-                raise ValueError('Model selection is unavailable')
-            effort=selection.get('reasoning_effort')
-            if effort is not None and effort not in model['reasoning_efforts']:
-                raise ValueError('Reasoning effort is unavailable for this model')
+        await self._check_selection(user, body['session_id'], selection)
         if self.history_loader is None:
             raise IntegrationUnavailable('Complete native history loader is required')
         context = self.history_loader(user['profile'], body['session_id'])
@@ -174,12 +203,16 @@ class Orchestrator:
             return existing
         if attachment_ids and not self._photos_enabled():
             raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
+        if queue_item is not None and self._queued_user(user['id']) is None:
+            # No request vouches for a queued message. Ask again after the waits above.
+            raise QueueAccountUnavailable('This account may not start work')
         try:
             run, created = self.journal.submit(user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
                 history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id), selection=selection,
                 conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
                 attachment_ids=attachment_ids, attachment_store=self.attachments,
-                admission_guard=(self.photo_policy.require_enabled if attachment_ids and self.photo_policy else None))
+                admission_guard=(self.photo_policy.require_enabled if attachment_ids and self.photo_policy else None),
+                queue_item=queue_item)
         except PhotosDisabled as exc:
             raise PhotosDisabledBeforeAdmission(str(exc)) from exc
         except PhotoPolicyError as exc:
@@ -193,8 +226,133 @@ class Orchestrator:
                               attachment_session_id=run['session_id'], photo_preflight=photo_preflight)
             task = asyncio.create_task(self._execute(user, native_run, context['history']))
             self._tasks[task] = (dict(user), run)
-            task.add_done_callback(lambda done: self._tasks.pop(done, None))
+            task.add_done_callback(self._run_ended)
         return run
+
+    def _run_ended(self, task):
+        self._tasks.pop(task, None)
+        self._queue_wake.set()
+
+    # -- queued messages ----------------------------------------------------
+
+    def _queued_user(self, user_id):
+        user = self.queue_user(user_id)
+        return user if user and user['profile'] == self.profile else None
+
+    def _queue_access(self, user, session_id):
+        if user['profile'] != self.profile or self.profile not in self.catalog.profiles:
+            raise IntegrationUnavailable('No gateway is bound to this profile')
+        self.journal.require_session(user['id'], user['profile'], session_id)
+        self.catalog.history_anchor(user['profile'], session_id)    # KeyError for an unknown chat.
+
+    @staticmethod
+    def _queue_body(body, required, optional=()):
+        if not isinstance(body, dict) or not set(required) <= set(body) or set(body) - set(required) - set(optional):
+            raise ValueError('Invalid queue request')
+        for name, limit in (('input', 100000), ('idempotency_key', 128)):
+            if name in body and (not isinstance(body[name], str) or not body[name].strip() or len(body[name]) > limit):
+                raise ValueError('Invalid queue request')
+        if 'revision' in body and type(body['revision']) is not int:
+            raise ValueError('Invalid queue request')
+
+    def queue_view(self, user, session_id):
+        return self.queue.view(user, session_id)
+
+    async def queue_add(self, user, session_id, body):
+        self._queue_body(body, ('input', 'idempotency_key'), ('selection',))
+        selection = self._selection(body.get('selection'))
+        self._queue_access(user, session_id)
+        self.gateway.require_execution()
+        await self._check_selection(user, session_id, selection)
+        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection)
+        self._queue_wake.set()
+        return view
+
+    async def queue_edit(self, user, session_id, item_id, body):
+        self._queue_body(body, ('input', 'revision'), ('selection',))
+        selection = self._selection(body.get('selection'))
+        self._queue_access(user, session_id)
+        await self._check_selection(user, session_id, selection)
+        view = self.queue.edit(user, session_id, item_id, body['input'], body['revision'], selection,
+                               replace_selection='selection' in body)
+        self._queue_wake.set()
+        return view
+
+    def queue_remove(self, user, session_id, item_id, body):
+        self._queue_body(body, ('revision',))
+        view = self.queue.remove(user, session_id, item_id, body['revision'])
+        self._queue_wake.set()
+        return view
+
+    def queue_next(self, user, session_id, item_id, body):
+        self._queue_body(body, ('revision',))
+        view = self.queue.next(user, session_id, item_id, body['revision'])
+        self._queue_wake.set()
+        return view
+
+    async def queue_resume(self, user, session_id):
+        blocking = self.queue.blocking_run(user, session_id)
+        if blocking is not None:
+            try:
+                self._observations.pop(blocking, None)  # Ask Hermes now, not on the next tick.
+                await self.refresh(user, blocking)
+            except KeyError:
+                pass    # Another user's run in this chat. Resume below still judges it.
+        view = self.queue.resume(user, session_id)
+        self._queue_wake.set()
+        return view
+
+    async def _run_queue(self):
+        while not self._closed:
+            self._queue_wake.clear()
+            try:
+                for queue in self.queue.ready(self.profile):
+                    await self._send_next(queue)
+            except Exception:
+                pass  # Retry on a paced tick; never expose queued text.
+            try:
+                async with asyncio.timeout(self.recovery_interval):
+                    await self._queue_wake.wait()
+            except TimeoutError:
+                pass
+
+    async def _send_next(self, queue):
+        user = self._queued_user(queue['user_id'])
+        if user is None:
+            self.queue.hold(queue['id'], 'account')
+            return
+        if not self._can_observe(user):
+            return
+        item = self.queue.claim(self.profile, queue['id'])
+        if item is None:
+            return
+        body = {'session_id': item['session_id'], 'input': item['input'], 'idempotency_key': item['run_key']}
+        if item['selection'] is not None:
+            body['selection'] = item['selection']
+        try:
+            self.catalog.history_anchor(self.profile, item['session_id'])
+            async with asyncio.timeout(60):
+                run = await self.submit(user, body, queue_item=item['id'])
+            self.queue.sent(item, run['id'])
+        except asyncio.CancelledError:
+            self.queue.put_back(item)
+            raise
+        except RunDeferred as exc:
+            self.queue.put_back(item, waiting=exc.code if exc.code != 'active' else None)
+        except ModelChoiceUnavailable:
+            self.queue.put_back(item, hold='model')
+        except QueueAccountUnavailable:
+            self.queue.put_back(item, hold='account')
+        except KeyError:
+            self.queue.put_back(item, hold='missing')
+        except (IntegrationUnavailable, ModelOptionsUnavailable, TimeoutError, sqlite3.OperationalError):
+            self.queue.put_back(item, waiting='unavailable')
+        except (RunConflict, ValueError):
+            self.queue.put_back(item, hold='refused')
+        except Exception:
+            self.queue.put_back(item, waiting='unavailable')
+        finally:
+            self.queue.release(item)
 
     def _photos_enabled(self):
         if self.photo_policy is None:
@@ -346,11 +504,14 @@ class Orchestrator:
                     await self._reconcile(user, rid)
                 finally:
                     self._observations[rid] = time.monotonic() + self.recovery_interval
+                    self._queue_wake.set()
             return self.get(user, rid)
 
     def start_recovery(self):
         if not self._closed and self._recovery_task is None:
             self._recovery_task = asyncio.create_task(self._recover_runs())
+        if not self._closed and self._queue_task is None:
+            self._queue_task = asyncio.create_task(self._run_queue())
 
     async def _recover_runs(self):
         while not self._closed:
@@ -1045,6 +1206,11 @@ class Orchestrator:
 
     async def close(self):
         self._closed = True
+        if self._queue_task is not None:
+            # Before the runs below: a queued message must not start while closing.
+            self._queue_task.cancel()
+            await asyncio.gather(self._queue_task, return_exceptions=True)
+            self._queue_task = None
         if self._recovery_task is not None:
             self._recovery_task.cancel()
             await asyncio.gather(self._recovery_task, return_exceptions=True)

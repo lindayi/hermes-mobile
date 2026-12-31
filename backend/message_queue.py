@@ -1,0 +1,480 @@
+"""Server-owned queue of text messages for one chat. Never a run outcome.
+
+An item starts through Orchestrator.submit with one stable idempotency key. Its
+move to ``sent`` commits in the same transaction as its run, so a crash cannot
+run it twice or lose it. Older code ignores these tables; no column or table it
+uses changes. Text leaves this table once it is a run or is removed.
+"""
+from contextlib import closing
+import hashlib
+import json
+import time
+import uuid
+
+from .runs import RunConflict
+
+LIMIT = 20
+KEEP_SECONDS = 30 * 86400
+TERMINAL = ('completed', 'failed', 'cancelled')
+PAUSED = {
+    'stopped': 'Paused because the last run was stopped.',
+    'failed': 'Paused because the last run failed.',
+    'stopping': 'Paused because the current run is being stopped.',
+    'unresolved': 'Paused because the last run has no confirmed result yet. Nothing new can start until it does.',
+    'model': 'Paused because the model chosen for the next message is not available. Edit or remove that message.',
+    'account': 'Paused because this account was turned off.',
+    'missing': 'Paused because Hermes cannot find this chat.',
+    'refused': 'Paused because Hermes did not accept the next message. Edit or remove that message.',
+    'deleting': 'Paused because this chat is being deleted.',
+    'kept': 'Paused because deleting this chat was tried and refused.',
+}
+WAITING = {
+    'capacity': 'Waiting because 4 chats are already running.',
+    'deployment': 'Waiting for an app update to finish.',
+    'deletion': 'Waiting for a chat deletion to finish.',
+    'unavailable': 'Waiting because Hermes cannot be reached. It will be tried again.',
+}
+# These belong to one item. Changing or removing that item clears them.
+ITEM_HOLDS = ('model', 'refused')
+
+
+class MessageQueue:
+    def __init__(self, journal, roots=None):
+        self.journal = journal
+        self.roots = roots or (lambda profile, ids: {sid: sid for sid in ids})
+        self._sending = set()   # Items this process is submitting right now.
+        self._waiting = {}      # Queue ID -> why the last attempt was put off.
+        with closing(journal.connect()) as c, c:
+            c.execute('''CREATE TABLE IF NOT EXISTS message_queues(
+                id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile TEXT NOT NULL,
+                session_id TEXT NOT NULL, revision INTEGER NOT NULL, hold TEXT, hold_ref TEXT,
+                next_item TEXT, seen_run TEXT, updated_at REAL NOT NULL,
+                UNIQUE(user_id,profile,session_id))''')
+            c.execute('''CREATE TABLE IF NOT EXISTS message_queue_items(
+                id TEXT PRIMARY KEY, queue_id TEXT NOT NULL, user_id TEXT NOT NULL,
+                session_id TEXT NOT NULL, request_key TEXT NOT NULL, request_digest TEXT NOT NULL,
+                input TEXT NOT NULL, selection TEXT, position INTEGER NOT NULL,
+                revision INTEGER NOT NULL, state TEXT NOT NULL, run_id TEXT,
+                created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                UNIQUE(user_id,request_key))''')
+            c.execute('CREATE INDEX IF NOT EXISTS message_queue_order ON message_queue_items(queue_id,state,position)')
+
+    # -- identity ---------------------------------------------------------
+
+    def _same_chat(self, c, profile, session_id):
+        """Tell whether an ID belongs to this chat, through compression only."""
+        aliases, _ = self.journal._related_runs(c, profile, session_id)
+        known = {}
+
+        def root(sid):
+            if sid not in known:
+                try:
+                    known[sid] = self.roots(profile, {sid})[sid]
+                except ValueError:
+                    known[sid] = None   # An unclear lineage proves nothing.
+            return known[sid]
+
+        def same(*ids):
+            ids = [sid for sid in ids if sid]
+            return (any(sid in aliases for sid in ids)
+                    or root(session_id) is not None and any(root(sid) == root(session_id) for sid in ids))
+        return same
+
+    def _find(self, c, user, session_id):
+        rows = c.execute('SELECT * FROM message_queues WHERE user_id=? AND profile=? ORDER BY updated_at DESC',
+                         (user['id'], user['profile'])).fetchall()
+        exact = next((row for row in rows if row['session_id'] == session_id), None)
+        if exact is not None or not rows:
+            return exact
+        same = self._same_chat(c, user['profile'], session_id)
+        return next((row for row in rows if same(row['session_id'])), None)
+
+    @staticmethod
+    def _items(c, queue_id):
+        return c.execute("SELECT * FROM message_queue_items WHERE queue_id=? AND state IN ('queued','sending') "
+                         'ORDER BY position', (queue_id,)).fetchall()
+
+    def _item(self, c, user, session_id, item_id):
+        self.journal._require_session(c, user['id'], user['profile'], session_id)
+        queue = self._find(c, user, session_id)
+        item = c.execute('SELECT * FROM message_queue_items WHERE id=? AND user_id=?',
+                         (item_id, user['id'])).fetchone()
+        if queue is None or item is None or item['queue_id'] != queue['id']:
+            raise KeyError(item_id)
+        return queue, item
+
+    # -- what the chat's runs allow ----------------------------------------
+
+    def _runs(self, c, profile, after=None, newest=None):
+        start = c.execute('SELECT rowid FROM runs WHERE id=?', (after,)).fetchone() if after else None
+        return c.execute('''SELECT r.id,r.session_id,r.status,a.session_id AS anchor,
+            a.canonical_session_id AS canonical,
+            EXISTS(SELECT 1 FROM run_stop_intents s WHERE s.run_id=r.id) AS stopped
+            FROM runs r LEFT JOIN run_history_anchors a ON a.run_id=r.id
+            WHERE r.profile=? AND r.rowid>? ORDER BY r.rowid ''' + ('DESC LIMIT 200' if newest else ''),
+            (profile, start[0] if start else 0)).fetchall()
+
+    def _seen_before_latest(self, c, profile, session_id):
+        """The run just before this chat's latest one, which is still to be judged."""
+        rows = self._runs(c, profile, newest=True)
+        same = self._same_chat(c, profile, session_id)
+        for row in rows:
+            if same(row['session_id'], row['anchor'], row['canonical']):
+                before = c.execute('''SELECT id FROM runs WHERE profile=? AND rowid<(SELECT rowid FROM runs WHERE id=?)
+                    ORDER BY rowid DESC LIMIT 1''', (profile, row['id'])).fetchone()
+                return before['id'] if before else None
+        return rows[0]['id'] if rows else None
+
+    def _look(self, c, queue):
+        """Judge every run of this chat since the last look, in admission order.
+
+        Reading each one means a failure cannot hide behind a later run.
+        """
+        hold, ref, seen, following = queue['hold'], queue['hold_ref'], queue['seen_run'], queue['next_item']
+        active = None
+        rows = self._runs(c, queue['profile'], after=seen)
+        same = self._same_chat(c, queue['profile'], queue['session_id']) if rows else None
+        for row in rows:
+            if same(row['session_id'], row['anchor'], row['canonical']):
+                if row['status'] not in TERMINAL:
+                    active = row
+                    break
+                if row['stopped'] or row['status'] != 'completed':
+                    following = None    # Send now does not outlive a later stop.
+                    if hold is None:
+                        hold = 'failed' if row['status'] == 'failed' and not row['stopped'] else 'stopped'
+                        ref = row['id']
+            seen = row['id']
+        blocked = None
+        if active is not None:
+            blocked = active['status'] if active['status'] in (
+                'queued', 'running', 'waiting_for_approval', 'waiting_for_clarification', 'stopping') else 'unresolved'
+        return dict(hold=hold, hold_ref=ref, seen_run=seen, next_item=following,
+                    blocked=blocked, run_id=active['id'] if active is not None else None)
+
+    @staticmethod
+    def _touch(c, queue_id, **values):
+        fields = ''.join(f',{name}=?' for name in values)
+        c.execute(f'UPDATE message_queues SET revision=revision+1,updated_at=?{fields} WHERE id=?',
+                  (time.time(), *values.values(), queue_id))
+
+    # -- reading -----------------------------------------------------------
+
+    def _view(self, c, user, session_id, queue):
+        if queue is None:
+            return dict(items=[], revision=0, limit=LIMIT, paused=None, waiting=None)
+        items = [dict({key: item[key] for key in ('id', 'input', 'revision', 'state', 'created_at')},
+                      selection=json.loads(item['selection']) if item['selection'] else None)
+                 for item in self._items(c, queue['id'])]
+        view = dict(items=items, revision=queue['revision'], limit=LIMIT, paused=None, waiting=None)
+        if not items:
+            return view
+        look = self._look(c, queue)
+        code = look['hold'] or (look['blocked'] if look['blocked'] in ('stopping', 'unresolved') else None)
+        if code:
+            view['paused'] = dict(code=code, reason=PAUSED[code],
+                                  item_id=look['hold_ref'] if code in ITEM_HOLDS else None)
+        elif look['blocked'] is None and queue['id'] in self._waiting:
+            code = self._waiting[queue['id']]
+            view['waiting'] = dict(code=code, reason=WAITING[code])
+        return view
+
+    def view(self, user, session_id):
+        with closing(self.journal.connect()) as c:
+            c.execute('BEGIN')
+            self.journal._require_session(c, user['id'], user['profile'], session_id)
+            return self._view(c, user, session_id, self._find(c, user, session_id))
+
+    # -- changes from a device ----------------------------------------------
+
+    def add(self, user, session_id, text, key, selection=None):
+        saved = json.dumps(selection, sort_keys=True) if selection is not None else None
+        digest = hashlib.sha256(json.dumps([user['profile'], session_id, text, saved]).encode()).hexdigest()
+        now = time.time()
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            self.journal._require_session(c, user['id'], user['profile'], session_id)
+            existing = c.execute('SELECT * FROM message_queue_items WHERE user_id=? AND request_key=?',
+                                 (user['id'], key)).fetchone()
+            queue = self._find(c, user, session_id)
+            if existing is not None:
+                if existing['request_digest'] != digest:
+                    raise RunConflict('Idempotency key already used for another queued message')
+                return self._view(c, user, session_id, queue)
+            if queue is not None and queue['hold'] == 'deleting':
+                raise RunConflict('This chat is being deleted')
+            waiting = self._items(c, queue['id']) if queue is not None else []
+            if len(waiting) >= LIMIT:
+                raise RunConflict(f'The queue is full. A chat can hold {LIMIT} queued messages.')
+            if queue is None:
+                self._prune(c, user, now)
+                # Starting at the clock keeps revisions rising if a pruned queue returns.
+                c.execute('INSERT INTO message_queues VALUES(?,?,?,?,?,?,?,?,?,?)',
+                          (uuid.uuid4().hex, user['id'], user['profile'], session_id, int(now * 1000),
+                           None, None, None, self._seen_before_latest(c, user['profile'], session_id), now))
+                queue = self._find(c, user, session_id)
+            elif not waiting:
+                self._touch(c, queue['id'], hold=None, hold_ref=None, next_item=None,
+                            seen_run=self._seen_before_latest(c, user['profile'], session_id))
+            position = c.execute('SELECT COALESCE(MAX(position),-1)+1 FROM message_queue_items WHERE queue_id=?',
+                                 (queue['id'],)).fetchone()[0]
+            c.execute('INSERT INTO message_queue_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                      (uuid.uuid4().hex, queue['id'], user['id'], session_id, key, digest, text, saved,
+                       position, 1, 'queued', None, now, now))
+            self._touch(c, queue['id'])
+            return self._view(c, user, session_id, self._find(c, user, session_id))
+
+    @staticmethod
+    def _prune(c, user, now):
+        old = (user['id'], now - KEEP_SECONDS)
+        c.execute("DELETE FROM message_queue_items WHERE user_id=? AND updated_at<? AND state IN ('sent','removed')", old)
+        c.execute('''DELETE FROM message_queues WHERE user_id=? AND updated_at<?
+            AND NOT EXISTS(SELECT 1 FROM message_queue_items i WHERE i.queue_id=message_queues.id)''', old)
+
+    def _require_waiting(self, item):
+        if item['state'] == 'sent':
+            raise RunConflict('This message has already started, so it cannot be changed.')
+        if item['state'] == 'removed':
+            raise RunConflict('This message was already removed.')
+        if item['state'] == 'sending':
+            raise RunConflict('This message is starting now, so it cannot be changed.')
+
+    @staticmethod
+    def _require_revision(item, revision):
+        if item['revision'] != revision:
+            raise RunConflict('This message was changed on another device. Check it and try again.')
+
+    def edit(self, user, session_id, item_id, text, revision, selection=None, *, replace_selection=False):
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            queue, item = self._item(c, user, session_id, item_id)
+            self._require_waiting(item)
+            saved = item['selection']
+            if replace_selection:
+                saved = json.dumps(selection, sort_keys=True) if selection is not None else None
+            if (item['input'], item['selection']) != (text, saved):
+                self._require_revision(item, revision)
+                c.execute('UPDATE message_queue_items SET input=?,selection=?,revision=revision+1,updated_at=? WHERE id=?',
+                          (text, saved, time.time(), item_id))
+                self._item_changed(c, queue, item_id)
+            return self._view(c, user, session_id, self._find(c, user, session_id))
+
+    def _item_changed(self, c, queue, item_id):
+        cleared = ({'hold': None, 'hold_ref': None}
+                   if queue['hold'] in ITEM_HOLDS and queue['hold_ref'] == item_id else {})
+        self._touch(c, queue['id'], **cleared)
+
+    def remove(self, user, session_id, item_id, revision):
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            queue, item = self._item(c, user, session_id, item_id)
+            if item['state'] != 'removed':
+                self._require_waiting(item)
+                self._require_revision(item, revision)
+                c.execute("UPDATE message_queue_items SET state='removed',input='',updated_at=? WHERE id=?",
+                          (time.time(), item_id))
+                self._item_changed(c, queue, item_id)
+            return self._view(c, user, session_id, self._find(c, user, session_id))
+
+    def next(self, user, session_id, item_id, revision):
+        """Run this item next. The current run, if any, is never touched."""
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            queue, item = self._item(c, user, session_id, item_id)
+            self._require_waiting(item)
+            self._require_revision(item, revision)
+            look = self._look(c, queue)
+            if look['hold'] == 'deleting':
+                raise RunConflict('This chat is being deleted')
+            first = c.execute('SELECT MIN(position) FROM message_queue_items WHERE queue_id=?', (queue['id'],)).fetchone()[0]
+            c.execute('UPDATE message_queue_items SET position=? WHERE id=?', (first - 1, item_id))
+            hold = {'hold': look['hold'], 'hold_ref': look['hold_ref']}
+            if look['hold'] in ITEM_HOLDS and look['hold_ref'] == item_id:
+                hold = {'hold': None, 'hold_ref': None}     # Try the same item once more.
+            self._touch(c, queue['id'], next_item=item_id, seen_run=look['seen_run'], **hold)
+            view = self._view(c, user, session_id, self._find(c, user, session_id))
+        if look['blocked'] == 'unresolved':
+            view['notice'] = 'This message is now first. It can start once the last run has a confirmed result.'
+        elif look['blocked']:
+            view['notice'] = 'This message is now first. It starts when the current run finishes.'
+        return view
+
+    def blocking_run(self, user, session_id):
+        with closing(self.journal.connect()) as c:
+            c.execute('BEGIN')
+            self.journal._require_session(c, user['id'], user['profile'], session_id)
+            queue = self._find(c, user, session_id)
+            return self._look(c, queue)['run_id'] if queue is not None else None
+
+    def resume(self, user, session_id):
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            self.journal._require_session(c, user['id'], user['profile'], session_id)
+            queue = self._find(c, user, session_id)
+            if queue is None:
+                return self._view(c, user, session_id, None)
+            look = self._look(c, queue)
+            if look['hold'] == 'deleting':
+                raise RunConflict('This chat is being deleted')
+            if look['blocked'] == 'unresolved':
+                raise RunConflict('The last run has no confirmed result yet, so nothing new can start.')
+            if look['blocked'] == 'stopping':
+                raise RunConflict('The current run is still being stopped. Try again when it has stopped.')
+            self._touch(c, queue['id'], hold=None, hold_ref=None, next_item=look['next_item'], seen_run=look['seen_run'])
+            return self._view(c, user, session_id, self._find(c, user, session_id))
+
+    # -- dispatch ------------------------------------------------------------
+
+    def ready(self, profile):
+        """Queues with something to send, oldest change first. No text."""
+        with closing(self.journal.connect()) as c:
+            return [dict(row) for row in c.execute('''SELECT q.id,q.user_id FROM message_queues q
+                WHERE q.profile=? AND EXISTS(SELECT 1 FROM message_queue_items i
+                WHERE i.queue_id=q.id AND i.state IN ('queued','sending')) ORDER BY q.updated_at''', (profile,))]
+
+    @staticmethod
+    def _key(item_id):
+        return 'queue-' + item_id
+
+    def claim(self, profile, queue_id=None):
+        """Take the next item, or record why there is none to take."""
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            queue = c.execute('SELECT * FROM message_queues WHERE profile=? AND (? IS NULL OR id=?) LIMIT 1',
+                              (profile, queue_id, queue_id)).fetchone()
+            if queue is None:
+                return None
+            for item in self._items(c, queue['id']):
+                if item['state'] != 'sending':
+                    continue
+                if item['id'] in self._sending:
+                    return None
+                # Left by a process that ended. The run row says if it was sent.
+                run = c.execute('SELECT id FROM runs WHERE user_id=? AND idempotency_key=?',
+                                (queue['user_id'], self._key(item['id']))).fetchone()
+                if run is not None:
+                    self.mark_sent(c, item['id'], run['id'])
+                else:
+                    c.execute("UPDATE message_queue_items SET state='queued' WHERE id=?", (item['id'],))
+                    self._touch(c, queue['id'])
+            queue = c.execute('SELECT * FROM message_queues WHERE id=?', (queue['id'],)).fetchone()
+            look = self._look(c, queue)
+            if (look['hold'], look['next_item']) != (queue['hold'], queue['next_item']):
+                self._touch(c, queue['id'], hold=look['hold'], hold_ref=look['hold_ref'],
+                            next_item=look['next_item'], seen_run=look['seen_run'])
+            elif look['seen_run'] != queue['seen_run']:
+                c.execute('UPDATE message_queues SET seen_run=? WHERE id=?', (look['seen_run'], queue['id']))
+            items = self._items(c, queue['id'])
+            chosen = next((item for item in items if item['id'] == look['next_item']), None)
+            if look['hold'] is None and chosen is None and items:
+                chosen = items[0]
+            if look['blocked'] or look['hold'] == 'deleting' or chosen is None:
+                self._waiting.pop(queue['id'], None)
+                return None
+            delay = self._delay(c, queue)
+            if delay:
+                self._waiting[queue['id']] = delay
+                return None
+            c.execute("UPDATE message_queue_items SET state='sending',updated_at=? WHERE id=?", (time.time(), chosen['id']))
+            self._touch(c, queue['id'])
+            self._sending.add(chosen['id'])
+            return dict(id=chosen['id'], queue_id=queue['id'], session_id=chosen['session_id'], input=chosen['input'],
+                        selection=json.loads(chosen['selection']) if chosen['selection'] else None,
+                        run_key=self._key(chosen['id']))
+
+    @staticmethod
+    def _delay(c, queue):
+        """A cheap look, so an item is not taken only to be put back.
+
+        RunJournal.submit decides. It checks the same things again as it admits.
+        """
+        if c.execute('SELECT 1 FROM deployment_gate').fetchone():
+            return 'deployment'
+        if c.execute("SELECT 1 FROM session_deletion_operations WHERE user_id=? AND profile=? AND state IN ('prepared','native_unknown')",
+                     (queue['user_id'], queue['profile'])).fetchone():
+            return 'deletion'
+        if c.execute("SELECT COUNT(*) FROM runs WHERE profile=? AND status NOT IN ('completed','failed','cancelled')",
+                     (queue['profile'],)).fetchone()[0] >= 4:
+            return 'capacity'
+        return None
+
+    @staticmethod
+    def mark_sent(c, item_id, run_id):
+        """Caller holds the writer lock that also inserts, or has just found, the run."""
+        row = c.execute("""UPDATE message_queue_items SET state='sent',input='',run_id=?,updated_at=?
+            WHERE id=? AND state='sending' RETURNING queue_id""", (run_id, time.time(), item_id)).fetchone()
+        if row is None:
+            return False
+        MessageQueue._touch(c, row['queue_id'])
+        c.execute('UPDATE message_queues SET next_item=NULL WHERE id=? AND next_item=?', (row['queue_id'], item_id))
+        return True
+
+    def sent(self, item, run_id):
+        """Repeat the bookkeeping for a run that an earlier attempt admitted."""
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            self.mark_sent(c, item['id'], run_id)
+        self._waiting.pop(item['queue_id'], None)
+
+    def put_back(self, item, *, waiting=None, hold=None):
+        """Nothing was admitted: keep the item, then wait or pause with a reason."""
+        with closing(self.journal.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            if not c.execute("UPDATE message_queue_items SET state='queued',updated_at=? WHERE id=? AND state='sending'",
+                             (time.time(), item['id'])).rowcount:
+                return
+            self._touch(c, item['queue_id'])
+            if hold:
+                c.execute('UPDATE message_queues SET hold=?,hold_ref=?,next_item=NULL WHERE id=? AND hold IS NULL',
+                          (hold, item['id'], item['queue_id']))
+                c.execute('UPDATE message_queues SET next_item=NULL WHERE id=?', (item['queue_id'],))
+        if waiting:
+            self._waiting[item['queue_id']] = waiting
+        else:
+            self._waiting.pop(item['queue_id'], None)
+
+    def release(self, item):
+        self._sending.discard(item['id'])
+
+    def hold(self, queue_id, code):
+        with closing(self.journal.connect()) as c, c:
+            c.execute('UPDATE message_queues SET hold=?,hold_ref=NULL,next_item=NULL,revision=revision+1 '
+                      'WHERE id=? AND hold IS NULL', (code, queue_id))
+
+    # -- deletion, inside the caller's transaction ------------------------------
+
+    @staticmethod
+    def installed(c):
+        return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_queues'").fetchone())
+
+    @staticmethod
+    def hold_for_deletion(c, user_id, profile, session_id, aliases, roots, operation_id):
+        if not MessageQueue.installed(c):
+            return
+        rows = c.execute('SELECT id,session_id FROM message_queues WHERE user_id=? AND profile=?',
+                         (user_id, profile)).fetchall()
+        if not rows:
+            return
+        known = {}
+        if roots is not None:
+            try:
+                known = roots({session_id} | {row['session_id'] for row in rows})
+            except ValueError as exc:
+                raise RunConflict('Queued messages could not be checked, so the chat was not deleted') from exc
+        for row in rows:
+            if row['session_id'] in aliases or known and known[row['session_id']] == known[session_id]:
+                MessageQueue._touch(c, row['id'], hold='deleting', hold_ref=operation_id, next_item=None)
+
+    @staticmethod
+    def finish_deletion(c, user_id, profile, operation_id, deleted, aliases=()):
+        if not MessageQueue.installed(c):
+            return
+        if not deleted:
+            c.execute("UPDATE message_queues SET hold='kept',hold_ref=NULL,revision=revision+1 "
+                      "WHERE hold='deleting' AND hold_ref=?", (operation_id,))
+            return
+        ids = [row['id'] for row in c.execute('SELECT * FROM message_queues WHERE user_id=? AND profile=?',
+                                              (user_id, profile))
+               if row['session_id'] in aliases or row['hold'] == 'deleting' and row['hold_ref'] == operation_id]
+        c.executemany('DELETE FROM message_queue_items WHERE queue_id=?', [(value,) for value in ids])
+        c.executemany('DELETE FROM message_queues WHERE id=?', [(value,) for value in ids])
