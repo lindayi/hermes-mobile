@@ -213,6 +213,14 @@ test('steps that share a time and their words but not their calls are different 
     h.server.rows.push(row(id+1,'tool','ok',{...same,tool_call_id:'y',name:'terminal',tool_name:'terminal'}));await h.check();assert.equal(previews(),before+1,'nor is the result of another call');
   }finally{h.end();}
 });
+test('the same word sent twice in one second is two messages, also after compression copied both',async()=>{
+  const h=await open(),same={timestamp:2000};try{
+    h.server.rows.push(row(3,'user','ok',same));await h.check();h.server.rows.push(row(4,'user','ok',same));await h.check();await h.check();
+    assert.deepEqual(h.texts().slice(2),['ok','ok']);
+    h.server.rows=[...start(),row(13,'user','ok',same),row(14,'user','ok',same),row(15,'assistant','Hello',{timestamp:2001})];await h.check();await h.check();
+    assert.deepEqual(h.texts().slice(2),['ok','ok','Hello']);
+  }finally{h.end();}
+});
 test('a compression copy of a step is still recognised by all that the server returns',async()=>{
   const step=[row(3,'user','Work'),row(4,'assistant',null,{tool_calls:[{...call('a'),summary:'Terminal'}]}),row(5,'tool','ok',{tool_call_id:'a',name:'terminal',tool_name:'terminal'}),row(6,'assistant','Done')];
   const h=await open({rows:[...start(),...step]});try{
@@ -264,24 +272,26 @@ test('no check counts as done while a message was neither shown nor announced',a
   const {trackSaved}=await import('../../frontend/outside-messages.mjs'),doc=new JSDOM('').window.document;
   let seed=7;const random=count=>{seed=seed*1103515245+12345&0x7fffffff;return (seed>>8)%count;};
   for(let round=0;round<600;round++){
-    const messages=doc.createElement('div'),saved=trackSaved(messages),own=new Map(),sent=new Map(),oldest=random(3)?0:random(4),items=[],shown=new Set(),covered=new Set();
+    const messages=doc.createElement('div'),saved=trackSaved(messages),own=new Map(),sent=new Map(),oldest=random(3)?0:random(4),items=[],shown=new Set(),covered=new Set(),added=[];
     const element=(data,name)=>{const node=doc.createElement('article');node.className='message';node.textContent=name;Object.assign(node.dataset,data);messages.append(node);return node;};
     element({},'hint');let mine=null;
     for(let i=0,count=random(9);i<count;i++){
       const item=row(i+1,random(2)?'user':'assistant',['Yes','No',''][random(3)],{timestamp:1000+(i>>1)}),kind=random(4);
       if(item.role==='user')mine=null;
       if(i<oldest){items.push(item);covered.add(item);continue;}// the reader can load it from the top
-      if(kind===0 && item.role==='user'){mine=element({historyRun:`r${i}`},`own ${i}`);own.set(item.id,mine);covered.add(item);}
-      else if(mine && item.role!=='user')covered.add(item);
+      if(kind===0 && item.role==='user'){item.content=`Own ${i}`;mine=element({historyRun:`r${i}`},`own ${i}`);own.set(item.id,mine);covered.add(item);}
+      else if(mine && item.role!=='user'){item.content=`Own answer ${i}`;covered.add(item);}
       else if(kind===1){saved.note(item);element({historyId:String(item.id)},`saved ${i}`);covered.add(item);if(random(2))item.id+=100;}
+      else added.push(item);
       items.push(item);
     }
     for(let i=random(3);i>0;i--)sent.set(element({},'sent'),1000+random(6));
     const find=item=>own.get(item.id) || null,linked=saved.meets(items,find) || saved.size()===0;
     if(!linked)continue;// the chat says so instead, as the test above shows
-    const known=new Set(items.filter(item=>saved.has(item)));
-    for(const {after,items:group} of saved.place(items,find,{oldest,sent}))for(const item of group){assert.ok(!shown.has(item) && !known.has(item),'once');assert.ok(after===null || after.parentElement===messages);shown.add(item);}
-    for(const item of items)assert.ok(shown.has(item) || known.has(item) || covered.has(item),`round ${round}: ${JSON.stringify(item)} of ${JSON.stringify(items)}`);
+    for(const {after,items:group} of saved.place(items,find,{oldest,sent}))for(const item of group){assert.ok(!shown.has(item),'once');assert.ok(after===null || after.parentElement===messages);shown.add(item);}
+    // Rows that are equal in everything stand for each other, so they are counted.
+    const counted=list=>[...list].map(item=>`${item.role}:${item.timestamp}:${item.content}`).sort();
+    assert.deepEqual(counted(shown),counted(added),`round ${round}: ${JSON.stringify(items)}`);
   }
 });
 test('messages that cannot be drawn leave the notice, never a silent gap',async()=>{
