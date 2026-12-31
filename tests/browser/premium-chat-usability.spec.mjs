@@ -150,7 +150,10 @@ test('finishing never folds steps under a reader or moves one who is elsewhere',
     const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
     await page.locator('.live-message').waitFor();await steps(emit);await page.waitForTimeout(100);
     await wheel(place==='steps'?-400:-3000);
-    const watched=place==='steps'?page.locator('.live-message .activity-summary').nth(3):page.locator('.user-message').nth(1);
+    // Which earlier message is in view depends on how tall the ones around it are.
+    const seen=await page.locator('.user-message').evaluateAll(nodes=>nodes.findIndex(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.top>=b.top && a.bottom<=b.bottom;}));
+    const watched=place==='steps'?page.locator('.live-message .activity-summary').nth(3):page.locator('.user-message').nth(seen);
+    if(place==='above')assert.ok(seen>=0,'an earlier message is in view');
     assert.equal(await watched.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.bottom>b.top && a.top<b.bottom;}),true,'the reader is looking here');
     const before=await watched.evaluate(topOf);await emit('done',{status:'completed',output:'Done. '.repeat(200),updated_at:263});
     const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});await page.waitForTimeout(100);

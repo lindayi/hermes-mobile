@@ -229,6 +229,48 @@ test('a compression copy of a step is still recognised by all that the server re
     assert.deepEqual(h.texts(),['Saved question','Saved answer','Work','Done','Next']);assert.equal(h.doc.querySelectorAll('.messages .tool-preview').length,steps);assert.equal(h.doc.querySelector('.history-gap'),null);
   }finally{h.end();}
 });
+test('a turn that ran here is not shown again when its saved answer gets another ID',async()=>{
+  const h=await open({run:{id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1010}});try{
+    await h.emit('done',{status:'completed',output:'Answer here',updated_at:1015});h.server.run=null;
+    h.server.rows.push(row(10,'user','Ask here',{run_id:'r'}),row('journal:r:assistant','assistant','Answer here',{run_id:'r',source:'journal',timestamp:1015}));await h.check();
+    h.server.rows.splice(3,1,row(11,'assistant','Answer here',{timestamp:1014.5}));await h.check();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','Ask here','Answer here']);
+    h.server.rows.push(row(40,'assistant','A later notice'));await h.check();
+    assert.deepEqual(h.texts().slice(2),['Ask here','Answer here','A later notice'],'what came after the turn is still shown');
+  }finally{h.end();}
+});
+for(const status of ['completed','running'])test(`an earlier message that is accepted as ${status} after a newer one was sent still gets its whole turn`,async()=>{
+  const h=await open(),answers=[];try{
+    h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();
+    h.say('Second');await tick();assert.equal(answers.length,2);
+    answers[0]({id:'r1',status,...(status==='completed'?{output:'Answer one'}:{}),created_at:1010,updated_at:1012});await tick();
+    assert.deepEqual(h.texts().slice(2),status==='completed'?['First','Answer one','Second']:['First','Second'],'a finished answer shows at once, before the newer message');
+    answers[1]({id:'r2',status:'running',created_at:1020});await tick();
+    await h.emit('done',{status:'completed',output:'Answer two',updated_at:1025});
+    const turn=[row(10,'user','First',{run_id:'r1'}),row(11,'assistant','',{tool_calls:[{id:'c',function:{name:'terminal',arguments:'{}'}}]}),row(12,'tool','ok',{tool_call_id:'c',name:'terminal'}),row(13,'assistant','Answer one')];
+    h.server.rows.push(...turn,row(20,'user','Second',{run_id:'r2'}),row(24,'assistant','Answer two'));await h.focus();await h.focus();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','First','Answer one','Second','Answer two']);
+    assert.equal(h.doc.querySelectorAll('.messages .tool-preview').length,1,'with its steps');assert.equal(h.server.posts.length,2);
+  }finally{h.end();}
+});
+test('a reader below an uncertain message stays in place when history settles it',async()=>{
+  const now=Date.now()/1000,h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();
+    for(let i=0;i<20;i++)h.server.rows.push(row(3+i,i%2?'assistant':'user',`Outside ${i}`,{timestamp:now+60+i}));await h.check();
+    const size=h.size(800),own=h.win.Element.prototype.getBoundingClientRect,box=(top,height)=>({top,height,bottom:top+height});
+    h.win.Element.prototype.getBoundingClientRect=function(){
+      if(this===h.messages())return box(0,VIEW);
+      return this.matches('.messages > .message')?box([...h.messages().querySelectorAll('.message')].indexOf(this)*HEIGHT-size.top,HEIGHT):own.call(this);
+    };
+    h.win.Element.prototype.getClientRects=()=>[{}];
+    const first=[...h.messages().querySelectorAll('.message')].find(node=>node.getBoundingClientRect().bottom>0),top=first.getBoundingClientRect().top;assert.match(first.textContent,/Outside/);
+    h.server.rows.push(row(40,'user','Uncertain',{timestamp:now+100,run_id:'r',idempotency_key:h.server.posts[0].idempotency_key}));await h.check();
+    assert.equal(h.doc.querySelector('[data-send-state]'),null);assert.equal(h.texts().at(-1),'Uncertain');
+    assert.equal(first.getBoundingClientRect().top,top,'the line being read does not move');
+  }finally{h.end();}
+});
 test('messages join an empty chat around one whose sending is uncertain',async()=>{
   const now=Date.now()/1000,h=await open({rows:[]});try{
     h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();assert.ok(h.doc.querySelector('[data-send-state=uncertain]'));

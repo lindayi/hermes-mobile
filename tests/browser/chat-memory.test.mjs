@@ -125,6 +125,12 @@ test('signing out, an expired session, another account and deletion forget the v
     await opened(h);await h.leave();h.server.user='member';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);await h.ready();await h.leave();
     h.server.user='owner';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
   }finally{h.end();}
+  for(const left of [true,false]){
+    h=await app();try{ // another account that opens no chat, then the first one again
+      await opened(h);if(left)await h.leave();h.server.user='member';await h.app.start();await waitFor(()=>h.$('.session-row'));
+      h.server.user='owner';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
+    }finally{h.end();}
+  }
   h=await app();try{ // deletion forgets it when it starts, so a refused one is read afresh
     await opened(h);await h.leave();const remove=async()=>{h.button('Session actions: Synthetic chat').click();await tick();h.button('Delete session: Synthetic chat').click();await waitFor(()=>h.$('.dialog'));[...h.doc.querySelectorAll('.dialog button')].find(node=>node.textContent==='Delete session').click();await tick();await tick();};
     h.server.refuseDelete=true;await remove();await hidden(h);await h.ready();await h.leave();

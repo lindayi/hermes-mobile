@@ -1377,6 +1377,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const liveRun=run=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyRun===run.id);
     // Turns started from this chat. Their saved messages are already on screen.
     const ownRuns=new Map(),ran=(run,input)=>{if(run?.id && !ownRuns.has(run.id))ownRuns.set(run.id,{input:input ?? '',created_at:run.created_at});};
+    // Accepted messages whose turn was not followed here, because a newer one was sent.
+    // Their answer shows at once if it is there. History brings the whole turn.
+    const behind=new Map();
+    const showBehind=(run,node)=>{
+      const answer=run.status==='completed' && typeof run.output==='string' && run.output.trim()
+        ?renderMessage({role:'assistant',content:run.output,timestamp:run.updated_at,run_id:run.id,session_id:session.id}):null;
+      behind.set(run.id,{node,answer});if(!answer)return;
+      let end=node;while(end.nextElementSibling?.matches('.process-history'))end=end.nextElementSibling;
+      keepPlace(messages,()=>{end.after(answer);folds.refresh();});
+    };
     // The copy on screen becomes the saved message, unless history already has it.
     const settleSent=(attempt,run)=>{
       ran(run,attempt.input);
@@ -1419,7 +1429,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(draftSent)textarea.value='';
         const node=settleSent(attempt,run);if(!node)return;
         const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4);
-        if(!later && !liveRun(run) && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
+        if(liveRun(run))return;
+        if(!later && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
+        else showBehind(run,node);
       }};
     const approvalNotice=h('div',{class:'approval-notice',role:'status','aria-live':'polite',hidden:true});
     const approvalCards=new Map(),approvalItems=new Map(),approvalFinals=new Map(),approvalCardViews=new Map(),approvalActionStates=new Map(),approvalDetailReads=new Map(),
@@ -2915,12 +2927,28 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(item.run_id){const node=last(item.run_id);if(node && ownRuns.has(item.run_id))ownRuns.get(item.run_id).saved=item.id;return node;}
       for(const [id,run] of ownRuns){
         if(run.saved!==undefined && run.saved!==item.id || run.input.trim()!==String(item.content).trim())continue;
-        const node=last(id),ended=Number(node?.querySelector(':scope > .message-body')?.dataset.historyTime);
+        const node=last(id),ended=node?turnEnd(node):NaN;
         if(!node || item.timestamp<run.created_at-5 || item.timestamp>ended+5)continue;
         run.saved=item.id;return node;
       }
       return null;
     };
+    // The question of such a turn stands only for itself, so the rest of the turn counts as new.
+    const joinBehind=items=>{
+      const asks=item=>item.role==='user' && item.kind!=='guidance';
+      for(const [at,item] of items.entries()){
+        if(!behind.size)return;
+        if(!asks(item))continue;
+        if(!saved.hasId(item.id))ownTurn(item);
+        const id=[...behind.keys()].find(id=>ownRuns.get(id)?.saved===item.id);if(id===undefined)continue;
+        const {node,answer}=behind.get(id),next=items.findIndex((other,i)=>i>at && asks(other)),turn=items.slice(at+1,next<0?items.length:next);
+        node.dataset.historyId=String(item.id);saved.note(item);
+        // The answer shown early stays until history has it.
+        if(answer && !turn.some(other=>other.role==='assistant' && other.channel!=='commentary' && !other.tool_calls?.length))continue;
+        answer?.remove();behind.delete(id);
+      }
+    };
+    const turnEnd=node=>Number(node.querySelector(':scope > .message-body')?.dataset.historyTime);
     const unfinished=()=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyFinal!=='true')
       || [...sentMessages.values()].some(node=>node.dataset.sendState==='sending');
     const addNew=groups=>{
@@ -2958,10 +2986,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const missed=()=>{gap=true;keepPlace(messages,()=>messages.append(notice('history-gap','More new messages arrived than can be added here.','Reopen chat to see them',()=>openSession(session))));};
       if(far || saved.size() && items.length && !saved.meets(items,ownTurn)){missed();return;}
       try{
-        settleSavedSend(items);
-        const sent=new Map([...sentMessages.values()].map(node=>[node,node.sentAt]));
-        const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent});
-        if(groups.length)keepPlace(messages,()=>addNew(groups));
+        // Settled copies above the reader go away here too, so the place is held around all of it.
+        keepPlace(messages,()=>{
+          settleSavedSend(items);joinBehind(items);
+          const sent=new Map([...sentMessages.values()].map(node=>[node,node.sentAt]));
+          const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent,ends:turnEnd});
+          if(groups.length)addNew(groups);
+        });
       }catch(error){missed();throw error;}
     };
     connection.messages(addOutside);showContinued(result.continued_in);
@@ -3856,7 +3887,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(destroyed || version!==routeVersion)return;
       await preparePresenceIdentity(data,()=>!destroyed && version===routeVersion);
       if(destroyed || version!==routeVersion)return;
-      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();draftOf.clear();attempts.clear();clearSends();}
+      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;memory.clear();drafts.clear();draftOf.clear();attempts.clear();clearSends();}
       state.user=data.user;shell();renewPush();
       const params=new URL(win.location.href).searchParams;
       const notification=params.get('notification') || params.get('inbox');

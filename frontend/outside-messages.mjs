@@ -43,10 +43,11 @@ export function trackSaved(messages) {
     // `own` gives the element of a turn this chat ran itself, which stands for all its messages.
     // `first` is the position of these messages in the saved history and `oldest` that of
     // the oldest one on screen. `sent` has the messages without an outcome and their times.
+    // `ends` gives the time an own turn ended.
     // Every message is known, part of an own turn, older than the screen, or in a group.
-    place(items,own,{first=0,oldest=0,sent=new Map()}={}) {
+    place(items,own,{first=0,oldest=0,sent=new Map(),ends=()=>NaN}={}) {
       const found=match(items),places=new Map(),groups=[],kids=[...messages.children].filter(node=>!node.matches('.empty'));
-      let slot=null,mine=null,met=false,position=first,early=[];
+      let slot=null,mine=null,past=null,met=false,position=first,early=[];
       for(const node of messages.querySelectorAll('[data-history-id]'))places.set(node.dataset.historyId,top(node));
       const anchored=node=>node.dataset.historyId || node.dataset.historyRun;
       // History says nothing about an uncertain message, so there the time decides. A turn stays together.
@@ -61,14 +62,17 @@ export function trackSaved(messages) {
       for(const item of items){
         const at=position;if(item.kind!=='guidance')position++;// guidance is not counted by the server
         // Later work of a subagent starts from its result, not from a user message.
-        if(starts(item))mine=found.has(item)?null:own(item);else if(item.kind==='delegation')mine=null;
-        if(mine || found.has(item)){
+        if(starts(item)){mine=found.has(item)?null:own(item);past=stand.get(found.get(item)) || null;}else if(item.kind==='delegation')mine=past=null;
+        // An own turn matched before still stands for what was saved in its time, such as
+        // its answer under a new ID. Anything after its end is new.
+        const turn=mine || (!found.has(item) && past && item.timestamp<=ends(past)+5?past:null);
+        if(turn || found.has(item)){
           met=true;const id=found.get(item) ?? String(item.id);
           if(found.has(item)){if(item.id!=null)known.set(String(item.id),id);}else note(item);
-          if(mine)stand.set(id,mine);
+          if(turn)stand.set(id,turn);
           const node=stand.get(id) || places.get(id),index=kids.indexOf(node);if(index<0)continue;
           // An own turn is named by its end, so go back to its question.
-          const asked=mine?kids.slice(0,index+1).findLastIndex(kid=>kid.dataset.turnStart==='true'):-1;
+          const asked=turn?kids.slice(0,index+1).findLastIndex(kid=>kid.dataset.turnStart==='true'):-1;
           lead(asked<0?index:asked);slot=index+1;
         }else if(slot!==null){if(starts(item))pass(item);put(item);}
         else if(met || at>=oldest)early.push(item);
