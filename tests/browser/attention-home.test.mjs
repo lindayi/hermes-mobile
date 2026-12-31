@@ -14,6 +14,9 @@ const row=(id,run_status,extra={})=>({id,title:`Title ${id}`,source:'api_server'
 async function open({approvals=[approval()],items=[row('s','waiting_for_approval'),row('t','completed')],decide=()=>({status:'resolved'})}={}) {
   const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,polls=[],server={approvals,items,decide,decisions:[],verified:0,verify:null};
   win.EventSource=class {addEventListener(){}close(){}};
+  // Which commands are still being measured.
+  const observers=[];win.ResizeObserver=class {constructor(){this.nodes=new Set();observers.push(this);}observe(node){this.nodes.add(node);}unobserve(node){this.nodes.delete(node);}disconnect(){this.nodes.clear();}};
+  const measured=()=>observers.flatMap(item=>[...item.nodes]).filter(node=>node.matches('.review-payload'));
   const timeout=win.setTimeout.bind(win);win.setTimeout=(fn,ms,...rest)=>ms===5000?(polls.push(fn),0):timeout(fn,ms,...rest);
   const bytes=()=>new Uint8Array([1]).buffer;win.PublicKeyCredential=class {};
   Object.defineProperty(win.navigator,'credentials',{configurable:true,value:{get:async()=>{await server.verify;server.verified++;return {id:'x',type:'public-key',rawId:bytes(),response:{clientDataJSON:bytes(),authenticatorData:bytes(),signature:bytes()},getClientExtensionResults:()=>({})};}}});
@@ -21,6 +24,7 @@ async function open({approvals=[approval()],items=[row('s','waiting_for_approval
     if(path==='/auth/me')return {user:{id:'owner',status:'ready'}};
     if(path==='/auth/verify/options')return {challenge_id:'c',options:{challenge:'AQ'}};
     if(path==='/auth/verify/finish')return {verified:true};
+    if(path.startsWith('/sessions?') && server.list)return server.list(path);
     if(path.startsWith('/sessions?'))return {items:server.items,total:server.items.length,deletion_available:true};
     if(path.endsWith('/decision')){server.decisions.push([path,options.body.decision]);return server.decide();}
     if(path==='/approvals')return {items:server.approvals};
@@ -30,7 +34,7 @@ async function open({approvals=[approval()],items=[row('s','waiting_for_approval
   }},win);
   await waitFor(()=>doc.querySelector('.session-row'),'list opens');if(approvals.length)await waitFor(()=>doc.querySelector('[data-approval-id]'),'card shows');
   const named=(name,from=doc)=>[...from.querySelectorAll('button')].find(node=>(node.getAttribute('aria-label') || node.textContent)===name && !node.closest('[hidden]'));
-  return {doc,win,server,named,card:()=>doc.querySelector('[data-approval-id="a"]'),row:id=>doc.querySelector(`.session-row[aria-label="Title ${id}"]`),
+  return {doc,win,server,named,measured,card:()=>doc.querySelector('[data-approval-id="a"]'),row:id=>doc.querySelector(`.session-row[aria-label="Title ${id}"]`),
     async poll(){const next=polls.splice(0);assert.equal(next.length,1,'one timer at a time');next[0]();await tick();await tick();},end(){app.destroy();win.close();}};
 }
 
@@ -96,5 +100,35 @@ test('a sign-in that ended is noticed when jobs are tried again',async()=>{
     h.named('Scheduled').click();await waitFor(()=>h.named('Try again'),'jobs can be tried again');
     h.server.jobs=()=>Promise.reject(Object.assign(new Error('Signed out'),{status:401}));
     h.named('Try again').click();await waitFor(()=>!h.named('Scheduled'),'the signed-in screen goes');assert.match(h.doc.body.textContent,/session expired/i);
+  }finally{h.end();}
+});
+
+test('an update that began during a filter change never replaces its results',async()=>{
+  const h=await open({approvals:[]}),asked=[];try{
+    h.server.list=path=>new Promise(resolve=>asked.push({path,answer:items=>resolve({items,total:items.length,deletion_available:true})}));
+    h.named('Filter sessions').click();h.named('All').click();await tick();assert.match(asked[0].path,/kind=all/);
+    await h.poll();asked[0].answer([row('fresh','completed')]);await tick();await tick();assert.ok(h.row('fresh'));
+    asked[1]?.answer([row('stale','completed')]);await tick();await tick();
+    assert.ok(h.row('fresh'),'the filtered results stay');assert.equal(h.row('stale'),null);
+  }finally{h.end();}
+});
+test('an update keeps focus on the same control of a row',async()=>{
+  const h=await open({approvals:[],items:[row('s','running'),row('t','completed')]});try{
+    h.named('Session actions: Title t').focus();h.server.items=[row('s','completed'),row('t','completed')];await h.poll();
+    assert.equal(h.doc.activeElement,h.named('Session actions: Title t'));
+  }finally{h.end();}
+});
+test('a screen reader hears the state of each row as well as its actions',async()=>{
+  const h=await open({approvals:[],items:[row('s','running'),row('t','failed')]});try{
+    const about=id=>h.row(id).getAttribute('aria-describedby').split(' ').map(part=>h.doc.getElementById(part).textContent).join(' ');
+    assert.match(about('s'),/Working/);assert.match(about('t'),/Failed/);for(const id of ['s','t'])assert.match(about(id),/Swipe left/);
+  }finally{h.end();}
+});
+test('a command that is gone is no longer measured',async()=>{
+  const h=await open();try{
+    assert.equal(h.measured().length,1);h.server.approvals=[approval({command:'rm -r ./other'})];h.server.items=[row('s','waiting_for_approval',{title:'Renamed'}),row('t','completed')];
+    await h.poll();await waitFor(()=>/other/.test(h.card()?.textContent),'the changed request shows');
+    assert.deepEqual(h.measured().map(node=>node.textContent),['rm -r ./other']);
+    h.named('Scheduled').click();await waitFor(()=>!h.card(),'the list goes');assert.deepEqual(h.measured(),[]);
   }finally{h.end();}
 });

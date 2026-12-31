@@ -114,6 +114,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
   };
   function leaveConversation(){
+    dropCommands();
     keepView?.();keepView=null;
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
     currentModelSync=null;currentSends=null;openingSession=null;closeEditor?.(false);reader?.close(false);closeDetails?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
@@ -677,7 +678,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const expired=item=>Number.isFinite(item.expires_at) && item.expires_at*1000<=Date.now();
     const recordKey=item=>approvalDecisionKey(owner,item.session_id,item),recordOf=item=>approvalDecisionStates.get(recordKey(item));
     let sequence=0;
-    const drop=key=>{const entry=cards.get(key);if(!entry)return;win.clearTimeout(entry.timer);cards.delete(key);entry.card.remove();if(reader?.key===key)reader.close();};
+    const drop=key=>{const entry=cards.get(key);if(!entry)return;win.clearTimeout(entry.timer);cards.delete(key);dropCommand(entry.pre);entry.card.remove();if(reader?.key===key)reader.close();};
     const settle=()=>{element.hidden=!cards.size;changed(new Set([...cards.values()].filter(entry=>entry.phase!=='ended').map(entry=>entry.item.session_id)));};
     function draw(entry) {
       const record=recordOf(entry.item),phase=record?.state.uncertain?'unknown':record?.needsFreshAuthority?'checking':record?.state.pending?'busy':expired(entry.item)?'ended':'pending';
@@ -727,6 +728,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const pre=h('pre',{class:'review-payload',role:'region',tabindex:'0','aria-label':'Approval action details'},command);
       entry.actions=h('div',{class:'actions'},approveControl(pre,command,()=>void decide(entry,'once'),()=>openReader({key,item,command,approve:()=>void decide(entry,'once'),deny:()=>void decide(entry,'deny')})),
         button('Deny',()=>void decide(entry,'deny'),'secondary'));
+      entry.pre=pre;
       // After the limit, the request can only be asked for again. The words join the draft and nothing is sent.
       entry.again=h('div',{class:'actions',hidden:true},button('Ask again',()=>{
         if(!current() || cards.get(key)!==entry)return;
@@ -788,17 +790,18 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // An update never takes a tap, an open row or a dialog away from the reader.
     const inUse=()=>pressing || doc.hidden || Boolean(list.querySelector('.actions-open,.swipe-dragging') || root.querySelector('[role=dialog]'));
     async function poll(now=false) {
-      if(!current() || polling || !committed || !now && inUse())return;
+      // A search, filter or page change brings its own results.
+      if(!current() || polling || !committed || results.getAttribute('aria-busy')==='true' || !now && inUse())return;
       const revision=requestVersion,at=committed;polling=true;
       try{
         const result=await api.request(`/sessions?limit=30&offset=${at.offset}&q=${encodeURIComponent(at.query)}&kind=${at.kind}`);
-        if(!current() || revision!==requestVersion || inUse())return;
+        if(!current() || revision!==requestVersion || at!==committed || inUse())return;
         if(signatureOf(result)===shownAs){if((result.items || []).some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(result.items.map(session=>[session.id,session.title])));return;}
-        const focused=list.contains(doc.activeElement)?doc.activeElement.closest('.session-entry,.session-row'):null,id=focused && (focused.dataset.sessionId || focused.querySelector('.session-row')?.dataset.sessionId);
+        const held=list.contains(doc.activeElement)?doc.activeElement:null,part=['.session-actions','.session-delete'].find(name=>held?.matches(name)),focused=held?.closest('.session-entry,.session-row'),id=focused && (focused.dataset.sessionId || focused.querySelector('.session-row')?.dataset.sessionId);
         const view=content.getBoundingClientRect(),find=wanted=>[...list.querySelectorAll('.session-row')].find(row=>row.dataset.sessionId===wanted);
         const anchor=content.scrollTop>0?[...list.querySelectorAll('.session-row')].find(row=>{const box=row.getBoundingClientRect();return box.height && box.bottom>view.top;}):null,top=anchor?.getBoundingClientRect().top;
         renderRows(result);updatePendingDeletions();count.textContent=`${result.total ?? result.items?.length ?? 0} sessions`;next.disabled=at.offset+30>=(result.total ?? 0);
-        if(id)find(id)?.focus({preventScroll:true});
+        if(id){const again=find(id),same=part && again?.closest('.session-entry')?.querySelector(part);(same && !same.disabled?same:again)?.focus({preventScroll:true});}
         const moved=anchor && find(anchor.dataset.sessionId);if(moved)content.scrollTop+=moved.getBoundingClientRect().top-top;
       }catch(error){if(current() && error.status===401)expiredSession();}
       finally{polling=false;}
@@ -872,22 +875,24 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     function renderRows(result) {
     swipe?.destroy();swipe=createSessionSwipe(doc,win);
     const visibleItems=(result.items || []).filter(session=>deletions.get(deletionKey(owner,session.id))!=='deleted');
-    const entries=visibleItems.map(session => {
+    const entries=visibleItems.map((session,index) => {
       const rowRevision=requestVersion;
       const rowCurrent=()=>current() && rowRevision===requestVersion && control.isConnected;
       const control = button('',()=>{if(current() && control.isConnected)void action(null,()=>openSession(session));},'session-row',{'aria-label':session.title || 'Untitled session','data-session-id':session.id});
       const status=typeof session.run_status==='string'?session.run_status:'unknown',line=sessionLine(session);
-      const words=h('span',{class:'session-meta','data-state':line.state},
+      const words=h('span',{id:`session-state-${index}`,class:'session-meta','data-state':line.state},
         line.state==='working'?h('span',{class:'session-run-status','data-state':status,'aria-hidden':'true'},statusSymbol(status==='queued'?'queued':'running')):null,
         line.lead?h('span',{class:'session-lead'},line.lead):null,...line.rest.flatMap((text,i)=>[i || line.lead?' · ':null,h('span',{},text)]));
       control.append(h('span',{class:'session-info'},h('strong',{},session.title || 'Untitled session'),words));
+      // The name of the button is the title only, so its state is the description.
+      control.setAttribute('aria-describedby',words.id);
       if(line.state==='unread')control.dataset.unread='true';
       if(result.deletion_available!==true)return control;
       const runBusy=['queued','running','waiting_for_approval','waiting_for_clarification','stopping'].includes(status) || status==='unknown' && Boolean(session.run?.id);
       const deletionBusy=deletions.has(deletionKey(state.user?.id,session.id)) || runBusy;
       const remove=button('Delete',e=>{const target=e.currentTarget;void action(target,()=>deleteSession(session,version,rowCurrent)).finally(()=>{if(version===routeVersion && target.isConnected && doc.activeElement===doc.body)target.focus();});},'session-delete',{'aria-label':`Delete session: ${session.title || 'Untitled session'}`,'data-delete-id':session.id,title:deletionBusy?'Finish or resolve this run or deletion before deleting':'Delete session',disabled:deletionBusy,hidden:true});
       remove.dataset.runBusy=String(runBusy);remove.dataset.locked=String(deletionBusy);
-      control.setAttribute('aria-describedby','session-action-help');
+      control.setAttribute('aria-describedby',`${words.id} session-action-help`);
       const actions=button('⋯',null,'quiet icon-button session-actions',{'aria-label':`Session actions: ${session.title || 'Untitled session'}`,title:'Session actions','aria-expanded':'false'});
       const entry=h('div',{class:'session-entry'},control,actions,remove);
       swipe.attach(entry,control,remove,actions);return entry;
@@ -2037,7 +2042,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           decisions.append(approve,deny);
         }else fitCommand(command,commandText);
         view={item,heading,title,command,target,error,itemError,expires,detailsUnavailable,decisions,approve,deny,canDecide,decide,ended,askAgain};
-        approvalCardViews.set(key,view);
+        dropCommand(approvalCardViews.get(key)?.command);approvalCardViews.set(key,view);
         card.replaceChildren(heading,expires,title,why,command,target,error,itemError,detailsUnavailable,ended,decisions);
       }
       const labels={pending:'Approval required',expired:'Expired',resolved:'Resolved',
@@ -3920,6 +3925,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     fitFrame ||= win.requestAnimationFrame(()=>{fitFrame=0;const nodes=[...resizedCommands].filter(pre=>pre.isConnected);resizedCommands.clear();fitCommands(nodes);});
   }):null;
   function fitCommand(pre,text,show) {commandViews.set(pre,{text,show});fitCommands([pre]);commandSizes?.observe(pre);}
+  function dropCommand(pre) {if(pre){commandSizes?.unobserve(pre);resizedCommands.delete(pre);}}
+  function dropCommands() {commandSizes?.disconnect();resizedCommands.clear();}
   function approveControl(pre,text,approve,review) {
     const control=button('Approve once',()=>{
       // Measured again on the press, so a label that is out of date never approves hidden text.

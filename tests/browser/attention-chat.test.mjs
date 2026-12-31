@@ -15,6 +15,9 @@ const waiting={items:[],offset:0,total:0,run:{id:'r',session_id:'s',status:'wait
 async function open({approvals=[],snapshot={items:[],run:null,last_run:null},enter=true,send=null}={}) {
   const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,calls=[];
   win.EventSource=class {addEventListener(){}close(){}};
+  // Which commands are still being measured.
+  const observers=[];win.ResizeObserver=class {constructor(){this.nodes=new Set();observers.push(this);}observe(node){this.nodes.add(node);}unobserve(node){this.nodes.delete(node);}disconnect(){this.nodes.clear();}};
+  const measured=()=>observers.flatMap(item=>[...item.nodes]).filter(node=>node.matches('.review-payload'));
   const app=await mountApp(doc,{clear(){},async request(path,options={}){
     calls.push([options.method || 'GET',path]);
     if(path==='/auth/me')return {user:{id:'owner',status:'ready'}};
@@ -29,7 +32,7 @@ async function open({approvals=[],snapshot={items:[],run:null,last_run:null},ent
   await waitFor(()=>doc.querySelector('.session-row'),'list opens');
   if(enter){doc.querySelector('.session-row').click();await waitFor(()=>doc.querySelector('.composer'),'chat opens');await tick();await tick();}
   const named=(name,from=doc)=>[...from.querySelectorAll('button')].find(node=>(node.getAttribute('aria-label') || node.textContent)===name && !node.closest('[hidden]'));
-  return {doc,win,calls,named,card:()=>doc.querySelector('[data-approval-id="a"]'),posts:()=>calls.filter(([method,path])=>method==='POST' && path!=='/push/presence'),end(){app.destroy();win.close();}};
+  return {doc,win,calls,named,measured,card:()=>doc.querySelector('[data-approval-id="a"]'),posts:()=>calls.filter(([method,path])=>method==='POST' && path!=='/push/presence'),end(){app.destroy();win.close();}};
 }
 
 test('a short approval says what it does, why, and how long is left',async()=>{
@@ -122,5 +125,13 @@ test('the time left comes back when the passkey check is cancelled',async()=>{
     await waitFor(h.card,'card shows');assert.match(h.card().textContent,/\d:\d\d left/);
     h.named('Approve once',h.card()).click();await waitFor(()=>h.named('Approve once',h.card())?.disabled===false && h.card().querySelector('[role=alert]').textContent,'the check ends');
     assert.match(h.card().textContent,/\d:\d\d left/);assert.deepEqual(h.posts().filter(([,path])=>path.endsWith('/decision')),[]);
+  }finally{h.end();}
+});
+
+test('a request that changes in the chat leaves one command to measure, and leaving the chat leaves none',async()=>{
+  const approvals=[approval()],h=await open({approvals,snapshot:waiting});try{
+    await waitFor(h.card,'card shows');approvals[0]=approval({command:'rm -r ./other'});h.win.dispatchEvent(new h.win.Event('focus'));
+    await waitFor(()=>/other/.test(h.card()?.textContent),'the changed request shows');assert.deepEqual(h.measured().map(node=>node.textContent),['rm -r ./other']);
+    h.named('Back to chats').click();await waitFor(()=>h.doc.querySelector('.session-row'),'list opens');assert.ok(h.measured().every(node=>node.isConnected),'nothing from the chat is kept');
   }finally{h.end();}
 });
