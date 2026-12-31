@@ -308,11 +308,13 @@ test('photo picker icon stays accessible and removal retries only the remaining 
      assert.equal(await text.inputValue(),'New text','restore preserves the draft');
      assert.equal(await page.getByRole('combobox',{name:'Model'}).isDisabled(),false,'restore must unlock a proven undispatched attempt');
      assert.equal(await page.evaluate(()=>sessionStorage.getItem('hermes:photo-owner:attempt:photo-session')),null,'the lost file batch must not retain its run key');
-     assert.equal(await page.locator('.photo-preview').count(),0);
-     await page.getByText(/Photos could not be restored.*select them again/i).waitFor();
+     // The files survive in memory while the page stays loaded, but not a reload.
+     const kept=scenario==='restore navigation';
+     assert.equal(await page.locator('.photo-preview').count(),kept?1:0);
+     await page.getByText(kept?/was not sent.*text and photos are ready to send again/i:/Photos could not be restored.*select them again/i).waitFor();
      assert.equal(runs.length,0,'restoring must not submit a text-only replacement');
      await page.getByRole('combobox',{name:'Model'}).selectOption('1');
-     await page.locator('input[type=file]').setInputFiles({name:'reselected.png',mimeType:'image/png',buffer:bytes});
+     if(!kept)await page.locator('input[type=file]').setInputFiles({name:'reselected.png',mimeType:'image/png',buffer:bytes});
      await page.getByRole('button',{name:'Send message'}).click();
      await page.waitForFunction(()=>document.querySelector('.photo-status')?.hidden===true);
      finishOriginalUpload();

@@ -1366,9 +1366,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         sentMessages.set(attempt.idempotency_key,node);
       }
       emptyChat=messages.querySelector('.empty') || emptyChat;emptyChat?.remove();
-      if(node!==messages.lastElementChild)messages.append(node);
-      sendState(record);
+      // A retry is the same message, so it keeps its place.
+      if(node.parentElement!==messages)messages.append(node);
+      sendState(record);return node;
     };
+    // Messages from elsewhere can have arrived below one whose sending was uncertain.
+    const overtaken=node=>{const all=[...messages.children];return all.slice(all.indexOf(node)+1).some(other=>other.matches('.message,[data-history-id]'));};
+    const withReminders=node=>{const own=[node];while(own.at(-1).nextElementSibling?.matches('.process-history'))own.push(own.at(-1).nextElementSibling);return own;};
     const withdrawSent=sendKey=>{
       sentMessages.get(sendKey)?.remove();sentMessages.delete(sendKey);
       if(emptyChat && !messages.querySelector('.message,details,.card'))messages.append(emptyChat);
@@ -1382,10 +1386,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const behind=new Map();
     const showBehind=(run,node)=>{
       const answer=run.status==='completed' && typeof run.output==='string' && run.output.trim()
-        ?renderMessage({role:'assistant',content:run.output,timestamp:run.updated_at,run_id:run.id,session_id:session.id}):null;
+        ?renderMessage({id:`journal:${run.id}:assistant`,role:'assistant',content:run.output,timestamp:run.updated_at,run_id:run.id,session_id:session.id}):null;
       behind.set(run.id,{node,answer});if(!answer)return;
-      let end=node;while(end.nextElementSibling?.matches('.process-history'))end=end.nextElementSibling;
-      keepPlace(messages,()=>{end.after(answer);folds.refresh();});
+      keepPlace(messages,()=>{withReminders(node).at(-1).after(answer);folds.refresh();});markSeen(run,version);
     };
     // The copy on screen becomes the saved message, unless history already has it.
     const settleSent=(attempt,run)=>{
@@ -2500,12 +2503,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(sendKey && (accepted?.idempotency_key===sendKey || savedSend(sendKey,result.items)))forgetSend(sendKey);
     pending=attempts.get(session.id);
     if(pending?.upload_pending===true && !Array.isArray(pending.attachment_ids)){
-      const raw=sends.get(pending.idempotency_key)?.raw ?? (pending.input===photoPrompt?'':pending.input);
-      // Files do not survive composer teardown; only this marker proves no run dispatch.
+      const record=sends.get(pending.idempotency_key),raw=record?.raw ?? (pending.input===photoPrompt?'':pending.input);
+      // This marker proves that no run was dispatched. The files are still here unless the
+      // page was loaded again. They come back as new entries, which the old upload cannot touch.
+      const files=record?.photos.length && record.photos.every(photo=>photo.file)?record.photos.map(photo=>photo.file):[];
+      selectedPhotos.push(...files.map(file=>({file,previewUrl:previewOf(file),uploadKey:win.crypto.randomUUID(),metadata:null})));
       endSend(pending.idempotency_key);clearAttempt(session.id,pending.idempotency_key);restoreText(raw);
       pending=null;
       photoStatus.hidden=false;
-      photoStatus.textContent='Photos could not be restored. Your draft is retained; select them again before sending.';
+      photoStatus.textContent=files.length?'The message was not sent, because the chat was closed during the photo upload. Your text and photos are ready to send again.'
+        :'Photos could not be restored. Your draft is retained; select them again before sending.';
     }
     // After a reload only the journal knows the message, and nobody waits for its answer.
     if(pending?.idempotency_key && pending.input && !sends.has(pending.idempotency_key)){
@@ -2655,8 +2662,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(own.raw.trim())setDraft(session.id,unsentText(own.raw,typed));
         if(own.photos.length){for(const photo of own.photos)dropPreview(photo);own.state='returned';sends.set(sendKey,own);}
       };
-      showSent(record);
-      messages.scrollTop=messages.scrollHeight;
+      if(!overtaken(showSent(record)))messages.scrollTop=messages.scrollHeight;
       composerAction.set('sending');connection.run('sending');const token=connection.token();
       let run,runDispatched=false;try{
         for(let index=0;index<submittedPhotos.length;index++){
@@ -2714,6 +2720,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       loadTelemetry();
       // Saved history already shows this run and its answer.
       if(!settled && (savedRun(run) || liveRun(run))){if(finalStates.has(run.status))storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;}
+      if(settled && overtaken(settled)){
+        // It had already run, so its answer belongs where it stands. A turn that starts now goes to the end.
+        if(run.status==='completed' && typeof run.output==='string' && run.output.trim()){
+          showBehind(run,settled);storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;
+        }
+        keepPlace(messages,()=>messages.append(...withReminders(settled)));approvalHistoryAnchors=null;
+      }
       await trackRun({...run,session_id:session.id},messages,composerAction);
     }
     const expand=button(icon('expand'),()=>{

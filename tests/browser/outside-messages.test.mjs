@@ -271,6 +271,33 @@ test('a reader below an uncertain message stays in place when history settles it
     assert.equal(first.getBoundingClientRect().top,top,'the line being read does not move');
   }finally{h.end();}
 });
+for(const outcome of ['fails again','starts now','had already run'])test(`a retry that ${outcome} keeps the chat in order`,async()=>{
+  const now=Date.now()/1000,h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();
+    const later=[row(5,'user','After',{timestamp:now+60}),row(6,'assistant','Reply after',{timestamp:now+61})];h.server.rows.push(...later);await h.check();
+    assert.deepEqual(h.texts().slice(2),['Uncertain','After','Reply after']);
+    if(outcome!=='fails again')h.server.reply=async body=>({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,id:'r',
+      ...(outcome==='starts now'?{status:'running',created_at:now+100}:{status:'completed',output:'Its answer',created_at:now,updated_at:now+5})});
+    h.doc.querySelector('[aria-label="Retry this message"]').click();await tick();await tick();
+    const [one,two]=h.server.posts;assert.equal(h.server.posts.length,2);assert.equal(one.idempotency_key,two.idempotency_key);
+    if(outcome==='fails again'){assert.deepEqual(h.texts().slice(2),['Uncertain','After','Reply after']);assert.ok(h.doc.querySelector('[data-send-state=uncertain]'));return;}
+    const turn=time=>[row(7,'user','Uncertain',{timestamp:time,run_id:'r',idempotency_key:one.idempotency_key}),row(8,'assistant','Its answer',{timestamp:time+5})];
+    if(outcome==='starts now'){await h.emit('done',{status:'completed',output:'Its answer',updated_at:now+105});h.server.rows.push(...turn(now+100));}
+    else h.server.rows.splice(2,0,...turn(now));
+    const order=outcome==='starts now'?['After','Reply after','Uncertain','Its answer']:['Uncertain','Its answer','After','Reply after'];
+    assert.deepEqual(h.texts().slice(2),order,'the answer is next to its question');await h.focus();await h.focus();assert.deepEqual(h.texts().slice(2),order);
+    assert.equal(h.doc.querySelector('[data-send-state]'),null);assert.equal(h.doc.querySelector('.send').disabled,false);
+  }finally{h.end();}
+});
+test('an answer that is shown before history has it shows its pictures too',async()=>{
+  const h=await open(),answers=[];try{
+    h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));
+    h.say('First');await tick();[...h.doc.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')==='Chats' || node.textContent.trim()==='Chats').click();await tick();
+    h.doc.querySelector('.session-row').click();await waitFor(()=>h.doc.querySelector('.messages:not(.saved-view)'));await tick();h.say('Second');await tick();
+    answers[0]({id:'r1',status:'completed',output:'Here: MEDIA:/tmp/chart.png',created_at:1010,updated_at:1012});await tick();
+    assert.match(decodeURIComponent(h.doc.querySelector('.messages .model-image img')?.getAttribute('src') || ''),/\/sessions\/s\/messages\/journal:r1:assistant\/images\/0$/);
+  }finally{h.end();}
+});
 test('messages join an empty chat around one whose sending is uncertain',async()=>{
   const now=Date.now()/1000,h=await open({rows:[]});try{
     h.server.reply=()=>Promise.reject(failure(502));h.say('Uncertain');await tick();assert.ok(h.doc.querySelector('[data-send-state=uncertain]'));

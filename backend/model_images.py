@@ -26,7 +26,7 @@ _KNOWN = '|'.join(_ENDINGS.split() + _ENDINGS.upper().split())
 _SPACE = r' \t\r\n\f\v\u00a0\u3000'
 MEDIA_REFERENCE = re.compile(
     r'MEDIA:[ \t]*(?:"(/[^"\r\n]+)"|' r"'(/[^'\r\n]+)'|" r'`(/[^`\r\n]+)`|'
-    r'''(/(?:(?!MEDIA:|[ \t]+/)[^\r\n"'`<>|]){0,4095}?\.(?:''' + _KNOWN + r'''))(?:(?=MEDIA:)|(?![A-Za-z0-9/-]|[._]+[A-Za-z0-9/-]))|'''
+    r'''(/(?:(?!MEDIA:|[ \t]/)[^\r\n"'`<>|]){0,4095}?\.(?:''' + _KNOWN + r'''))(?:(?=MEDIA:)|(?![A-Za-z0-9/-]|[._]+[A-Za-z0-9/-]))|'''
     r'''(/(?:(?!MEDIA:)[^"'`<>|''' + _SPACE + r'''])*(?!MEDIA:)[^"'`<>|.,;:!?)\]}*_''' + _SPACE + r''']))''')
 
 # Where Hermes keeps files it made or fetched, below one profile's own home.

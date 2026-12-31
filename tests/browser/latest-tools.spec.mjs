@@ -36,7 +36,7 @@ test('completed latest tools survive actual SQLite snapshot reentry with and wit
   const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});page.setDefaultTimeout(5000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
   for(const variant of ['overlay','history','history']){
-   mode=variant;await page.getByRole('button',{name:'Replay fixture',exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes',exact:true}).waitFor();
+   mode=variant;await page.getByRole('button',{name:'Replay fixture',exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes',exact:true}).waitFor();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});
    assert.equal(await page.locator('.tool-preview').count(),2,variant+' restores both actual journal tools once');
    assert.equal(await page.locator('.user-message').filter({hasText:'Completed fixture turn'}).count(),1);
    assert.equal(await page.getByText('Completed fixture answer',{exact:true}).count(),1);

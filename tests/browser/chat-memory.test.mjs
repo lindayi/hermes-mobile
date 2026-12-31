@@ -238,3 +238,13 @@ test('when only the read of the new messages fails, the status stays and the nex
     h.server.failPage=null;h.win.dispatchEvent(new h.win.Event('focus'));await waitFor(()=>/New elsewhere/.test(h.text()));assert.equal(status(),before);
   }finally{h.end();}
 });
+test('steps that were open stay open when compression gave their turn other IDs',async()=>{
+  const h=await app(),turn=(id,words,time)=>[{id,role:'user',content:words,timestamp:time},{id:id+1,role:'tool',name:'terminal',tool_call_id:`c${id}`,status:'success',content:'output',timestamp:time+2},{id:id+2,role:'assistant',content:`Done: ${words}`,timestamp:time+10}];
+  h.server.items.s=[...turn(1,'On WhatsApp',10),...turn(4,'Later there',40)];
+  try{
+    await h.open();await h.ready();const states=()=>[...h.doc.querySelectorAll('.turn-fold>button')].map(node=>node.getAttribute('aria-expanded'));
+    h.doc.querySelector('.turn-fold>button').click();assert.deepEqual(states(),['true','false']);await h.leave();
+    h.server.items.s=h.server.items.s.map(item=>({...item,id:item.id+100}));await h.open();await h.ready();
+    assert.deepEqual(states(),['true','false']);
+  }finally{h.end();}
+});
