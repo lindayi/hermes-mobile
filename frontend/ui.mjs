@@ -12,6 +12,7 @@ import {atBottom,keepPlace} from './reading-place.mjs';
 import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
+import {scheduleWords,sessionGroup,sessionLine} from './plain-words.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -217,7 +218,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -229,24 +230,43 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const empty = (title, text) => h('div',{class:'empty'},h('h2',{},title),text ? h('p',{class:'muted'},text) : null);
   function shell() {
     content = h('main',{id:'main',class:'content',tabindex:'-1'});
-    nav = h('nav',{'aria-label':'Main navigation',class:'bottom-nav'},...['chats','inbox','jobs','settings'].map(view => button(view[0].toUpperCase()+view.slice(1), () => navigate(view),'nav-item',{'data-view':view,'aria-label':view[0].toUpperCase()+view.slice(1)})));
-    for (const item of nav.children) item.prepend(h('span',{'aria-hidden':'true',class:'nav-icon'},icon(item.dataset.view)));
+    nav = h('nav',{'aria-label':'Main navigation',class:'bottom-nav'},
+      ...Object.entries({chats:'Sessions',scheduled:'Scheduled'}).map(([view,label])=>button(label,()=>navigate(view),'nav-item',{'data-view':view})),
+      button([icon('newchat'),h('span',{},'New chat')],e=>action(e.currentTarget,async()=>{
+        const version=routeVersion,session=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});
+        if(!destroyed && version===routeVersion)await openSession(session);
+      }),'primary nav-new',{'aria-label':'New chat'}));
     root.replaceChildren(h('a',{class:'skip-link',href:'#main'},'Skip to content'),h('div',{class:'app-shell'},
       notice,content,nav));
   }
+  const markTab=view=>{for(const item of nav.querySelectorAll('[data-view]'))item.setAttribute('aria-current',item.dataset.view===view?'page':'false');};
+  // A chat has one history entry, so Back and the iPhone back swipe return to the
+  // list. The Back button keeps that entry for the next chat: undoing it here would
+  // finish later and could close a chat that was opened in the meantime.
+  let inChat=false,listTop=null;
+  const enterChat=id=>{
+    const entry={hermesChat:id},held=win.history.state && 'hermesChat' in win.history.state;
+    win.history[held?'replaceState':'pushState'](entry,'');inChat=true;
+  };
+  const onBack=()=>{if(destroyed || !inChat || !state.user || win.history.state?.hermesChat)return;inChat=false;void navigate('chats');};
+  win.addEventListener('popstate',onBack);
   async function navigate(view) {
+    const toJobs=view==='jobs';if(view==='inbox' || toJobs)view='scheduled';
+    if(inChat){inChat=false;win.history.replaceState({hermesChat:''},'');}
     disconnect();leaveConversation();
     content.classList.remove('conversation');
     if(state.user?.status !== 'ready') view='settings';
     state.view = view;
     const version = ++routeVersion;
     inform(state.user?.status !== 'ready' ? `Your profile is ${state.user.status}. Agent access is unavailable until setup is complete.` : '');
-    for (const item of nav.children) item.setAttribute('aria-current',item.dataset.view === view ? 'page' : 'false');
+    markTab(view);
     content.replaceChildren(h('p',{class:'loading',role:'status'},'Loading…'));
     try {
-      if (view === 'chats') await chats(version);
-      else if(view === 'inbox') await inbox(version);
-      else if(view === 'jobs') await jobs(version);
+      if (view === 'chats') {
+        await chats(version);
+        if(version===routeVersion && listTop!==null){content.scrollTop=listTop;listTop=null;}
+      }
+      else if(view === 'scheduled') await scheduled(version,toJobs);
       else if(view === 'settings') await settings(version);
       else content.replaceChildren(empty(view[0].toUpperCase()+view.slice(1),'Select refresh to load your information.'));
     } catch (error) {
@@ -512,7 +532,22 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       root.append(overlay);dialog.querySelector('button').focus();
     });
   }
-  async function jobs(version) {
+  // Results, then the jobs that make them. One failing part never hides the other.
+  async function scheduled(version,toJobs=false) {
+    const results=h('section',{class:'scheduled-results','aria-label':'Results'}),plans=h('section',{class:'scheduled-jobs','aria-label':'Jobs'});
+    const load=async()=>{
+      try{await jobs(version,plans);}
+      catch(error){
+        if(version!==routeVersion)return;if(error.status===401)throw error;
+        plans.replaceChildren(h('h2',{},'Jobs'),h('p',{class:'inline-error',role:'status'},'Jobs unavailable: ',errorMessage(error)),button('Try again',()=>void load(),'secondary'));
+      }
+    };
+    content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Scheduled'))),results,plans);
+    results.append(h('p',{class:'loading',role:'status'},'Loading…'));
+    await Promise.all([inbox(version,results),load()]);
+    if(toJobs && version===routeVersion)plans.scrollIntoView?.({block:'start'});
+  }
+  async function jobs(version,host) {
     const result=await api.request('/jobs');if(version!==routeVersion)return;
     async function mutate(job,method,body) {
       if(!await confirmChange(method==='DELETE' ? 'Delete this job?' : 'Review job change',{name:job?.name || job?.id || 'New job',...(body || {}),...(method==='DELETE' ? {effect:'Stops future scheduling; existing results are kept.'} : {})}))return;
@@ -525,12 +560,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       return h('details',{class:'card job-card',open:storage.get(foldKey)==='true',ontoggle:event=>{
         if(version===routeVersion && event.currentTarget.isConnected)storage.set(foldKey,event.currentTarget.open?'true':null);
       }},
-      h('summary',{class:'job-summary'},disclosure(),h('span',{class:'job-summary-text'},h('span',{class:'eyebrow'},job.enabled === false ? 'PAUSED' : 'SCHEDULED'),h('strong',{},job.name || job.title || job.id),h('span',{class:'caption'},typeof job.schedule==='string' ? job.schedule : JSON.stringify(job.schedule)))),
+      h('summary',{class:'job-summary'},disclosure(),h('span',{class:'job-summary-text'},h('strong',{},job.name || job.title || job.id),h('span',{class:'caption'},job.enabled===false?'Paused · ':'',scheduleWords(job.schedule),job.enabled!==false && (job.next_run_at || job.next_run)?` · Next ${date(job.next_run_at || job.next_run)}`:''))),
       h('div',{class:'job-body'},h('p',{class:'caption'},'Timezone: ',job.timezone || 'Server-defined',' · Next: ',date(job.next_run_at || job.next_run)),h('p',{class:'muted'},job.prompt || 'Script-based job; script editing is not available here.'),job.last_status ? h('p',{class:'caption'},'Last outcome: ',job.last_status) : null,h('div',{class:'actions'},
         button(job.enabled===false ? 'Resume' : 'Pause',e=>action(e.currentTarget,()=>mutate(job,'PATCH',{enabled:job.enabled===false})),'secondary'),
         button('Edit',()=>jobForm(job,mutate),'quiet'),button('Delete',e=>action(e.currentTarget,()=>mutate(job,'DELETE')),'danger'))));
     }));
-    content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Scheduled jobs')),button('New job',()=>jobForm(null,mutate),'primary')),result.items?.length ? list : empty('No scheduled jobs',''));
+    host.replaceChildren(h('div',{class:'section-heading'},h('h2',{},'Jobs'),button('New job',()=>jobForm(null,mutate),'primary')),result.items?.length ? list : empty('No scheduled jobs',''));
   }
   function jobForm(job,mutate) {
     const form=h('form',{class:'card stack',onsubmit:e=>{e.preventDefault();action(form.querySelector('[type=submit]'),async()=>{
@@ -539,9 +574,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     });}},h('h2',{},job ? 'Edit job' : 'New scheduled prompt'),field('Name','name','text',job?.name || ''),h('label',{class:'field'},h('span',{},'Prompt'),h('textarea',{name:'prompt',required:true,rows:5},job?.prompt || '')),field('Schedule (cron expression)','schedule','text',typeof job?.schedule==='string' ? job.schedule : ''),h('p',{class:'caption'},'Schedules use the server-configured timezone; timezone editing is not available here.'),h('p',{class:'caption'},'Destination and profile are assigned by the server. Script and routing changes are not available here.'),h('div',{class:'actions'},button('Cancel',()=>navigate('jobs'),'secondary'),h('button',{type:'submit',class:'primary'},'Review change')));
     content.replaceChildren(form);form.querySelector('input').focus();
   }
-  async function inbox(version) {
+  async function inbox(version,host) {
     const owner=state.user?.id;
-    const current=()=>!destroyed && version===routeVersion && owner===state.user?.id && state.view==='inbox';
+    const current=()=>!destroyed && version===routeVersion && owner===state.user?.id && state.view==='scheduled';
     const inboxAction=(control,fn)=>{
       if(!current())return;
       return action(control,async()=>{try{await fn();}catch(error){if(current())throw error;}});
@@ -623,7 +658,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       if(!deliveries.value.items?.length)section.append(empty('No updates',''));
     } else section.append(h('p',{class:'inline-error'},'Inbox unavailable: ',errorMessage(deliveries.reason)));
-    content.replaceChildren(h('div',{class:'page-heading inbox-heading'},h('div',{},h('h1',{},'Inbox')),h('div',{class:'actions'},button(icon('refresh'),()=>navigate('inbox'),'quiet icon-button',{'aria-label':'Refresh',title:'Refresh'}),bulk,clear)),bulkStatus,section);
+    host.replaceChildren(h('div',{class:'section-heading inbox-heading'},h('div',{},h('h2',{},'Results')),h('div',{class:'actions'},button(icon('refresh'),()=>navigate('inbox'),'quiet icon-button',{'aria-label':'Refresh',title:'Refresh'}),bulk,clear)),bulkStatus,section);
     const params=new URL(win.location.href).searchParams;
     const target=params.get('notification') || params.get('inbox');
     if(target){const item=deliveries.status==='fulfilled' && deliveries.value.items?.find(item=>item.id===target);const card=item?.approval_id && pendingApproval(item)?approvalCard(item):[...section.querySelectorAll('[data-inbox-id]')].find(el=>el.dataset.inboxId===target);card?.scrollIntoView?.({block:'center'});if(card?.matches('.approval'))card.focus();}
@@ -707,13 +742,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     function renderRows(result) {
     swipe?.destroy();swipe=createSessionSwipe(doc,win);
     const visibleItems=(result.items || []).filter(session=>deletions.get(deletionKey(owner,session.id))!=='deleted');
-    list.replaceChildren(...visibleItems.map(session => {
+    const entries=visibleItems.map(session => {
       const rowRevision=requestVersion;
       const rowCurrent=()=>current() && rowRevision===requestVersion && control.isConnected;
       const control = button('',()=>{if(current() && control.isConnected)void action(null,()=>openSession(session));},'session-row',{'aria-label':session.title || 'Untitled session'});
-      const statuses={queued:['◷','Queued'],running:['◔','Running'],waiting_for_approval:['!','Waiting for approval'],waiting_for_clarification:['?','Waiting for an answer'],stopping:['■','Stopping'],failed:['×','Last run failed'],unknown:['?','Status unavailable'],idle:['−','Idle'],completed:['−','Idle'],cancelled:['■','Stopped']};
-      const status=Object.hasOwn(statuses,session.run_status)?session.run_status:'unknown';
-      control.append(h('span',{class:'session-info'},h('strong',{},session.title || 'Untitled session'),h('span',{class:'session-meta'},h('span',{class:'source'},session.source || 'unknown'),date(session.updated_at))),h('span',{class:'session-run-status','data-state':status,role:'img','aria-label':statuses[status][1],title:statuses[status][1]},['running','queued'].includes(status)?statusSymbol(status):statuses[status][0]));
+      const status=typeof session.run_status==='string'?session.run_status:'unknown',line=sessionLine(session);
+      const words=h('span',{class:'session-meta','data-state':line.state},
+        line.state==='working'?h('span',{class:'session-run-status','data-state':status,'aria-hidden':'true'},statusSymbol(status==='queued'?'queued':'running')):null,
+        line.lead?h('span',{class:'session-lead'},line.lead):null,...line.rest.flatMap((text,i)=>[i || line.lead?' · ':null,h('span',{},text)]));
+      control.append(h('span',{class:'session-info'},h('strong',{},session.title || 'Untitled session'),words));
+      if(line.state==='unread')control.dataset.unread='true';
       if(result.deletion_available!==true)return control;
       const runBusy=['queued','running','waiting_for_approval','waiting_for_clarification','stopping'].includes(status) || status==='unknown' && Boolean(session.run?.id);
       const deletionBusy=deletions.has(deletionKey(state.user?.id,session.id)) || runBusy;
@@ -723,10 +761,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const actions=button('⋯',null,'quiet icon-button session-actions',{'aria-label':`Session actions: ${session.title || 'Untitled session'}`,title:'Session actions','aria-expanded':'false'});
       const entry=h('div',{class:'session-entry'},control,actions,remove);
       swipe.attach(entry,control,remove,actions);return entry;
-    }));
+    });
+    // Each page arrives newest first, so only the two groups on top change its order.
+    const groups=new Map([['Needs you',[]],['Working',[]]]);
+    visibleItems.forEach((session,i)=>{const name=sessionGroup(session);if(!groups.has(name))groups.set(name,[]);groups.get(name).push(entries[i]);});
+    list.replaceChildren(...[...groups].filter(([,rows])=>rows.length).map(([name,rows])=>h('section',{class:'session-group'},h('h2',{},name),...rows)));
     if(!visibleItems.length)list.append(empty('No sessions',state.query ? 'No sessions match this search and filter.' : 'No sessions in this filter.'));
     }
-    content.replaceChildren(h('div',{class:'page-heading conversation-list-heading'},h('div',{},h('h1',{},'Sessions')),h('div',{class:'history-toolbar'},searchToggle,filterToggle,button(icon('newchat'),e=>action(e.currentTarget,async()=>{if(!current())return;const session=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});if(current())await openSession(session);}),'primary icon-button',{'aria-label':'New chat',title:'New chat'}),filter)),searchForm,
+    content.replaceChildren(h('div',{class:'page-heading conversation-list-heading'},h('div',{},h('h1',{},'Sessions')),h('div',{class:'history-toolbar'},searchToggle,filterToggle,button(icon('account'),()=>{if(current())void navigate('settings');},'quiet icon-button',{'aria-label':'Settings',title:'Settings'}),filter)),searchForm,
       h('p',{id:'session-action-help',class:'sr-only'},'Swipe left to reveal Delete, or use Session actions, right-click, or Shift+F10. Deletion requires confirmation.'),pendingDeletionPanel(version),results,
       h('div',{class:'pagination'},previous,count,next));
     await refresh();
@@ -971,13 +1013,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   async function openSession(session, notificationTarget=null) {
     if(deletions.get(deletionKey(state.user?.id,session.id))==='deleted'){inform('This session was deleted. Its stored history is no longer available.');return;}
+    if(state.view==='chats' && !content.classList.contains('conversation'))listTop=content.scrollTop;
     disconnect();leaveConversation();
     approvalHistoryAnchors=null;
     const version = ++routeVersion,owner=state.user?.id;
     const current=()=>!destroyed && version===routeVersion && owner===state.user?.id;
     const resolveTitle=!Object.hasOwn(session,'title');
     state.view='chats';state.session=session;
-    for(const item of nav.children)item.setAttribute('aria-current',item.dataset.view==='chats'?'page':'false');
+    markTab('chats');enterChat(session.id);
     const title=session.title || (resolveTitle?'Session':'Untitled session');
     const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>navigate('chats'),'quiet',{'aria-label':'Back to chats'}),h('div',{class:'conversation-title'},h('h1',{title},title),button(icon('edit'),()=>renameSession(session),'quiet',{'aria-label':'Rename session',disabled:resolveTitle})),h('span',{class:'conversation-status',role:'status','aria-live':'polite'}));
     content.classList.add('conversation');
@@ -3928,5 +3971,5 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     catch(error) { if(destroyed || version!==routeVersion)return;state.user = null; showAuth(); if (error.status !== 401) inform(errorMessage(error),true); }
   }
   await start();
-  return {state,start,destroy(){destroyed=true;routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
+  return {state,start,destroy(){destroyed=true;win.removeEventListener('popstate',onBack);routeVersion++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();}};
 }
