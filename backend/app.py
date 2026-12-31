@@ -777,6 +777,8 @@ def create_app(settings=None, *, gateway_client=None):
                 owner['attachments'] = [
                     metadata.get(attachment_id, {'id': attachment_id, 'status': 'expired'})
                     for attachment_id in owner['attachment_ids'][:4]]
+        # The lookups above can wait. A deletion that began meanwhile wins.
+        journal.require_session(user['id'],user['profile'],sid)
         return result
 
     @app.post(BASE+'/sessions/{sid}/attachments')

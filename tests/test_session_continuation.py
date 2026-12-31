@@ -2,6 +2,9 @@
 from contextlib import closing
 import sqlite3
 
+import pytest
+
+from backend import chat_snapshot
 from test_auth import BASE
 from test_photo_attachments import photo_client
 
@@ -51,3 +54,39 @@ def test_a_deleted_continuation_is_not_named(tmp_path):
         with closing(app.state.journal.connect()) as db, db:
             db.execute('INSERT INTO session_deletions VALUES(?,?,?,?,?,?)', (user['id'], 'default', 'wa-2', 'op', 'deleted', 1))
         assert 'continued_in' not in latest(client)
+
+
+@pytest.mark.parametrize('moment', ['lineage', 'unclear lineage', 'photo details', 'photo details of an older page'])
+def test_deletion_that_starts_during_a_late_lookup_stops_the_reply(tmp_path, monkeypatch, moment):
+    """The transcript is read first. What is looked up after it must not outlive a deletion."""
+    with photo_client(tmp_path) as (app, client):
+        user, calls = client.get(BASE + '/auth/me').json()['user'], []
+
+        def during(owner, name):
+            original = getattr(owner, name)
+
+            def deleted_meanwhile(*args, **kwargs):
+                value = original(*args, **kwargs)
+                calls.append(name)
+                app.state.journal.claim_deletion(user['id'], 'default', 'wa-1')
+                if moment == 'unclear lineage':
+                    raise PermissionError('Ambiguous compression')
+                return value
+            monkeypatch.setattr(owner, name, deleted_meanwhile)
+
+        if moment.startswith('photo'):
+            read = chat_snapshot.conversation_snapshot
+
+            def with_photo(*args, **kwargs):
+                result = read(*args, **kwargs)
+                result['items'][0]['attachment_ids'] = ['a' * 32]
+                return result
+            monkeypatch.setattr(chat_snapshot, 'conversation_snapshot', with_photo)
+            during(app.state.attachments, 'metadata_for_history_batch')
+        else:
+            during(app.state.background_delivery, '_lineage')
+        query = 'limit=100&offset=0' if moment.endswith('older page') else 'latest=true'
+        response = client.get(f'{BASE}/sessions/wa-1/messages?{query}')
+        assert len(calls) == 1
+        assert response.status_code == 409, response.text
+        assert 'items' not in response.json()
