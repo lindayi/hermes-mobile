@@ -239,6 +239,14 @@ test('a turn that ran here is not shown again when its saved answer gets another
     assert.deepEqual(h.texts().slice(2),['Ask here','Answer here','A later notice'],'what came after the turn is still shown');
   }finally{h.end();}
 });
+for(const when of ['at the same check as the turn','at a later check'])for(const gap of [1,40])test(`a message that arrives ${gap} s after an answer is shown, ${when}`,async()=>{
+  const h=await open({run:{id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1010}});try{
+    await h.emit('done',{status:'completed',output:'Answer here',updated_at:1015});h.server.run=null;
+    h.server.rows.push(row(10,'user','Ask here'),row(11,'assistant','Answer here',{timestamp:1014.9}));if(when==='at a later check')await h.check();
+    h.server.rows.push(row(12,'assistant','From a schedule',{timestamp:1015+gap}));await h.check();await h.check();
+    assert.deepEqual(h.texts().slice(2),['Ask here','Answer here','From a schedule']);
+  }finally{h.end();}
+});
 for(const status of ['completed','running'])test(`an earlier message that is accepted as ${status} after a newer one was sent still gets its whole turn`,async()=>{
   const h=await open(),answers=[];try{
     h.server.reply=body=>new Promise(resolve=>answers.push(extra=>resolve({session_id:'s',input:body.input,idempotency_key:body.idempotency_key,...extra})));

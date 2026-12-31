@@ -1167,8 +1167,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     for(let pages=0;early && pages<5 && oldestOffset>0;pages++){
       const marks=early.marks();
       if(!marks || marks.some(({node})=>sameNode(messages,node)))break;
-      try{if(!await loadOlder())break;}
-      catch(error){if(!current())return;if(error.status===401){expiredSession();return;}break;}
+      try{if(!await loadOlder())break;connection.success();}
+      catch(error){
+        if(!current())return;if(error.status===401){expiredSession();return;}
+        if(!transientReadFailure(error))break;
+        // Without that page their place is not there, so the saved view stays until it loads.
+        connection.failure();await early.retry(error,connection);pages--;
+      }
       if(!current())return;
     }
     let notificationTargetNode=null,notificationTargetRun=null,notificationTargetRead=null,notificationTargetNotice=null;
@@ -2970,6 +2975,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
     };
     const turnEnd=node=>Number(node.querySelector(':scope > .message-body')?.dataset.historyTime);
+    // The answer is saved before its run ends. Should it ever be later, its words tell.
+    const inTurn=(node,item)=>{
+      if(!node.matches('.live-message'))return undefined;
+      if(item.run_id)return item.run_id===node.dataset.historyRun;
+      const late=item.timestamp-turnEnd(node);if(Number.isNaN(late))return undefined;
+      return late<=0 || late<=5 && item.role==='assistant' && typeof item.content==='string'
+        && renderMarkdown(doc,item.content).textContent===node.querySelector(':scope > .message-body').textContent;
+    };
     const unfinished=()=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyFinal!=='true')
       || [...sentMessages.values()].some(node=>node.dataset.sendState==='sending');
     const addNew=groups=>{
@@ -3011,7 +3024,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         keepPlace(messages,()=>{
           settleSavedSend(items);joinBehind(items);
           const sent=new Map([...sentMessages.values()].map(node=>[node,node.sentAt]));
-          const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent,ends:turnEnd});
+          const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent,covers:inTurn});
           if(groups.length)addNew(groups);
         });
       }catch(error){missed();throw error;}

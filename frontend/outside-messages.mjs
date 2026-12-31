@@ -43,9 +43,9 @@ export function trackSaved(messages) {
     // `own` gives the element of a turn this chat ran itself, which stands for all its messages.
     // `first` is the position of these messages in the saved history and `oldest` that of
     // the oldest one on screen. `sent` has the messages without an outcome and their times.
-    // `ends` gives the time an own turn ended.
+    // `covers` tells if a message belongs to an own turn, or undefined when that is not known.
     // Every message is known, part of an own turn, older than the screen, or in a group.
-    place(items,own,{first=0,oldest=0,sent=new Map(),ends=()=>NaN}={}) {
+    place(items,own,{first=0,oldest=0,sent=new Map(),covers=()=>undefined}={}) {
       const found=match(items),places=new Map(),groups=[],kids=[...messages.children].filter(node=>!node.matches('.empty'));
       let slot=null,mine=null,past=null,met=false,position=first,early=[];
       for(const node of messages.querySelectorAll('[data-history-id]'))places.set(node.dataset.historyId,top(node));
@@ -63,9 +63,9 @@ export function trackSaved(messages) {
         const at=position;if(item.kind!=='guidance')position++;// guidance is not counted by the server
         // Later work of a subagent starts from its result, not from a user message.
         if(starts(item)){mine=found.has(item)?null:own(item);past=stand.get(found.get(item)) || null;}else if(item.kind==='delegation')mine=past=null;
-        // An own turn matched before still stands for what was saved in its time, such as
-        // its answer under a new ID. Anything after its end is new.
-        const turn=mine || (!found.has(item) && past && item.timestamp<=ends(past)+5?past:null);
+        // An own turn stands for what was saved in its time, also when it was matched before
+        // and its answer has a new ID now. Anything after its end is new.
+        const turn=mine && (starts(item) || covers(mine,item)!==false)?mine:!found.has(item) && past && covers(past,item)===true?past:null;
         if(turn || found.has(item)){
           met=true;const id=found.get(item) ?? String(item.id);
           if(found.has(item)){if(item.id!=null)known.set(String(item.id),id);}else note(item);
