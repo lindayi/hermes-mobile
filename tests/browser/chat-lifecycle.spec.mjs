@@ -56,6 +56,7 @@ async function fixture() {
           state.run={id:'fixture-run',session_id:session.id,input:body.input,status:'running',output:''};
           return json(res,state.run,202);
         }
+        if(api==='/runs/fixture-run/seen' && req.method==='PUT'){assert.deepEqual(withoutValidatedPresence([call]),[]);return json(res,{seen:'fixture-run'});}
         if(api==='/runs/fixture-run') return json(res,state.run);
         if(api==='/runs/fixture-run/events') {
           state.connections.push({lastEventId:req.headers['last-event-id'] || ''});
