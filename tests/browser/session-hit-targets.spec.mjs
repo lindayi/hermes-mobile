@@ -51,7 +51,7 @@ test(`${engine}: session hit targets deliver trusted clicks and history requests
    await page.goto(url);await page.locator('.session-row').first().waitFor();calls.length=0;return page;
   };
   const point=async(page,area)=>page.locator('.session-row').first().evaluate((row,area)=>{
-   const selectors={title:'strong',source:'.source',metadata:'.session-meta',status:'.session-run-status'};
+   const selectors={title:'strong',source:'.session-meta>span:last-child',metadata:'.session-meta',status:'.session-meta>span'};
    const b=(selectors[area]?row.querySelector(selectors[area]):row).getBoundingClientRect();
    const x=area==='padding'?b.x+8:area==='whitespace'?b.x+b.width*.68:area==='metadata'?b.right-20:b.x+b.width/2;
    const y=area==='padding'?b.y+6:b.y+b.height/2;

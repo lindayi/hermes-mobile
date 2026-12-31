@@ -107,6 +107,7 @@ test('closed app context restores non-default model and reasoning in the actual 
   assert.equal(h.posts.length,1);
   assert.deepEqual(h.posts[0].selection,selection);
   assert.equal(await h.page.getByRole('combobox',{name:'Model',exact:true}).inputValue(),'1');
+  await h.page.getByRole('textbox',{name:'Message Hermes',exact:true}).focus();
   assert.equal(await h.page.getByRole('combobox',{name:'Reasoning effort',exact:true}).inputValue(),'high');
   assert.deepEqual(h.errors,[]);
  }finally{await h.close();}

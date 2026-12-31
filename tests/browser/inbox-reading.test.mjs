@@ -37,10 +37,10 @@ test('Inbox opening during bulk failure retains explicit single-read intent and 
 test('Inbox approval payload starts folded with review state and explicit decision controls inside',async()=>{
  const h=await setup({approvals:[{id:'a1',title:'Long approval',action:'Full approval payload '.repeat(500),target:'Test target',expires_at:1700000000}]});try{
  const card=h.doc.querySelector('[data-approval-id="a1"]'),details=card.querySelector('details');assert.ok(details,'approval payload has disclosure');assert.equal(details.open,false);
- assert.match(details.querySelector('summary').textContent,/NEEDS YOUR REVIEW/);assert.match(details.querySelector('summary').textContent,/Long approval/);assert.match(details.querySelector('summary').textContent,/Expires/);
+ assert.match(details.querySelector('summary').textContent,/Needs your review/);assert.match(details.querySelector('summary').textContent,/Long approval/);assert.match(details.querySelector('summary').textContent,/Expires/);
  assert.ok(details.contains(control(card,'Approve once')));assert.ok(details.contains(control(card,'Deny')));
  details.querySelector('summary').click();await tick();assert.equal(details.open,true);assert.equal(reads(h).length,0);assert.equal(h.calls.some(c=>c.path.includes('/decision')),false);
- control(h.doc,'Mark all read').click();await tick();assert.equal(details.open,true);assert.match(details.querySelector('summary').textContent,/NEEDS YOUR REVIEW/);assert.equal(h.calls.some(c=>c.path.includes('/decision')),false);
+ control(h.doc,'Mark all read').click();await tick();assert.equal(details.open,true);assert.match(details.querySelector('summary').textContent,/Needs your review/);assert.equal(h.calls.some(c=>c.path.includes('/decision')),false);
  }finally{h.close();}
 });
 

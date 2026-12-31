@@ -1502,7 +1502,7 @@ test('an answered approval stays final on same-owner sign-in at the retained not
   await waitFor(()=>calls.filter(path=>path.endsWith('/decision')).length===1);
   await tick();
   await openSettings(doc);await tick();
-  await waitFor(()=>doc.querySelector('button.danger'));
+  await waitFor(()=>[...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign out'));
   [...doc.querySelectorAll('button')].find(button=>button.textContent==='Sign out').click();await tick();
   assert.ok([...doc.querySelectorAll('button')].some(button=>button.textContent==='Sign in with a passkey'));
   await app.start();await tick();

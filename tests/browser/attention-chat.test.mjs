@@ -12,12 +12,13 @@ const approval=extra=>({id:'a',run_id:'r',request_id:'native-a',session_id:'s',r
   description:'recursive delete',pattern_keys:['recursive delete'],expires_at:Date.now()/1000+1800,executable:true,choices:['once','deny'],...extra});
 const waiting={items:[],offset:0,total:0,run:{id:'r',session_id:'s',status:'waiting_for_approval',input:'Clean up',created_at:100}};
 
-async function open({approvals=[],snapshot={items:[],run:null,last_run:null},enter=true}={}) {
+async function open({approvals=[],snapshot={items:[],run:null,last_run:null},enter=true,send=null}={}) {
   const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,calls=[];
   win.EventSource=class {addEventListener(){}close(){}};
   const app=await mountApp(doc,{clear(){},async request(path,options={}){
     calls.push([options.method || 'GET',path]);
     if(path==='/auth/me')return {user:{id:'owner',status:'ready'}};
+    if(send && options.method==='POST' && /\/(runs|messages)$/.test(path))return send();
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Synthetic chat',source:'api_server',updated_at:Date.now()/1000,run_status:snapshot.run?.status || 'completed',run:{id:'r'}}],total:1};
     if(path.startsWith('/sessions/s/messages'))return {offset:0,total:snapshot.items.length,...snapshot};
     if(path.endsWith('/telemetry'))return {model:'test-model',provider:'test-provider',context:{used_tokens:100,limit_tokens:1000,source:'last_request'}};
@@ -82,5 +83,25 @@ test('a finished turn gives its time and step count, and failures only inside',a
     assert.equal(line.textContent.trim(),'Worked for 6m 12s · 3 steps');line.click();await tick();
     const inside=h.doc.querySelector('.turn-kinds').textContent;
     assert.match(inside,/Ran 2 commands/);assert.match(inside,/Read 1 file/);assert.match(inside,/1 step did not work/);
+  }finally{h.end();}
+});
+
+test('the empty message box is one row, and text that the app puts back opens it',async()=>{
+  const h=await open({approvals:[approval({expires_at:Date.now()/1000-5,status:'expired',executable:false,choices:[]})],snapshot:waiting});try{
+    const composer=h.doc.querySelector('.composer'),box=composer.querySelector('textarea'),row=()=>composer.hasAttribute('data-row');
+    assert.equal(row(),true,'empty box is one row');
+    box.dispatchEvent(new h.win.Event('focusin',{bubbles:true}));assert.equal(row(),false,'focus opens it');
+    h.doc.body.click();assert.equal(row(),true,'a click outside closes the empty box');
+    box.value='Draft';box.dispatchEvent(new h.win.Event('input',{bubbles:true}));h.doc.body.click();assert.equal(row(),false,'a draft keeps it open');
+  }finally{h.end();}
+});
+
+test('a rejected message comes back in an open box',async()=>{
+  let fail;const h=await open({send:()=>new Promise((_,reject)=>{fail=()=>reject(Object.assign(new Error('Rejected'),{status:422}));})});try{
+    const composer=h.doc.querySelector('.composer'),box=composer.querySelector('textarea');
+    box.value='Keep this text';box.dispatchEvent(new h.win.Event('input',{bubbles:true}));h.named('Send message',composer).click();
+    await waitFor(()=>fail && box.value==='','the message leaves the box');h.doc.body.click();assert.equal(composer.hasAttribute('data-row'),true,'the empty box closes');
+    fail();await waitFor(()=>box.value==='Keep this text','the text comes back');
+    assert.equal(composer.hasAttribute('data-row'),false,'the box opens for the text');
   }finally{h.end();}
 });

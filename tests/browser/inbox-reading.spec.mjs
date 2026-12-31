@@ -58,7 +58,7 @@ test('generated Inbox approval is folded and explicit review never decides or ma
  await card.locator('summary').focus();await page.keyboard.press('Enter');assert.equal(await details.evaluate(el=>el.open),true);
  assert.equal(await card.getByRole('button',{name:'Approve once'}).isVisible(),true);assert.equal(readCalls(state).length,0);assert.equal(state.calls.some(c=>c.path.includes('/decision')),false);
  await page.getByRole('button',{name:'Mark all read',exact:true}).tap();await page.waitForFunction(()=>document.querySelector('.inbox-item.read'));
- assert.equal(await details.evaluate(el=>el.open),true);assert.match(await card.locator('summary').innerText(),/NEEDS YOUR REVIEW/);assert.equal(state.calls.some(c=>c.path.includes('/decision')),false);
+ assert.equal(await details.evaluate(el=>el.open),true);assert.match(await card.locator('summary').innerText(),/Needs your review/);assert.equal(state.calls.some(c=>c.path.includes('/decision')),false);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
 });

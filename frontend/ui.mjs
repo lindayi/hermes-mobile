@@ -311,12 +311,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const row=h('div',{class:'setting-row'},h('div',{},h('strong',{},item.label || item.display_name || item.id),h('p',{class:'caption'},item.current ? 'This device' : item.status || date(item.created_at))));
         const label=({devices:'Revoke device',passkeys:'Remove passkey',invites:'Revoke invitation',members:'Disable access'})[name];
         if(name!=='members' || item.role!=='owner')row.append(button(label,e=>action(e.currentTarget,async()=>{
-          if(!await confirmChange(label+'?',name==='members' ? 'Web sessions will be revoked. Existing jobs and runs are not deleted or stopped by this action.' : `Apply to ${item.label || item.display_name || item.id}?`))return;
+          if(!await confirmChange(label+'?',name==='members' ? 'Web sessions will be revoked. Existing jobs and runs are not deleted or stopped by this action.' : `Apply to ${item.label || item.display_name || item.id}?`,{destructive:true}))return;
           await ceremony('verify');
           await api.request(`${endpoints[i]}/${encodeURIComponent(item.id)}${name==='members' ? '/disable' : ''}`,{method:name==='members' ? 'POST' : 'DELETE'});
           if(name==='devices' && item.current){await signOut(false);return;}
           await navigate('settings');inform('Security change saved.');
-        }),'danger'));
+        }),'secondary'));
         if(name==='members' && item.role==='member' && item.status==='pending')row.append(button('Provision profile',e=>action(e.currentTarget,async()=>{
           if(!await confirmChange('Provision profile?',`Create a clean profile for ${item.display_name || item.id}? This does not activate agent access; it remains pending until an operator configures and verifies the runtime. Profiles are not filesystem sandboxes.`))return;
           await ceremony('verify');
@@ -325,12 +325,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }),'secondary'));
         section.append(row);
       }
-      if(name==='devices')section.append(button('Revoke all devices',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Revoke all devices?','Every web session, including this one, will be signed out.'))return;await ceremony('verify');await api.request('/devices',{method:'DELETE'});await signOut(false);}),'danger'));
+      if(name==='devices')section.append(button('Revoke all devices',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Revoke all devices?','Every web session, including this one, will be signed out.',{destructive:true}))return;await ceremony('verify');await api.request('/devices',{method:'DELETE'});await signOut(false);}),'secondary'));
       if(name==='passkeys')section.append(button('Add a passkey',passkeyForm,'secondary'));
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
       sections.append(section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
+    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary')));
     content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
   // A push registration belongs to one sign-in. This record lives for one page
@@ -556,7 +556,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   async function jobs(version,host) {
     const result=await api.request('/jobs');if(version!==routeVersion)return;
     async function mutate(job,method,body) {
-      if(!await confirmChange(method==='DELETE' ? 'Delete this job?' : 'Review job change',{name:job?.name || job?.id || 'New job',...(body || {}),...(method==='DELETE' ? {effect:'Stops future scheduling; existing results are kept.'} : {})}))return;
+      if(!await confirmChange(method==='DELETE' ? 'Delete this job?' : 'Review job change',{name:job?.name || job?.id || 'New job',...(body || {}),...(method==='DELETE' ? {effect:'Stops future scheduling; existing results are kept.'} : {})},{destructive:method==='DELETE'}))return;
       await ceremony('verify');
       await api.request(`/jobs${job?.id ? '/'+encodeURIComponent(job.id) : ''}`,{method,body:{...body,confirm:true}});
       await navigate('jobs');inform('Job change saved.');
@@ -569,7 +569,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       h('summary',{class:'job-summary'},disclosure(),h('span',{class:'job-summary-text'},h('strong',{},job.name || job.title || job.id),h('span',{class:'caption'},job.enabled===false?'Paused · ':'',scheduleWords(job.schedule),job.enabled!==false && (job.next_run_at || job.next_run)?` · Next ${date(job.next_run_at || job.next_run)}`:''))),
       h('div',{class:'job-body'},h('p',{class:'caption'},'Timezone: ',job.timezone || 'Server-defined',' · Next: ',date(job.next_run_at || job.next_run)),h('p',{class:'muted'},job.prompt || 'Script-based job; script editing is not available here.'),job.last_status ? h('p',{class:'caption'},'Last outcome: ',job.last_status) : null,h('div',{class:'actions'},
         button(job.enabled===false ? 'Resume' : 'Pause',e=>action(e.currentTarget,()=>mutate(job,'PATCH',{enabled:job.enabled===false})),'secondary'),
-        button('Edit',()=>jobForm(job,mutate),'quiet'),button('Delete',e=>action(e.currentTarget,()=>mutate(job,'DELETE')),'danger'))));
+        button('Edit',()=>jobForm(job,mutate),'quiet'),button('Delete',e=>action(e.currentTarget,()=>mutate(job,'DELETE')),'quiet'))));
     }));
     host.replaceChildren(h('div',{class:'section-heading'},h('h2',{},'Jobs'),button('New job',()=>jobForm(null,mutate),'primary')),result.items?.length ? list : empty('No scheduled jobs',''));
   }
@@ -625,7 +625,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const actionText=typeof item.command==='string' ? item.command
         : typeof item.action==='string' ? item.action : 'Action details are unavailable.';
       section.append(h('article',{class:'card approval inbox-approval','data-approval-id':item.id,tabindex:'-1'},h('details',{},
-        h('summary',{class:'inbox-summary inbox-approval-summary'},disclosure(),h('span',{class:'inbox-summary-text'},h('span',{class:'eyebrow'},'NEEDS YOUR REVIEW'),h('h2',{},item.title || 'Action requested'),h('span',{class:'caption'},'Expires: ',date(item.expires_at)))),
+        h('summary',{class:'inbox-summary inbox-approval-summary'},disclosure(),h('span',{class:'inbox-summary-text'},h('span',{class:'eyebrow'},'Needs your review'),h('h2',{},item.title || 'Action requested'),h('span',{class:'caption'},'Expires: ',date(item.expires_at)))),
         h('div',{class:'inbox-body'},h('pre',{class:'review-payload'},actionText),h('p',{},'Target: ',typeof item.target==='string' ? item.target : 'See action details'),
         h('div',{class:'actions'},button('Approve once',e=>inboxAction(e.currentTarget,async()=>{await ceremony('verify');if(!current())return;await api.request(`/approvals/${encodeURIComponent(item.id)}/decision`,{method:'POST',body:{decision:'once'}});if(!current())return;rememberHandledApproval(approvalKey(item),item,'resolved');await navigate('inbox');}),'primary'),
         button('Deny',e=>inboxAction(e.currentTarget,async()=>{await api.request(`/approvals/${encodeURIComponent(item.id)}/decision`,{method:'POST',body:{decision:'deny'}});if(!current())return;rememberHandledApproval(approvalKey(item),item,'resolved');await navigate('inbox');}),'secondary'))))));
@@ -633,7 +633,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(deliveries.status==='fulfilled') {
       for(const delivery of deliveries.value.items || []) {
         const item={...delivery};let reading=false;
-        const readState=h('span',{class:'eyebrow inbox-read-state'},item.read?'READ':'NEW');
+        const readState=h('span',{class:'eyebrow inbox-read-state'},item.read?'Read':'New');
         const feedback=h('div',{class:'inbox-read-status',role:'status','aria-live':'polite'});
         const dismiss=button('×',e=>{if(item.read)return inboxAction(e.currentTarget,()=>mutate(`/inbox/${encodeURIComponent(item.id)}/dismiss`));},'quiet icon-button inbox-dismiss',{'aria-label':'Dismiss',title:'Dismiss',hidden:!item.read});
         const summary=h('summary',{class:'inbox-summary'},disclosure(),h('span',{class:'inbox-summary-text'},h('strong',{},item.title || 'Notification'),h('span',{class:'inbox-summary-meta'},readState,h('time',{class:'caption'},date(item.created_at)))));
@@ -642,7 +642,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const card=h('article',{class:`card inbox-item ${item.read?'read':'unread'}`,'data-inbox-id':item.id},details,dismiss);
         const confirmRead=()=>{
           item.read=true;hasRead=true;clear.disabled=false;
-          card.classList.remove('unread');card.classList.add('read');readState.textContent='READ';dismiss.hidden=false;feedback.replaceChildren();
+          card.classList.remove('unread');card.classList.add('read');readState.textContent='Read';dismiss.hidden=false;feedback.replaceChildren();
         };
         async function read() {
           if(!current() || item.read || reading)return;
@@ -858,8 +858,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!current())return;
       if(!filter.hidden){closeFilter();return;}
       filter.hidden=false;filterToggle.setAttribute('aria-expanded','true');filter.querySelector('[aria-pressed=true]')?.focus();
-    },'quiet icon-button filter-toggle',{'aria-label':'Filter sessions',title:`Filter sessions: ${state.kind[0].toUpperCase()+state.kind.slice(1)}`,'aria-controls':'conversation-filter','aria-expanded':'false','data-active':String(state.kind!=='all')});
-    const filter=h('div',{id:'conversation-filter',class:'session-filter',role:'group','aria-label':'Session filter',hidden:true,onkeydown:e=>{if(e.key==='Escape'){e.preventDefault();closeFilter(true);}}},...['chats','all','cron','tests'].map(value=>button(value[0].toUpperCase()+value.slice(1),()=>{if(!current())return;state.kind=value;state.query=search.value;state.offset=0;for(const control of filter.children)control.setAttribute('aria-pressed',String(control.dataset.kind===value));filterToggle.title=`Filter sessions: ${value[0].toUpperCase()+value.slice(1)}`;filterToggle.dataset.active=String(value!=='all');closeFilter(true);void refresh();},'filter-segment',{'data-kind':value,'aria-pressed':String(state.kind===value)})));
+    },'quiet icon-button filter-toggle',{'aria-label':'Filter sessions',title:`Filter sessions: ${state.kind[0].toUpperCase()+state.kind.slice(1)}`,'aria-controls':'conversation-filter','aria-expanded':'false','data-active':String(state.kind!=='chats')});
+    const filter=h('div',{id:'conversation-filter',class:'session-filter',role:'group','aria-label':'Session filter',hidden:true,onkeydown:e=>{if(e.key==='Escape'){e.preventDefault();closeFilter(true);}}},...['chats','all','cron','tests'].map(value=>button(value[0].toUpperCase()+value.slice(1),()=>{if(!current())return;state.kind=value;state.query=search.value;state.offset=0;for(const control of filter.children)control.setAttribute('aria-pressed',String(control.dataset.kind===value));filterToggle.title=`Filter sessions: ${value[0].toUpperCase()+value.slice(1)}`;filterToggle.dataset.active=String(value!=='chats');closeFilter(true);void refresh();},'filter-segment',{'data-kind':value,'aria-pressed':String(state.kind===value)})));
     const outsideFilter=e=>{if(!filter.contains(e.target) && !filterToggle.contains(e.target))closeFilter();};
     doc.addEventListener('pointerdown',outsideFilter);stopExtras=()=>{requestVersion++;doc.removeEventListener('pointerdown',outsideFilter);swipe?.destroy();
       win.clearTimeout(pollTimer);needs.destroy();for(const name of ['pointerup','pointercancel'])win.removeEventListener(name,lift);doc.removeEventListener('visibilitychange',shown);};
@@ -1107,7 +1107,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const draftKey=key(`draft:${sessionId}`),textarea=messageBox(),opened=watchOpened(view),stale=h('div',{class:'stale-view',role:'status',hidden:true});
     const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
     textarea.value=boxText(sessionId);textarea.addEventListener('input',typed);
-    content.replaceChildren(header,view,stale,h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
+    content.replaceChildren(header,view,stale,h('form',{class:'composer','data-row':!textarea.value,onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
       h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true}))));
     view.scrollTop=view.scrollHeight;
     return {textarea,marks:()=>readingMarks(view),left:()=>view.scrollHeight-view.scrollTop,
@@ -1441,6 +1441,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const draftKey=key(`draft:${session.id}`);
     const textarea = early?.textarea ?? messageBox(),savedDraft=boxText(session.id);
     if(textarea.value!==savedDraft)textarea.value=savedDraft;
+    // Every text that the app itself puts in the box goes through here, so the box opens for it.
+    let rowBox=()=>{};const setBox=value=>{textarea.value=value;rowBox();};
     // Moving the box into the fresh composer drops focus, so note it first.
     const typing=early && doc.activeElement===textarea?[textarea.selectionStart,textarea.selectionEnd]:null;
     const selectedPhotos=[];
@@ -1578,7 +1580,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!raw.trim() || typed.trim() && (onlyIfEmpty || openedText===raw.trim()))return false;
       const next=unsentText(raw,typed),shift=typed.trim()?next.length-typed.length:0,start=textarea.selectionStart+shift,end=textarea.selectionEnd+shift;
       if(next===typed)return false;
-      textarea.value=next;if(shift)textarea.setSelectionRange(start,end);
+      setBox(next);if(shift)textarea.setSelectionRange(start,end);
       setDraft(session.id,next);return true;
     };
     const sameDraft=attempt=>draftOf.has(session.id)?draftOf.get(session.id)===attempt.idempotency_key:(drafts.get(session.id) ?? textarea.value).trim()===attempt.input;
@@ -1595,7 +1597,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(draftOf.get(session.id)===sendKey)draftOf.set(session.id,null);
       },
       accepted(attempt,run,draftSent){
-        if(draftSent)textarea.value='';
+        if(draftSent)setBox('');
         const node=settleSent(attempt,run);if(!node)return;
         const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4);
         if(!later && !liveRun(run) && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
@@ -2671,7 +2673,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const forgetSend=sendKey=>{
       withdrawSent(sendKey);takePhotos(sends.get(sendKey)?.photos || []);endSend(sendKey);
       const attempt=attempts.get(session.id);if(attempt?.idempotency_key!==sendKey)return false;
-      if(sameDraft(attempt)){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+      if(sameDraft(attempt)){setBox('');drafts.delete(session.id);storage.set(draftKey,null);}
       clearAttempt(session.id,sendKey);return true;
     };
     settleSavedSend=items=>{
@@ -2733,7 +2735,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       steerStatus.hidden=false;steerStatus.textContent=`${attempt.status==='accepted_unconfirmed'?'Accepted — delivery unconfirmed':attempt.status==='not_delivered'?'Not delivered — retained guidance; retry explicitly':attempt.status==='rejected'?'Steering rejected — draft retained':'Steering outcome unknown — draft retained; retry only explicitly'}: ${attempt.input || ''}`;};
     const refreshSteering=async()=>{
       const runId=steeringRun,revision=++controlsRevision;if(!runId)return;
-      try{const controls=await api.request(`/runs/${encodeURIComponent(runId)}/controls`);if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=controls.steering===true;const latest=controls.attempts?.filter(a=>(!a.run_id || a.run_id===runId) && (!a.session_id || a.session_id===session.id) && (!a.user_id || a.user_id===steeringOwner)).map(reconcileSteering).at(-1);if(latest){displayAttempt(latest);if(latest.status==='not_delivered' && clearedSteer?.key===latest.idempotency_key && clearedSteer.revision===draftRevision && !textarea.value){textarea.value=latest.input || '';drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);clearedSteer=null;}}}catch{if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=false;}
+      try{const controls=await api.request(`/runs/${encodeURIComponent(runId)}/controls`);if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=controls.steering===true;const latest=controls.attempts?.filter(a=>(!a.run_id || a.run_id===runId) && (!a.session_id || a.session_id===session.id) && (!a.user_id || a.user_id===steeringOwner)).map(reconcileSteering).at(-1);if(latest){displayAttempt(latest);if(latest.status==='not_delivered' && clearedSteer?.key===latest.idempotency_key && clearedSteer.revision===draftRevision && !textarea.value){setBox(latest.input || '');drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);clearedSteer=null;}}}catch{if(version!==routeVersion || steeringRun!==runId || revision!==controlsRevision)return;steeringEnabled=false;}
       composerAction.set(steeringStatus,steeringStop);
     };
     async function steer(retryAttempt){
@@ -2751,7 +2753,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const result=await api.request(`/runs/${encodeURIComponent(runId)}/steer`,{method:'POST',body:{input,idempotency_key:attempt.idempotency_key}});
         if(version!==routeVersion || steeringRun!==runId)return;
         const saved=reconcileSteering({...attempt,...result});storage.set(attemptKey,JSON.stringify(saved));displayAttempt(saved);
-        if(!retryAttempt && saved.status==='accepted_unconfirmed' && draftRevision===submittedRevision && textarea.value.trim()===input){clearedSteer={key:attempt.idempotency_key,revision:draftRevision};textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+        if(!retryAttempt && saved.status==='accepted_unconfirmed' && draftRevision===submittedRevision && textarea.value.trim()===input){clearedSteer={key:attempt.idempotency_key,revision:draftRevision};setBox('');drafts.delete(session.id);storage.set(draftKey,null);}
       }catch(error){if(version!==routeVersion || steeringRun!==runId)return;displayAttempt(reconcileSteering({...attempt,status:'unknown'}));if(error.status===401)expiredSession();}
       finally{if(version===routeVersion && steeringRun===runId){steeringBusy=false;composerAction.set(steeringStatus,steeringStop);}}
     }
@@ -2826,7 +2828,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:earlier?.raw ?? (input===photoPrompt?'':input);
       const record={owner,sessionId:session.id,attempt,raw,photos:submittedPhotos,state:'sending',at:earlier?.at ?? Date.now()/1000};
       sends.delete(sendKey);sends.set(sendKey,record);takePhotos(submittedPhotos);
-      if(took){if(raw.trim())setDraft(session.id,raw);draftOf.set(session.id,sendKey);textarea.value='';openedText='';}
+      if(took){if(raw.trim())setDraft(session.id,raw);draftOf.set(session.id,sendKey);setBox('');openedText='';}
       // Gone when history already showed the message, after a deletion and after signing out.
       const open=()=>owner===state.user?.id?sends.get(sendKey):null;
       const openView=()=>owner===state.user?.id && currentSends?.owner===owner && currentSends.sessionId===session.id?currentSends:null;
@@ -2914,8 +2916,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,send));
     // An empty box is one row. It opens for typing or a model choice. It closes after a
     // click outside it, never on the press, so nothing moves under the finger.
-    const openBox=event=>{if(event.target.matches('textarea,select'))composer.dataset.open='true';};
-    const closeBox=event=>{if(!composer.contains(event.target))delete composer.dataset.open;};
+    // An attribute, not :has(): that is checked again for each change in a long chat.
+    rowBox=()=>{composer.toggleAttribute('data-row',composer.dataset.open!=='true' && !textarea.value);};
+    const openBox=event=>{if(event.target.matches('textarea,select')){composer.dataset.open='true';rowBox();}};
+    const closeBox=event=>{if(!composer.contains(event.target))delete composer.dataset.open;rowBox();};
+    rowBox();textarea.addEventListener('input',rowBox);
     for(const type of ['focusin','change'])composer.addEventListener(type,openBox);
     doc.addEventListener('click',closeBox);
     const beforeBox=stopExtras;stopExtras=()=>{doc.removeEventListener('click',closeBox);beforeBox?.();};

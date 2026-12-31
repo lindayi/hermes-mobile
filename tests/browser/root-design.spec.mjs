@@ -79,7 +79,7 @@ test('selected navigation and filters meet normal-text contrast in both themes',
  const h=await fixture(),{page}=h;
  try{
   await page.getByRole('button',{name:'Filter sessions',exact:true}).click();
-  await page.locator('.filter-segment[data-kind=chats]').click();
+  await page.locator('.filter-segment[data-kind=all]').click();
   await page.getByRole('button',{name:'Filter sessions',exact:true}).click();
   for(const width of [390,1280])for(const theme of ['light','dark']){
    await page.setViewportSize({width,height:844});

@@ -90,6 +90,8 @@ test('technical chat tools, expanded draft, title edit grouping and resolved app
    await mkdir(artifactURL(),{recursive:true});await page.locator('.messages').evaluate(el=>el.scrollTop=0);await page.screenshot({path:fileURLToPath(artifactURL(`restrained-tools-${width}-${theme}.png`))});await page.locator('.messages').evaluate(el=>el.scrollTop=el.scrollHeight);await page.screenshot({path:fileURLToPath(artifactURL(`restrained-live-tools-${width}-${theme}.png`))});
   }
   await page.getByRole('button',{name:'Session details',exact:true}).click();assert.match(await page.locator('.session-facts').textContent(),/fixture-model/);assert.doesNotMatch(await page.locator('.session-facts').textContent(),/unknown|Not available/i);await page.keyboard.press('Escape');
+  // Closing the sheet moves focus, which schedules a viewport frame. Let it run before frames are held.
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   await t.test('viewport readiness rejects a held resize frame and accepts its actual update',async()=>{
    // Hold delivery deterministically: this reproduces the hosted assertion's race
    // without changing viewport values, CSS, or relying on a machine-speed sleep.
