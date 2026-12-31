@@ -372,6 +372,31 @@ test('the outcome of every unconfirmed message is asked for',async()=>{
   }finally{h.end();}
 });
 
+test('an idle chat that is opened again asks for every open outcome by itself, first for the text in the box',async()=>{
+  const s=server({run:null});s.last={...running,status:'completed'};Object.assign(s.receipts,{a:'sent',b:'removed',c:'sent'});
+  const h=await open(s,{storage:{[queueKey]:JSON.stringify(['a','b','c'].map(key=>({input:`Text ${key}`,idempotency_key:key}))),[draftKey]:'Text a'}});
+  try{
+    assert.equal(h.box().value,'','settled by the first question');
+    for(let i=0;i<150 && stored(h);i++)await tick();
+    assert.equal(stored(h),null);h.type('Text b');assert.ok(h.named('Send message'));
+  }finally{h.end();}
+});
+
+test('a late success removes the stored text of a chat that was closed',async()=>{
+  const s=server(),held=holdPost(s),h=await open(s,{storage:lost('Private words')});
+  try{
+    h.click('Queue message');h.click('Sessions');await tick();await held[0].accept();await tick();
+    assert.equal(stored(h),null);assert.equal(stored(h,draftKey),null);
+  }finally{h.end();}
+});
+
+using('a late success leaves a draft alone that has photos now',{},async(h,s)=>{
+  const held=holdPost(s);await h.queue('Look at this');await reopen(h);
+  const input=h.doc.querySelector('input[type=file]');Object.defineProperty(input,'files',{configurable:true,value:[new h.win.File(['synthetic'],'a.png',{type:'image/png'})]});input.dispatchEvent(new h.win.Event('change'));
+  await held[0].accept();await tick();
+  assert.equal(h.box().value,'Look at this');assert.equal(h.doc.querySelectorAll('.photo-preview').length,1);assert.equal(stored(h),null);held.stop();
+});
+
 using('Clear local drafts removes every unconfirmed copy, and no late reply brings one back',{},async(h,s)=>{
   const held=holdPost(s);await h.queue('First private words');await reopen(h);await h.queue('Second private words');assert.equal(JSON.parse(stored(h)).length,2);
   h.click('Sessions');await tick();h.click('Settings');await tick();h.click('Clear local drafts');

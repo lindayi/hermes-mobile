@@ -2,11 +2,11 @@
 // one once and keeps the order. This only shows its latest answer and asks for changes.
 const POLL=4000,QUIET=10000,SETTLE=[250,750,1500,3000]; // After a run ends the next message starts within seconds.
 
-export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,current,active,place,choice,lookup,changed,sent,expired,announce,leave}) {
+export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,current,active,place,choice,lookup,unasked,changed,sent,expired,announce,leave}) {
   const path=`/sessions/${encodeURIComponent(sessionId)}/queue`;
   const count=h('strong',{}),why=h('span',{}),head=h('div',{class:'queue-head'},h('p',{role:'status','aria-live':'polite'},count,why)),list=h('ol',{class:'queue-list'});
   const element=h('section',{class:'message-queue','aria-label':'Queued messages',hidden:true},head,list);
-  let view={items:[],paused:null,waiting:null,sent:null},revision=0,asked=0,applied=0,reset=0,timer=null,settle=SETTLE.length,disposed=false,face='',note='',editor=null,busy=false,kept=null;
+  let view={items:[],paused:null,waiting:null,sent:null},revision=0,asked=0,applied=0,reset=0,timer=null,settle=SETTLE.length,disposed=false,failed=false,face='',note='',editor=null,busy=false,kept=null;
   const live=()=>!disposed && current();
   // A press must not take focus from the message box and close the keyboard.
   const press=(label,run,name,action,content=label)=>{
@@ -68,14 +68,14 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
   };
   const schedule=()=>{
     win.clearTimeout(timer);timer=null;if(!live() || doc.hidden)return;
-    const wait=settle<SETTLE.length?SETTLE[settle++]:view.items.length?POLL:active()?QUIET:0;
+    const wait=settle<SETTLE.length?SETTLE[settle++]:view.items.length?POLL:active()?QUIET:unasked()?failed?QUIET:SETTLE[0]:0;
     if(wait)timer=win.setTimeout(()=>void refresh(),wait);
   };
   async function refresh() {
     if(!live())return;
     const order=++asked,key=lookup();
-    try{accept(await api.request(key?`${path}?key=${encodeURIComponent(key)}`:path),order);}
-    catch(error){if(live() && error.status===401)return expired();if([404,409].includes(error.status))accept({items:[],revision:0},order);}
+    try{accept(await api.request(key?`${path}?key=${encodeURIComponent(key)}`:path),order);failed=false;}
+    catch(error){failed=true;if(live() && error.status===401)return expired();if([404,409].includes(error.status))accept({items:[],revision:0},order);}
     schedule();
   }
   async function change(run) {
@@ -134,6 +134,8 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
   win.addEventListener('focus',visible);doc.addEventListener('visibilitychange',visible);
   return {
     element,refresh,
+    // What the server knows about one request: its state, null for nothing, undefined if it did not say.
+    receipt:async key=>{try{return (await api.request(`${path}?key=${encodeURIComponent(key)}`)).receipt?.state;}catch{return undefined;}},
     // Something is about to start by itself, so a new message belongs behind it.
     pending:()=>view.items.length>0 && !view.paused,
     // The next message starts soon after a run ends. Look for it more often. Another

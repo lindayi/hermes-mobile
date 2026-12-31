@@ -6,12 +6,13 @@ import math
 import time
 import uuid
 import sqlite3
+import weakref
 from contextlib import closing, nullcontext
 
 from .message_queue import QUEUE_KEY, MessageQueue
 from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 
-from .hermes_client import (IntegrationUnavailable, NativeModelRejected, NativeRunNotFound, NativeRunRejected,
+from .hermes_client import (IntegrationUnavailable, NativeBusy, NativeModelRejected, NativeRunNotFound, NativeRunRejected,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
 from .attachments import AttachmentError
 from .photo_policy import PhotoPolicyError, PhotosDisabled
@@ -93,6 +94,7 @@ class Orchestrator:
         self.queue = MessageQueue(journal, roots=lambda profile, ids: self.catalog.conversation_roots(profile, ids))
         self._queue_task = None
         self._queue_wake = asyncio.Event()
+        self._queue_adds = weakref.WeakValueDictionary()    # One try at a time for each request key.
         # The app replaces this with a read of the current account row.
         self.queue_user = lambda user_id: {'id': user_id, 'profile': self.profile}
         # And this with one that keeps the row from changing while it is open.
@@ -212,6 +214,7 @@ class Orchestrator:
             await self._check_selection(user, body['session_id'], selection)
         if self.history_loader is None:
             raise IntegrationUnavailable('Complete native history loader is required')
+        newest = self.catalog.newest_message(user['profile']) if queue_item is not None else None
         context = self.history_loader(user['profile'], body['session_id'])
         if inspect.isawaitable(context):
             context = await context
@@ -258,7 +261,7 @@ class Orchestrator:
                     return existing
                 raise
         if queue_item is not None:
-            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'])
+            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'], newest)
         existing = self._existing_submission(user, body, selection, attachment_ids)
         if existing:
             return existing
@@ -286,7 +289,7 @@ class Orchestrator:
             task.add_done_callback(self._run_ended)
         return run
 
-    async def _start_queued(self, user, body, selection, item, canonical_id, history):
+    async def _start_queued(self, user, body, selection, item, canonical_id, history, newest):
         """Start a queued message with one check, in the step that sends it.
 
         No request vouches for it and its chat took time to load. So the run is
@@ -305,6 +308,8 @@ class Orchestrator:
             if not current or current['profile'] != self.profile:
                 raise QueueAccountUnavailable('This account may not start work')
             self.queue.require_next(connection, item)
+            if self.catalog.changed_since(user['profile'], {body['session_id'], canonical_id}, newest):
+                raise RunDeferred('The chat changed while this message was prepared', 'active')
 
         def admit():
             if self._closed:
@@ -373,6 +378,12 @@ class Orchestrator:
     async def queue_add(self, user, session_id, body):
         self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model'))
         selection, default = self._selection(body.get('selection')), body.get('default_model')
+        # A second try waits for the first, so its answer is the last word on this key.
+        lock = self._queue_adds.setdefault((user['id'], body['idempotency_key']), asyncio.Lock())
+        async with lock:
+            return await self._queue_add(user, session_id, body, selection, default)
+
+    async def _queue_add(self, user, session_id, body, selection, default):
         self._queue_access(user, session_id)
         view = self.queue.repeated(user, session_id, body['input'], body['idempotency_key'], selection, default)
         if view is not None:
@@ -764,7 +775,8 @@ class Orchestrator:
             if 'id' not in run:
                 raise   # A queued message that never left: there is no run to record it on.
             if (admit is not None and isinstance(exc, NativeRunRejected) and self.queue.refused(
-                    run['id'], 'model' if isinstance(exc, NativeModelRejected) else 'refused')):
+                    run['id'], 'model' if isinstance(exc, NativeModelRejected) else 'refused',
+                    again=self.recovery_interval if isinstance(exc, NativeBusy) else None)):
                 return
             if isinstance(exc, (AttachmentError, NativeRunRejected)) and not self.get(user, run['id']).get('upstream_id'):
                 self.journal.finish(user['id'], run['id'], 'failed', error=str(exc))

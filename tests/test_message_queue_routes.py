@@ -264,7 +264,7 @@ async def test_the_client_asks_last_and_sends_nothing_when_refused(refuse):
 @pytest.mark.parametrize('status,code,outcome', [
     (400, 'model_selection_rejected', 'NativeModelRejected'), (400, None, 'NativeRunRejected'),
     (401, None, 'NativeRunRejected'), (413, 'body_too_large', 'NativeRunRejected'),
-    (429, 'rate_limit_exceeded', 'NativeRunRejected'), (503, 'gateway_draining', 'NativeRunRejected'),
+    (429, 'rate_limit_exceeded', 'NativeBusy'), (503, 'gateway_draining', 'NativeBusy'),
     # Hermes may have started, or still start, a run after any of these.
     (503, 'admission_queued', 'IntegrationUnavailable'), (503, 'storage_unavailable', 'IntegrationUnavailable'),
     (503, None, 'IntegrationUnavailable'), (500, None, 'IntegrationUnavailable'), (409, None, 'IntegrationUnavailable')])

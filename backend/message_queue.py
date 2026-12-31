@@ -36,6 +36,7 @@ WAITING = {
     'deployment': 'Waiting for an app update to finish.',
     'deletion': 'Waiting for a chat deletion to finish.',
     'unavailable': 'Waiting because Hermes cannot be reached. It will be tried again.',
+    'busy': 'Waiting because Hermes is busy. It will be tried again.',
 }
 # These belong to one item. Changing or removing that item clears them.
 ITEM_HOLDS = ('model', 'default', 'refused')
@@ -55,6 +56,7 @@ class MessageQueue:
         self.roots = roots or (lambda profile, ids: {sid: sid for sid in ids})
         self._sending = set()   # Items this process is submitting right now.
         self._waiting = {}      # Queue ID -> why the last attempt was put off.
+        self._busy = {}         # Queue ID -> when to ask a busy Hermes again.
         with closing(journal.connect()) as c, c:
             c.execute('''CREATE TABLE IF NOT EXISTS message_queues(
                 id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile TEXT NOT NULL,
@@ -75,6 +77,9 @@ class MessageQueue:
                 AND d.session_id=q.session_id AND d.state='deleted') OR q.hold='deleting' AND EXISTS(
                 SELECT 1 FROM session_deletion_operations o WHERE o.user_id=q.user_id AND o.profile=q.profile
                 AND o.operation_id=q.hold_ref AND o.state='deleted')''')])
+            c.execute('''UPDATE message_queues SET hold='kept',hold_ref=NULL,revision=revision+1 WHERE hold='deleting' AND EXISTS(
+                SELECT 1 FROM session_deletion_operations o WHERE o.user_id=message_queues.user_id
+                AND o.profile=message_queues.profile AND o.operation_id=message_queues.hold_ref AND o.state='refused')''')
 
     # -- identity ---------------------------------------------------------
 
@@ -219,8 +224,7 @@ class MessageQueue:
         if code:
             view['paused'] = dict(code=code, reason=PAUSED[code],
                                   item_id=look['hold_ref'] if code in ITEM_HOLDS else None)
-        elif look['blocked'] is None and queue['id'] in self._waiting:
-            code = self._waiting[queue['id']]
+        elif look['blocked'] is None and (code := self._waiting.get(queue['id'])):  # The worker can remove it any time.
             view['waiting'] = dict(code=code, reason=WAITING[code])
         return view
 
@@ -442,7 +446,7 @@ class MessageQueue:
             if chosen is None:
                 self._waiting.pop(queue['id'], None)
                 return None
-            delay = self._delay(c, queue)
+            delay = 'busy' if self._busy.get(queue['id'], 0) > time.monotonic() else self._delay(c, queue)
             if delay:
                 self._waiting[queue['id']] = delay
                 return None
@@ -534,11 +538,12 @@ class MessageQueue:
             c.execute('UPDATE message_queues SET hold=?,hold_ref=? WHERE id=?', (hold, item_id, queue_id))
         c.execute('UPDATE message_queues SET next_item=NULL WHERE id=?', (queue_id,))
 
-    def refused(self, run_id, hold):
+    def refused(self, run_id, hold, *, again=None):
         """Hermes said that it started nothing: the item returns, and its run never was.
 
         A run that stays would be a failed one the chat never had, and it would keep
-        the key the item needs to start later.
+        the key the item needs to start later. With ``again`` it is tried once more
+        after that many seconds, and nothing pauses.
         """
         with closing(self.journal.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
@@ -557,7 +562,13 @@ class MessageQueue:
             for table in ('run_selections', 'run_history_anchors', 'events', 'run_stop_intents'):
                 c.execute(f'DELETE FROM {table} WHERE run_id=?', (run_id,))
             self._touch(c, item['queue_id'])
-            self._pause(c, item['queue_id'], item['id'], 'stopped' if run['stopped'] else hold)
+            if run['stopped'] or again is None:
+                self._pause(c, item['queue_id'], item['id'], 'stopped' if run['stopped'] else hold)
+            else:
+                self._busy[item['queue_id']] = time.monotonic() + again
+                # Send now on a paused queue still means this item.
+                c.execute('UPDATE message_queues SET next_item=? WHERE id=? AND next_item IS NULL AND hold IS NOT NULL',
+                          (item['id'], item['queue_id']))
             return True
 
     def release(self, item):

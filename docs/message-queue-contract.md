@@ -79,7 +79,9 @@ receipts of the same user are removed whenever that user queues a message.
 
 If Hermes answers that it started nothing, the item returns to its place with its
 text, the queue pauses for it, and its run is deleted, all in one transaction. The
-chat keeps no failed run for it. Stop pressed meanwhile still counts. In the installed
+chat keeps no failed run for it. Stop pressed meanwhile still counts. A 429 and a
+draining Hermes are only a delay: nothing pauses, and the item is tried again at the
+normal pace. In the installed
 Hermes these answers come before a run exists: 400, 401, 413, 429, and 503 with the
 code `gateway_draining`. Its other 503 answers can follow an accepted request. They, a
 timeout and every other answer count as "may have left", and nothing is repeated.
@@ -98,6 +100,12 @@ does keep idempotency keys, but that cannot prove the outcome here. There is no 
 about a key without sending the request again, and a missing key proves nothing:
 finished keys go after 24 hours, belong to one access token, and are only in memory
 if their file cannot be opened. A changed chat history is refused without naming the run.
+
+The chat is read before the item starts. If it gets another message meanwhile, such as
+from a direct run or WhatsApp, the item goes back and the chat is read again.
+
+Two tries with the same key are handled one after the other. So a refused second try,
+together with an empty receipt, proves that the first one was not accepted either.
 
 ## In the browser
 

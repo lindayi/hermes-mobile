@@ -25,6 +25,10 @@ class NativeModelRejected(NativeRunRejected):
     """As above, because the chosen model or effort is not available."""
 
 
+class NativeBusy(NativeRunRejected):
+    """As above, but only for now: the same request can be accepted later."""
+
+
 class PhotoUnavailableBeforeAdmission(IntegrationUnavailable):
     """A photo capability failure proved that no local admission occurred."""
 
@@ -67,7 +71,9 @@ class GatewayClient:
                     raise NativeModelRejected('Selected reasoning is unavailable; refresh model choices and resend.')
                 # The installed Hermes sends these before it creates a run. Its other
                 # 503 answers can follow an accepted request, so they prove nothing.
-                if response.status_code != 503 or code == 'gateway_draining':
+                if response.status_code == 429 or response.status_code == 503 and code == 'gateway_draining':
+                    raise NativeBusy('Hermes is busy and did not accept this request, so nothing was started.')
+                if response.status_code != 503:
                     raise NativeRunRejected('Hermes did not accept this request, so nothing was started.')
             segments = urlparse(path).path.split('/')
             if (method.upper() == 'GET' and len(segments) == 4

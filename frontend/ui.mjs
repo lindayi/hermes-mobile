@@ -2882,7 +2882,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     queueButton.addEventListener('mousedown',event=>event.preventDefault()); // Keep the keyboard open.
     // Every Queue request without a known outcome, oldest first. None is ever dropped to
     // make room: its key is the only way to try the same message again without a copy.
-    const UNCONFIRMED=5;let turn=0;
+    const UNCONFIRMED=5,judged=new Set();let turn=0;
     const queueAttempts=()=>{try{const kept=JSON.parse(storage.get(queueKey));return Array.isArray(kept)?kept:[];}catch{return [];}};
     // This text may already be in the queue. Until that is known only Queue may repeat
     // it, because Queue uses the same key and the server adds one key only once.
@@ -2902,11 +2902,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const kept=queueAttempts(),attempt=kept.find(item=>item.idempotency_key===sendKey);if(!attempt)return;
       storage.set(queueKey,kept.length>1?JSON.stringify(kept.filter(item=>item!==attempt)):null);
       const open=currentQueue?.key===queueKey?currentQueue:null;
-      if(accepted && (open?open.text():drafts.get(session.id) ?? '').trim()===attempt.input){open?.empty();drafts.delete(session.id);storage.set(draftKey,null);}
+      if(accepted && (open?open.text():boxText(session.id)).trim()===attempt.input){open?.empty();drafts.delete(session.id);storage.set(draftKey,null);}
       open?.settled();
     };
     // A reply that was lost: the list or the server's record of the key names the request.
     const confirmQueued=view=>{
+      if(view.receipt)judged.add(view.receipt.idempotency_key);
       if(queueBusy)return;
       const known=[...view.items,view.sent,view.receipt?.state && view.receipt].map(item=>item?.idempotency_key);
       for(const attempt of queueAttempts())if(known.includes(attempt.idempotency_key))settleQueued(attempt.idempotency_key,true);
@@ -2916,7 +2917,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(version!==routeVersion || queueBusy)return;
       if(selectedPhotos.length){queueSaid('Photos cannot be queued yet. Your text and photos stay here. Send them when the current run has finished.');return;}
       const input=textarea.value.trim();if(!input)return;
-      const others=queueAttempts().filter(item=>item.input!==input);let attempt=unconfirmed();
+      const others=queueAttempts().filter(item=>item.input!==input);let attempt=unconfirmed();const again=!!attempt;
       if(!attempt){
         if(others.length>=UNCONFIRMED){queueSaid(`Message was not queued. Your text is kept. ${others.length} earlier messages are not confirmed yet. Queue one of them again, or use Clear local drafts in Settings.`);return;}
         if(!modelControls.canSubmit()){queueSaid('Saved model choice could not be checked. Reload before queueing.');return;}
@@ -2934,7 +2935,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }catch(error){
         if(queueOwner!==state.user?.id)return;
         // Only these answers come after the server has looked for an earlier try.
-        const refused=[400,404,409,413,422].includes(error.status);
+        let refused=[400,404,409,413,422].includes(error.status);
+        // A refused second try says nothing about the first one. Its record does.
+        const known=refused && again?await queue.receipt(sendKey):null;
+        if(queueOwner!==state.user?.id)return;
+        if(known){settleQueued(sendKey,true);return;}
+        refused&&=known===null;
         if(refused)settleQueued(sendKey,false);
         if(version!==routeVersion)return;
         if(error.status===401){expiredSession();return;}
@@ -3095,9 +3101,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,queueButton,send));
     queue=createMessageQueue({doc,win,api,h,button,icon,root,sessionId:session.id,current,active:()=>!!steeringRun && !finalStates.has(steeringStatus) && steeringStatus!=='idle',
       place:change=>keepPlace(messages,change),choice:async()=>{if(!await modelControls.reload() || !modelControls.canSubmit())return null;const selection=modelControls.selection(),shown=modelControls.shownDefault();return selection || shown?{selection,...(shown?{default_model:shown}:{})}:null;},
-      lookup(){const open=queueAttempts();return queueBusy || !open.length?null:open.at(-1-turn++%open.length).idempotency_key;},leave:()=>textarea.focus({preventScroll:true}),
+      // First the text in the box, then each one that has no answer yet, then in turn.
+      lookup(){const open=queueAttempts(),fresh=item=>item && !judged.has(item.idempotency_key),mine=unconfirmed();return queueBusy || !open.length?null:(fresh(mine)?mine:open.find(fresh) || open.at(-1-turn++%open.length)).idempotency_key;},
+      unasked:()=>queueAttempts().some(item=>!judged.has(item.idempotency_key)),leave:()=>textarea.focus({preventScroll:true}),
       changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
-    currentQueue={key:queueKey,text:()=>textarea.value,empty(){textarea.value='';},settled(){queueSaid(unconfirmed()?askAgain:'');offerQueue();}};
+    currentQueue={key:queueKey,text:()=>selectedPhotos.length?'':textarea.value,empty(){textarea.value='';},settled(){queueSaid(unconfirmed()?askAgain:'');offerQueue();}};
     const fit=foldBox(composer,textarea),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
