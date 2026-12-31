@@ -132,7 +132,24 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   // typed something else. After a reload it is not known, and the words decide.
   const draftOf = new Map();
   const attempts = new Map();
-  const inFlightSends = new Set(),photoPrompt='Please describe the attached image(s), including any visible text.';
+  const photoPrompt='Please describe the attached image(s), including any visible text.';
+  // One record for each message sent from here, by its idempotency key, until its
+  // outcome is known: {owner,sessionId,attempt,raw,photos,state,at}. It owns the text
+  // and the photos, so an answer settles its own message and nothing else, whatever
+  // was written, picked or sent since. The state is sending, uncertain, or returned
+  // when photos of a message that was not sent wait for their chat. Memory only.
+  const sends = new Map();
+  const sendsOf=(sessionId,status)=>[...sends.values()].filter(record=>record.sessionId===sessionId && (!status || record.state===status));
+  const dropPreview=photo=>{if(photo.previewUrl)win.URL?.revokeObjectURL?.(photo.previewUrl);photo.previewUrl='';};
+  const endSend=sendKey=>{for(const photo of sends.get(sendKey)?.photos || [])dropPreview(photo);sends.delete(sendKey);};
+  const clearSends=()=>{for(const sendKey of [...sends.keys()])endSend(sendKey);};
+  const clearAttempt=(sessionId,sendKey)=>{
+    if(attempts.get(sessionId)?.idempotency_key!==sendKey)return;
+    attempts.delete(sessionId);storage.set(key(`attempt:${sessionId}`),null);currentModelSync?.(state.user?.id,sessionId);
+  };
+  // What the reader has in the box. Text that is on its way is in its record instead.
+  const boxText=sessionId=>sends.get(draftOf.get(sessionId))?.state==='sending'?'':drafts.get(sessionId) ?? storage.get(key(`draft:${sessionId}`)) ?? '';
+  const setDraft=(sessionId,text)=>{drafts.set(sessionId,text);storage.set(key(`draft:${sessionId}`),text);draftOf.set(sessionId,null);};
   // Text that was not sent goes back in front of anything typed since.
   const unsentText=(raw,typed)=>!typed.trim()?raw:!raw.trim() || typed.trim()===raw.trim()?typed:`${raw.trimEnd()}\n\n${typed}`;
   // Identity state survives route replacement; a new row is not a new operation.
@@ -239,10 +256,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       inform(errorMessage(error),true);
     }
   }
-  function expiredSession() {authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();routeVersion++;state.user=null;drafts.clear();draftOf.clear();attempts.clear();api.clear();showAuth();inform('Your session expired. Sign in with your passkey to continue.',true);}
+  function expiredSession() {authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();routeVersion++;state.user=null;drafts.clear();draftOf.clear();attempts.clear();clearSends();api.clear();showAuth();inform('Your session expired. Sign in with your passkey to continue.',true);}
   async function signOut(remote=true) {
     if(remote)await api.request('/auth/logout',{method:'POST',body:{}});
-    authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();drafts.clear();draftOf.clear();attempts.clear();
+    authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();drafts.clear();draftOf.clear();attempts.clear();clearSends();
     try {for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user?.id}:`))win.sessionStorage.removeItem(name);}catch{}
     try {for(const name of Object.keys(win.localStorage))if(name.startsWith(`hermes:${state.user?.id}:`))win.localStorage.removeItem(name);}catch{}
     api.clear();state.user=null;showAuth();inform('Signed out. Local drafts on this device were cleared.');
@@ -287,7 +304,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
       sections.append(section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
+    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
     content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
   // A push registration belongs to one sign-in. This record lives for one page
@@ -762,7 +779,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   async function completeDeletion(id,owner) {
     deletions.set(deletionKey(owner,id),'deleted');
-    memory.forget(id);drafts.delete(id);draftOf.delete(id);attempts.delete(id);
+    memory.forget(id);drafts.delete(id);draftOf.delete(id);attempts.delete(id);for(const record of sendsOf(id))endSend(record.attempt.idempotency_key);
     for(const name of ['draft','attempt','run'])for(const persistent of [false,true])storage.set(`hermes:${owner}:${name}:${id}`,null,persistent);
     for(const persistent of [false,true])storage.set(`hermes:${owner}:model-controls:${JSON.stringify([owner,id])}`,null,persistent);
     try{for(const name of Object.keys(win.sessionStorage)){const prefix=`hermes:${owner}:steer:`;if(name.startsWith(prefix) && name.slice(prefix.length,name.lastIndexOf(':'))===id)win.sessionStorage.removeItem(name);}}catch{}
@@ -921,7 +938,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     view.className='messages saved-view';view.setAttribute('aria-label','Conversation');view.setAttribute('aria-busy','true');
     const draftKey=key(`draft:${sessionId}`),textarea=messageBox(),opened=watchOpened(view),stale=h('div',{class:'stale-view',role:'status',hidden:true});
     const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
-    textarea.value=drafts.get(sessionId) ?? storage.get(draftKey) ?? '';textarea.addEventListener('input',typed);
+    textarea.value=boxText(sessionId);textarea.addEventListener('input',typed);
     content.replaceChildren(header,view,stale,h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
       h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true}))));
     view.scrollTop=view.scrollHeight;
@@ -1222,24 +1239,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!current())return;
     }
     const draftKey=key(`draft:${session.id}`);
-    const textarea = early?.textarea ?? messageBox(),savedDraft=drafts.get(session.id) ?? storage.get(draftKey) ?? '';
+    const textarea = early?.textarea ?? messageBox(),savedDraft=boxText(session.id);
     if(textarea.value!==savedDraft)textarea.value=savedDraft;
     // Moving the box into the fresh composer drops focus, so note it first.
     const typing=early && doc.activeElement===textarea?[textarea.selectionStart,textarea.selectionEnd]:null;
     const selectedPhotos=[];
-    let pendingPhotoSubmission=null;
     const photoInput=h('input',{class:'photo-input',type:'file',hidden:true,multiple:true,accept:'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp','aria-label':'Add photos'});
     const addPhotos=button('',()=>photoInput.click(),'quiet',{'aria-label':'Add photos',title:'Add up to four JPEG, PNG, or WebP photos'});
     addPhotos.append(icon('image'));
     const photoTray=h('div',{class:'photo-tray',hidden:true,'aria-label':'Selected photos'});
     const photoStatus=h('p',{class:'photo-status caption',role:'status','aria-live':'polite',hidden:true});
-    const releasePreview=photo=>{if(photo.previewUrl)win.URL?.revokeObjectURL?.(photo.previewUrl);};
     const releasePhoto=async photo=>{if(photo.metadata)try{await api.request(`/sessions/${encodeURIComponent(session.id)}/attachments/${photo.metadata.id}`,{method:'DELETE'});}catch{}};
-    const clearPhotos=(release=true)=>{const retained=new Set(pendingPhotoSubmission?.attachmentIds || []);for(const photo of selectedPhotos){if(release && !retained.has(photo.metadata?.id))void releasePhoto(photo);releasePreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
+    // Photos of an uncertain message stay as they are until its outcome is known.
+    const lockedPhoto=photo=>sendsOf(session.id,'uncertain').some(record=>record.photos.includes(photo));
+    const clearPhotos=()=>{for(const photo of selectedPhotos){if(!lockedPhoto(photo))void releasePhoto(photo);dropPreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
     const renderPhotoSelection=()=>{
       photoTray.replaceChildren();
       selectedPhotos.forEach((photo,index)=>{
-        if(photo.sending)return;
         const remove=button('Remove',event=>{
           if(photo.removing)return;
           photo.removing=true;
@@ -1257,21 +1273,25 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             if(!current())return;
             const position=selectedPhotos.indexOf(photo);
             if(position<0)return;
-            releasePreview(photo);selectedPhotos.splice(position,1);photoStatus.hidden=true;renderPhotoSelection();
+            dropPreview(photo);selectedPhotos.splice(position,1);photoStatus.hidden=true;renderPhotoSelection();
           });
         },'quiet photo-remove',{'aria-label':`Remove photo ${index+1}`});
-        const inFlight=pendingPhotoSubmission?.attachmentIds.includes(photo.metadata?.id);
-        remove.disabled=!!inFlight || !!photo.removing;remove.dataset.locked=String(!!inFlight || !!photo.removing);
+        remove.disabled=lockedPhoto(photo) || !!photo.removing;remove.dataset.locked=String(remove.disabled);
         const preview=photo.previewUrl || photo.metadata?.url;
         photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${index+1}`}):h('span',{class:'caption'},'Photo selected'),remove));
       });
       photoTray.hidden=!photoTray.childNodes.length;
     };
+    // The photos of a message leave the box with it. What comes back goes before newer ones.
+    const takePhotos=photos=>{for(const photo of photos)if(selectedPhotos.includes(photo))selectedPhotos.splice(selectedPhotos.indexOf(photo),1);renderPhotoSelection();};
+    const previewOf=file=>{try{return win.URL?.createObjectURL?.(file) || '';}catch{return '';}};
+    const returnPhotos=photos=>{selectedPhotos.unshift(...photos);renderPhotoSelection();};
     photoInput.addEventListener('change',()=>{
       const files=[...(photoInput.files || [])];
       photoInput.value='';
       if(!files.length)return;
-      if(selectedPhotos.length+files.length>4){
+      // Photos on their way can come back, so they count too.
+      if(selectedPhotos.length+files.length+sendsOf(session.id,'sending').reduce((sum,record)=>sum+record.photos.length,0)>4){
         photoStatus.hidden=false;photoStatus.textContent='Choose no more than four photos per message.';
         return;
       }
@@ -1288,11 +1308,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           photoStatus.hidden=false;photoStatus.textContent='Choose a JPEG, PNG, or WebP photo.';
           return null;
         }
-        let previewUrl='';
-        try{previewUrl=win.URL?.createObjectURL?.(file) || '';}catch{}
-        return {file,previewUrl,uploadKey:win.crypto.randomUUID(),metadata:null};
+        return {file,previewUrl:previewOf(file),uploadKey:win.crypto.randomUUID(),metadata:null};
       });
-      if(supported.some(photo=>!photo)){for(const photo of supported)if(photo)releasePreview(photo);return;}
+      if(supported.some(photo=>!photo)){for(const photo of supported)if(photo)dropPreview(photo);return;}
       selectedPhotos.push(...supported);
       photoStatus.hidden=true;photoStatus.textContent='';
       renderPhotoSelection();
@@ -1301,22 +1319,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // A message shows as soon as it is sent. Its key links the one copy on
     // screen to the attempt journal until the server or saved history has it.
     const sentMessages=new Map();let openedText=textarea.value.trim(),emptyChat=null;
-    const sendState=(attempt,state)=>{
-      const node=sentMessages.get(attempt.idempotency_key);if(!node)return;
-      const retry=state==='uncertain'?button('Retry',()=>{
-        const saved=attempts.get(session.id);if(!current() || saved?.idempotency_key!==attempt.idempotency_key)return;
-        if(dispatch===submit)return action(send,()=>submit(saved));
+    const sendState=record=>{
+      const {attempt}=record,sendKey=attempt.idempotency_key,node=sentMessages.get(sendKey);if(!node)return;
+      const uncertain=record.state==='uncertain',newest=()=>attempts.get(session.id)?.idempotency_key===sendKey;
+      // The journal holds only the newest attempt, so only that one can be retried.
+      const retry=uncertain && newest()?button('Retry',()=>{
+        if(!current() || !newest())return;
+        if(dispatch===submit)return action(send,()=>submit(attempts.get(session.id)));
         inform('This message can be retried when the current run has finished.');
       },'secondary',{'aria-label':'Retry this message'}):null;
-      node.querySelector('.send-state')?.remove();node.dataset.sendState=state;
-      node.append(h('div',{class:'send-state caption',role:'status'},h('span',{},retry?'Not confirmed. This message may already have been sent.':'Sending…'),retry));
+      node.querySelector('.send-state')?.remove();node.dataset.sendState=record.state;
+      node.append(h('div',{class:'send-state caption',role:'status'},h('span',{},uncertain?'Not confirmed. This message may already have been sent.':'Sending…'),retry));
     };
-    const showSent=(attempt,photos,state)=>{
-      let node=sentMessages.get(attempt.idempotency_key);
+    const showSent=record=>{
+      const {attempt,photos}=record;let node=sentMessages.get(attempt.idempotency_key);
       if(!node){
-        // The journal holds only the newest attempt, so only that one can be retried.
         for(const older of sentMessages.values())older.querySelector('.send-state button')?.remove();
-        node=renderMessage({role:'user',content:attempt.input,session_id:session.id});node.sentAt=Date.now()/1000;
+        node=renderMessage({role:'user',content:attempt.input,session_id:session.id});node.sentAt=record.at;
         if(photos.length)node.append(h('div',{class:'message-photos','aria-label':'Attached photos'},...photos.map(photo=>{
           const src=photo.previewUrl || photo.metadata?.url;
           return src?h('img',{src,alt:'Attached photo'}):h('p',{class:'caption'},'Photo attached');
@@ -1325,10 +1344,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }
       emptyChat=messages.querySelector('.empty') || emptyChat;emptyChat?.remove();
       if(node!==messages.lastElementChild)messages.append(node);
-      sendState(attempt,state);
+      sendState(record);
     };
-    const withdrawSent=attempt=>{
-      sentMessages.get(attempt.idempotency_key)?.remove();sentMessages.delete(attempt.idempotency_key);
+    const withdrawSent=sendKey=>{
+      sentMessages.get(sendKey)?.remove();sentMessages.delete(sendKey);
       if(emptyChat && !messages.querySelector('.message,details,.card'))messages.append(emptyChat);
     };
     const savedRun=run=>[...messages.querySelectorAll('[data-turn-start=true][data-history-id]')].some(node=>node.dataset.historyRun===run.id);
@@ -1338,8 +1357,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // The copy on screen becomes the saved message, unless history already has it.
     const settleSent=(attempt,run)=>{
       ran(run,attempt.input);
-      const node=sentMessages.get(attempt.idempotency_key);if(!node)return false;
-      if(savedRun(run)){withdrawSent(attempt);return false;}
+      const node=sentMessages.get(attempt.idempotency_key);if(!node)return null;
+      if(savedRun(run)){withdrawSent(attempt.idempotency_key);return null;}
       sentMessages.delete(attempt.idempotency_key);
       const atBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
       const saved=renderMessage({role:'user',content:attempt.input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments});
@@ -1349,7 +1368,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       delete node.dataset.sendState;Object.assign(node.dataset,saved.dataset);
       node.after(...renderReminders(run));approvalHistoryAnchors=null;
       if(atBottom)messages.scrollTop=messages.scrollHeight;
-      return true;
+      return node;
     };
     const restoreText=(raw,onlyIfEmpty=false)=>{
       const typed=textarea.value;
@@ -1358,24 +1377,26 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const next=unsentText(raw,typed),shift=typed.trim()?next.length-typed.length:0,start=textarea.selectionStart+shift,end=textarea.selectionEnd+shift;
       if(next===typed)return false;
       textarea.value=next;if(shift)textarea.setSelectionRange(start,end);
-      drafts.set(session.id,next);storage.set(draftKey,next);return true;
+      setDraft(session.id,next);return true;
     };
     const sameDraft=attempt=>draftOf.has(session.id)?draftOf.get(session.id)===attempt.idempotency_key:(drafts.get(session.id) ?? textarea.value).trim()===attempt.input;
-    // Sent photos leave the box. Photos that were not sent can be changed again.
-    const settlePhotos=(attempt,sent)=>{
-      const ids=attempt.attachment_ids || [],held=pendingPhotoSubmission?.attachmentIds;
-      if(sent)for(const photo of selectedPhotos.filter(photo=>ids.includes(photo.metadata?.id))){releasePreview(photo);selectedPhotos.splice(selectedPhotos.indexOf(photo),1);}
-      if(held?.length===ids.length && held.every(id=>ids.includes(id)))pendingPhotoSubmission=null;
-      renderPhotoSelection();
-    };
     // A reply can arrive after this chat was reopened. The open view shows it.
     currentSends={owner:state.user?.id,sessionId:session.id,
-      uncertain(attempt,raw){sendState(attempt,'uncertain');if(restoreText(raw,true))draftOf.set(session.id,attempt.idempotency_key);},
-      rejected(attempt,raw){withdrawSent(attempt);settlePhotos(attempt,false);restoreText(raw);},
+      uncertain(record){
+        const sendKey=record.attempt.idempotency_key;sendState(record);returnPhotos(record.photos);
+        // Only the newest message can be retried from the box. The text of an older one stays in the chat.
+        if(attempts.get(session.id)?.idempotency_key===sendKey && restoreText(record.raw,true))draftOf.set(session.id,sendKey);
+      },
+      rejected(record){
+        const sendKey=record.attempt.idempotency_key;withdrawSent(sendKey);returnPhotos(record.photos);restoreText(record.raw);
+        // From now on this is the reader's own draft, which no other message may clear.
+        if(draftOf.get(session.id)===sendKey)draftOf.set(session.id,null);
+      },
       accepted(attempt,run,draftSent){
-        settlePhotos(attempt,true);if(draftSent)textarea.value='';
-        if(!settleSent(attempt,run))return;
-        if(!sentMessages.size && !liveRun(run) && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
+        if(draftSent)textarea.value='';
+        const node=settleSent(attempt,run);if(!node)return;
+        const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4);
+        if(!later && !liveRun(run) && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
       }};
     const approvalNotice=h('div',{class:'approval-notice',role:'status','aria-live':'polite',hidden:true});
     const approvalCards=new Map(),approvalItems=new Map(),approvalFinals=new Map(),approvalCardViews=new Map(),approvalActionStates=new Map(),approvalDetailReads=new Map(),
@@ -2428,43 +2449,45 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       attempts.set(session.id,pending);storage.set(key(`attempt:${session.id}`),JSON.stringify(pending));
     }
     const savedSend=(sendKey,items)=>items?.some(item=>item.role==='user' && item.kind!=='guidance' && item.idempotency_key===sendKey);
-    const forgetSend=attempt=>{
-      attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);
+    // History has this message, so nothing of it is left to send.
+    const forgetSend=sendKey=>{
+      withdrawSent(sendKey);takePhotos(sends.get(sendKey)?.photos || []);endSend(sendKey);
+      const attempt=attempts.get(session.id);if(attempt?.idempotency_key!==sendKey)return false;
       if(sameDraft(attempt)){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+      clearAttempt(session.id,sendKey);return true;
     };
-    if(pending?.idempotency_key && (accepted?.idempotency_key===pending.idempotency_key || savedSend(pending.idempotency_key,result.items))){
-      forgetSend(pending);pending=null;
-    }
     settleSavedSend=items=>{
       // Earlier uncertain messages count too. Only the newest one is in the journal.
-      for(const sendKey of [...sentMessages.keys()]){
-        if(!savedSend(sendKey,items))continue;
-        withdrawSent({idempotency_key:sendKey});
-        const attempt=attempts.get(session.id);if(attempt?.idempotency_key!==sendKey)continue;
-        forgetSend(attempt);settlePhotos(attempt,true);photoStatus.hidden=true;currentModelSync?.(state.user?.id,session.id);
-      }
+      for(const sendKey of [...sentMessages.keys()])if(savedSend(sendKey,items) && forgetSend(sendKey))photoStatus.hidden=true;
     };
+    if(pending)attempts.set(session.id,pending);
+    for(const sendKey of new Set([...sendsOf(session.id).map(record=>record.attempt.idempotency_key),pending?.idempotency_key]))
+      if(sendKey && (accepted?.idempotency_key===sendKey || savedSend(sendKey,result.items)))forgetSend(sendKey);
+    pending=attempts.get(session.id);
     if(pending?.upload_pending===true && !Array.isArray(pending.attachment_ids)){
-      if(pending.input!==photoPrompt)restoreText(pending.input);
+      const raw=sends.get(pending.idempotency_key)?.raw ?? (pending.input===photoPrompt?'':pending.input);
       // Files do not survive composer teardown; only this marker proves no run dispatch.
-      attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);
+      endSend(pending.idempotency_key);clearAttempt(session.id,pending.idempotency_key);restoreText(raw);
       pending=null;
       photoStatus.hidden=false;
       photoStatus.textContent='Photos could not be restored. Your draft is retained; select them again before sending.';
     }
-    if(Array.isArray(pending?.attachment_ids) && pending.attachment_ids.length<=4){
-      for(const id of pending.attachment_ids){
-        if(typeof id!=='string' || !/^[a-f0-9]{32}$/.test(id))continue;
-        selectedPhotos.push({file:null,previewUrl:'',uploadKey:'',metadata:{
-          id,status:'pending',url:photoURL(session.id,id)}});
+    // After a reload only the journal knows the message, and nobody waits for its answer.
+    if(pending?.idempotency_key && pending.input && !sends.has(pending.idempotency_key)){
+      const ids=Array.isArray(pending.attachment_ids) && pending.attachment_ids.length<=4?pending.attachment_ids:[];
+      sends.set(pending.idempotency_key,{owner:state.user?.id,sessionId:session.id,attempt:pending,state:'uncertain',at:Date.now()/1000,
+        raw:textarea.value.trim()===pending.input?textarea.value:pending.input===photoPrompt?'':pending.input,
+        photos:ids.filter(id=>typeof id==='string' && /^[a-f0-9]{32}$/.test(id)).map(id=>({file:null,previewUrl:'',uploadKey:'',metadata:{id,status:'pending'}}))});
+    }
+    for(const record of sendsOf(session.id)){
+      for(const photo of record.photos){
+        if(photo.metadata)photo.metadata.url=photoURL(session.id,photo.metadata.id);
+        if(record.state==='returned' && photo.file)photo.previewUrl=previewOf(photo.file);
       }
-      pendingPhotoSubmission={attachmentIds:[...pending.attachment_ids],photos:[...selectedPhotos]};
-      renderPhotoSelection();
+      if(record.state!=='sending')selectedPhotos.push(...record.photos);
+      if(record.state==='returned')sends.delete(record.attempt.idempotency_key);else showSent(record);
     }
-    if(pending?.idempotency_key && pending.input){
-      attempts.set(session.id,pending);
-      showSent(pending,selectedPhotos,inFlightSends.has(pending.idempotency_key)?'sending':'uncertain');
-    }
+    renderPhotoSelection();
     let draftRevision=0;
     textarea.addEventListener('input',()=>{if(version!==routeVersion)return;draftRevision++;draftOf.set(session.id,null);drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);});
     // Capability gated steering never falls back to submitting a new turn.
@@ -2567,6 +2590,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           throw new Error('The original text and photo selection must be retried unchanged while the send outcome is uncertain.');
         }
       }
+      if(previous?.input===input && sends.get(previous.idempotency_key)?.state==='sending')throw new Error('This message is still being sent. Wait for its result before you send it again.');
+      if(selectedPhotos.some(photo=>photo.removing)){
+        photoStatus.hidden=false;photoStatus.textContent='Photo selection changed before sending. The remaining selected photos are ready to send.';
+        return;
+      }
       if(previous?.input!==input && !modelControls.canSubmit())throw new Error('Saved model choice could not be checked. Reload before sending.');
       const selection=modelControls.selection();
       const attempt=previous?.input===input ? previous : {input,idempotency_key:win.crypto.randomUUID(),upload_pending:true,...(selection?{selection}:{} )};
@@ -2575,18 +2603,26 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         : [...selectedPhotos];
       attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));syncModelLock();
       const owner=state.user?.id;
+      const sendKey=attempt.idempotency_key,earlier=sends.get(sendKey);
       // The box empties now; the stored draft keeps the text until the outcome is known.
-      const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:input===photoPrompt?'':input;
-      if(took){draftOf.set(session.id,attempt.idempotency_key);if(raw.trim()){drafts.set(session.id,raw);storage.set(draftKey,raw);}textarea.value='';openedText='';}
-      const held=()=>owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key;
+      const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:earlier?.raw ?? (input===photoPrompt?'':input);
+      const record={owner,sessionId:session.id,attempt,raw,photos:submittedPhotos,state:'sending',at:earlier?.at ?? Date.now()/1000};
+      sends.delete(sendKey);sends.set(sendKey,record);takePhotos(submittedPhotos);
+      if(took){if(raw.trim())setDraft(session.id,raw);draftOf.set(session.id,sendKey);textarea.value='';openedText='';}
+      // Gone when history already showed the message, after a deletion and after signing out.
+      const open=()=>owner===state.user?.id?sends.get(sendKey):null;
       const openView=()=>owner===state.user?.id && currentSends?.owner===owner && currentSends.sessionId===session.id?currentSends:null;
       const notSent=()=>{
-        inFlightSends.delete(attempt.idempotency_key);
-        const text=held()?raw:'',view=openView();
-        if(view)view.rejected(attempt,text);
-        else if(text.trim()){const next=unsentText(text,drafts.get(session.id) ?? '');drafts.set(session.id,next);storage.set(draftKey,next);}
+        const own=open();if(!own)return;
+        const view=openView(),typed=boxText(session.id);
+        sends.delete(sendKey);clearAttempt(session.id,sendKey);
+        if(view){view.rejected(own);return;}
+        if(own.raw.trim())setDraft(session.id,unsentText(own.raw,typed));
+        if(own.photos.length){for(const photo of own.photos)dropPreview(photo);own.state='returned';sends.set(sendKey,own);}
       };
-      inFlightSends.add(attempt.idempotency_key);showSent(attempt,submittedPhotos,'sending');
+      // Leaving the chat before its photos are uploaded cancels the message. The files stay.
+      const dropUploads=()=>{for(const photo of submittedPhotos)if(photo.metadata){void releasePhoto(photo);photo.metadata=null;photo.uploadKey=win.crypto.randomUUID();}};
+      showSent(record);
       messages.scrollTop=messages.scrollHeight;
       composerAction.set('sending');connection.run('sending');const token=connection.token();
       let run,runDispatched=false;try{
@@ -2598,25 +2634,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             method:'POST',rawBody:photo.file,headers:{'Idempotency-Key':photo.uploadKey}});
           if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('Photo upload response was invalid.');
           photo.metadata=metadata;
-          if(!current() || !selectedPhotos.includes(photo) || photo.removing){
-            void releasePhoto(photo);notSent();
-            if(!Array.isArray(attempt.attachment_ids) && owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-              attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
-            }
-            if(current()){connection.failure(token);composerAction.set('idle');syncModelLock();}
-            return;
-          }
-        }
-        if(submittedPhotos.some(photo=>!selectedPhotos.includes(photo) || photo.removing)){
-          pendingPhotoSubmission=null;notSent();
-          if(!Array.isArray(attempt.attachment_ids) && owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-            attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
-          }
-          connection.failure(token);composerAction.set('idle');syncModelLock();
-          photoStatus.hidden=false;
-          photoStatus.textContent='Photo selection changed before sending. The remaining selected photos are ready to send.';
-          renderPhotoSelection();
-          return;
+          if(!current()){dropUploads();notSent();return;}
         }
         // A text message says by itself that it is being sent.
         photoStatus.hidden=!submittedPhotos.length;
@@ -2626,15 +2644,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         attempt.attachment_ids=attachments;
         delete attempt.upload_pending;
         attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));
-        pendingPhotoSubmission={attachmentIds:attachments,photos:submittedPhotos};
-        for(const photo of submittedPhotos)photo.sending=true;
-        renderPhotoSelection();
         const {attachment_ids: savedAttachmentIds,legacy_text: savedLegacyText,...requestAttempt}=attempt;
         runDispatched=true;
         run=await api.request('/runs',{method:'POST',body:{session_id:session.id,...requestAttempt,...(attachments.length?{attachments}:{})}});
-        inFlightSends.delete(attempt.idempotency_key);connection.success(token);
+        connection.success(token);
       }catch(error){
-        connection.failure(token);for(const photo of submittedPhotos)photo.sending=false;
+        connection.failure(token);
         // Upload errors cannot admit a run, even if the upload response was lost.
         const rejectedBeforeAdmission=!runDispatched || [400,413,422,507].includes(error.status)
           || error.status===503 && ['photos_disabled_before_admission','photos_unavailable_before_admission'].includes(error.code)
@@ -2642,38 +2657,27 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         // The status lines take room from the chat. A reader at the bottom keeps the bottom.
         const followed=version===routeVersion && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
         if(followed)(win.requestAnimationFrame || (next=>next()))(()=>{if(version===routeVersion)messages.scrollTop=messages.scrollHeight;});
-        if(rejectedBeforeAdmission){
-          pendingPhotoSubmission=null;notSent();
-          if(owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-            attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);currentModelSync?.(owner,session.id);
-          }
-        }else{
-          inFlightSends.delete(attempt.idempotency_key);openView()?.uncertain(attempt,held()?raw:'');
-        }
+        if(rejectedBeforeAdmission){if(!runDispatched && !current())dropUploads();notSent();}
+        else{const own=open();if(own){own.state='uncertain';openView()?.uncertain(own);}}
         if(version===routeVersion){
           photoStatus.hidden=false;
           photoStatus.textContent=rejectedBeforeAdmission
             ? `${submittedPhotos.length?'Photo or message was not sent. Your text and selected photos are retained.':'Message was not sent. Your text is retained.'} ${error.message || 'Correct the issue and try again.'}`
             : `The send outcome is uncertain. ${submittedPhotos.length?'Your text and submitted photos are retained':'Your text is retained'}; retry the original request unchanged. ${error.message || ''}`;
-          renderPhotoSelection();composerAction.set('idle');syncModelLock();
+          composerAction.set('idle');syncModelLock();
         }
         throw error;
       }
       if(owner!==state.user?.id)return;
       photoStatus.hidden=true;photoStatus.textContent='';
       storage.set(key(`run:${session.id}`),run.id,true);
-      let draftSent=false;
-      if(attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
-        // Only the submitted draft goes. Anything typed since then stays.
-        draftSent=sameDraft(attempt);if(draftSent){drafts.delete(session.id);storage.set(draftKey,null);}
-        attempts.delete(session.id);
-        storage.set(key(`attempt:${session.id}`),null);
-        syncModelLock();
-      }
-      if(version!==routeVersion){currentModelSync?.(owner,session.id);openView()?.accepted(attempt,run,draftSent);return;}
-      const settled=settleSent(attempt,run);
-      for(const photo of submittedPhotos){const position=selectedPhotos.indexOf(photo);if(position>=0){releasePreview(photo);selectedPhotos.splice(position,1);}}
-      pendingPhotoSubmission=null;renderPhotoSelection();
+      // Only the submitted draft goes. Anything typed since then stays.
+      const draftSent=attempts.get(session.id)?.idempotency_key===sendKey && sameDraft(attempt);
+      if(draftSent){drafts.delete(session.id);storage.set(draftKey,null);}
+      clearAttempt(session.id,sendKey);
+      if(version!==routeVersion){openView()?.accepted(attempt,run,draftSent);endSend(sendKey);return;}
+      syncModelLock();
+      const settled=settleSent(attempt,run);endSend(sendKey);
       loadTelemetry();
       // Saved history already shows this run and its answer.
       if(!settled && (savedRun(run) || liveRun(run))){if(finalStates.has(run.status))storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;}
@@ -3830,7 +3834,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(destroyed || version!==routeVersion)return;
       await preparePresenceIdentity(data,()=>!destroyed && version===routeVersion);
       if(destroyed || version!==routeVersion)return;
-      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();draftOf.clear();attempts.clear();}
+      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();draftOf.clear();attempts.clear();clearSends();}
       state.user=data.user;shell();renewPush();
       const params=new URL(win.location.href).searchParams;
       const notification=params.get('notification') || params.get('inbox');

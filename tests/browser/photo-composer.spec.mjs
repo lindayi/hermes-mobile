@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix='photo-browser-route-') as temporary:
 
 test('photo picker icon stays accessible and removal retries only the remaining photo',async t=>{
   const calls=[],uploads=[],runs=[],deletes=[];
-  let finishSecond,notifySecond;
+  let failSecond,notifySecond,finishDelete;
   const secondStarted=new Promise(resolve=>{notifySecond=resolve;});
   const photoBytes=Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=',
@@ -115,12 +115,12 @@ test('photo picker icon stays accessible and removal retries only the remaining 
         const metadata={id,status:'pending',url:`/sessions/photo-session/attachments/${id}`};
         if(uploads.length===2){
           notifySecond();
-          finishSecond=()=>json(res,metadata,201);
+          failSecond=()=>json(res,{detail:'Synthetic upload failure'},503);
           return;
         }
         return json(res,metadata,201);
       }
-      if(req.method==='DELETE'){deletes.push(path);return json(res,{released:true});}
+      if(req.method==='DELETE'){deletes.push(path);finishDelete=()=>json(res,{released:true});return;}
       if(path==='/runs' && req.method==='POST'){
         const body=JSON.parse(await new Promise(resolve=>{let data='';req.setEncoding('utf8');req.on('data',chunk=>data+=chunk);req.on('end',()=>resolve(data));}));
         runs.push(body);
@@ -182,16 +182,26 @@ test('photo picker icon stays accessible and removal retries only the remaining 
   assert.equal(chooserCount,1,'one keyboard activation must open the file chooser once');
   await page.getByRole('button',{name:'Send message'}).click();
   await secondStarted;
+  assert.equal(await page.locator('.photo-preview').count(),0,'photos leave the box with the message that shows them');
+  assert.equal(await page.locator('.message-photos img').count(),2);
+  assert.equal(await page.getByRole('button',{name:'Remove photo 1'}).count(),0,'a photo cannot be taken out of a message on its way');
+  failSecond();
+  await page.getByText(/Photo or message was not sent/).waitFor();
+  assert.equal(await page.locator('.photo-preview').count(),2,'a failed upload puts both back');
+  // Send while the removal is still open: the removed photo must not go along.
   await page.getByRole('button',{name:'Remove photo 1'}).click();
-  finishSecond();
+  await page.getByRole('button',{name:'Send message'}).click();
   await page.getByText(/Photo selection changed before sending/).waitFor();
+  while(!finishDelete)await new Promise(resolve=>setTimeout(resolve,10));
+  finishDelete();
+  await page.waitForFunction(()=>document.querySelectorAll('.photo-preview').length===1);
   assert.equal(runs.length,0,'removed IDs must not reach native run admission');
   assert.deepEqual(deletes,['/sessions/photo-session/attachments/00000000000000000000000000000001']);
   assert.equal(await page.locator('.photo-preview').count(),1);
   await page.getByRole('button',{name:'Send message'}).click();
   await page.waitForFunction(()=>document.querySelector('.photo-status')?.hidden===true);
-  assert.equal(uploads.length,2);
-  assert.deepEqual(runs[0].attachments,['00000000000000000000000000000002']);
+  assert.equal(uploads.length,3,'only the photo whose upload failed is uploaded again');
+  assert.deepEqual(runs[0].attachments,['00000000000000000000000000000003']);
   assert.deepEqual(calls.filter(call=>call==='POST /runs').length,1);
 });
 
@@ -322,7 +332,9 @@ test('photo picker icon stays accessible and removal retries only the remaining 
      await page.waitForFunction(()=>document.querySelector('.photo-status')?.textContent==='Uploading photo 2 of 2…');
      while(!finishFailedUpload)await new Promise(resolve=>setTimeout(resolve,10));
      const originalAttempt=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('hermes:photo-owner:attempt:photo-session')));
-     const previews=await page.locator('.photo-preview img').evaluateAll(images=>images.map(image=>image.src));
+     // While it is being sent, the message has the photos.
+     const previews=await page.locator('.message-photos img').evaluateAll(images=>images.map(image=>image.src));
+     assert.equal(previews.length,2);
      finishFailedUpload();
      await page.waitForFunction(()=>document.querySelector('[aria-label="Send message"]')?.dataset.state==='idle');
      assert.equal(runs.length,0,'an upload error cannot have admitted a run');
@@ -393,9 +405,15 @@ test('photo picker icon stays accessible and removal retries only the remaining 
      }
      if(scenario==='cancel'){
       while(!finishUpload)await new Promise(resolve=>setTimeout(resolve,10));
-      await page.getByRole('button',{name:'Remove photo 1'}).click();finishUpload();
-      await page.waitForFunction(()=>document.querySelector('[aria-label="Send message"]')?.dataset.state==='idle');
-      assert.equal(runs.length,0);
+      assert.equal(await page.getByRole('button',{name:'Remove photo 1'}).count(),0,'the message that is being sent has the photo');
+      // Leaving during the upload is the cancellation. The upload is released, the file and the text are not lost.
+      const released=page.waitForResponse(response=>response.request().method()==='DELETE');
+      await page.getByRole('button',{name:'Back to chats'}).click();finishUpload();await released;
+      await page.getByRole('button',{name:'Photo repair'}).click();
+      await page.getByRole('button',{name:'Remove photo 1'}).waitFor();
+      assert.equal(runs.length,0);assert.equal(await text.inputValue(),'New text');
+      await page.getByRole('button',{name:'Remove photo 1'}).click();
+      await page.waitForFunction(()=>!document.querySelector('.photo-preview'));
      }else{
       await page.getByText(/Photo or message was not sent/).waitFor();
       await page.getByRole('button',{name:'Remove photo 1'}).click();

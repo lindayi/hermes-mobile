@@ -10,7 +10,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const refused=status=>Object.assign(new Error('Synthetic refusal'),{status});
 
 async function open({snapshot={items:[],run:null},post,upload,journal}={}) {
-  const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,streams=[],posts=[];
+  const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,streams=[],posts=[],runs=new Map();
   win.EventSource=class {constructor(url){this.url=url;this.on={};streams.push(this);}addEventListener(name,fn){this.on[name]=fn;}close(){this.closed=true;}};
   win.URL.createObjectURL=file=>`blob:${file.name}`;win.URL.revokeObjectURL=()=>{};
   if(journal)win.sessionStorage.setItem('hermes:u:attempt:s1',JSON.stringify(journal));
@@ -21,10 +21,11 @@ async function open({snapshot={items:[],run:null},post,upload,journal}={}) {
     if(path.includes('/messages'))return path.includes('latest=true')?current:current.older;
     if(path.endsWith('/attachments'))return upload?upload():{id:'1'.repeat(32),status:'pending'};
     if(path==='/runs'){posts.push(options.body);return post(options.body,posts.length);}
+    if(path.startsWith('/runs/') && runs.has(path.slice(6)))return runs.get(path.slice(6));
     return {items:[]};
   }},win);
   const named=name=>[...doc.querySelectorAll('button')].find(el=>el.getAttribute('aria-label')===name || el.textContent.trim()===name);
-  const h={doc,win,posts,streams,named,box:()=>doc.querySelector('textarea'),sent:()=>[...doc.querySelectorAll('.messages .user-message')],
+  const h={doc,win,posts,runs,streams,named,box:()=>doc.querySelector('textarea'),sent:()=>[...doc.querySelectorAll('.messages .user-message')],
     texts:()=>h.sent().map(node=>node.querySelector('.markdown').textContent.trim()),
     marker:()=>doc.querySelector('.send-state')?.textContent ?? null,
     journal:()=>JSON.parse(win.sessionStorage.getItem('hermes:u:attempt:s1')),draft:()=>win.sessionStorage.getItem('hermes:u:draft:s1'),
@@ -191,3 +192,106 @@ for(const outcome of ['accepted','rejected'])test(`a photo send that is ${outcom
     assert.equal(h.sent().length,outcome==='accepted'?1:0);
   }finally{h.end();}
 });
+
+test('a rejected message gives its text back although a later message is in the journal',async()=>{
+  const replies=[deferred(),deferred()];const h=await open({post:(body,count)=>replies[count-1].promise});try{
+    h.type('First');h.click('Send message');await tick();await h.leave();await h.enter();
+    h.type('Second');h.click('Send message');await tick();assert.deepEqual(h.texts(),['First','Second']);assert.equal(h.journal().input,'Second');
+    replies[0].reject(refused(422));await tick();
+    assert.deepEqual(h.texts(),['Second']);assert.equal(h.box().value,'First');assert.equal(h.draft(),'First');assert.equal(h.journal().input,'Second','the later send is untouched');
+    replies[1].resolve(accepted(h.posts[1]));await tick();await tick();
+    assert.deepEqual(h.texts(),['Second']);assert.equal(h.box().value,'First','its acceptance does not clear the other text');assert.equal(h.draft(),'First');assert.equal(h.posts.length,2);
+  }finally{h.end();}
+});
+test('photos leave the box before they are uploaded and come back when an upload fails',async()=>{
+  const uploads=[deferred(),deferred()];let count=0;const h=await open({post:body=>accepted(body),upload:()=>uploads[count++].promise}),tray=()=>[...h.doc.querySelectorAll('.photo-preview img')].map(node=>node.getAttribute('src'));try{
+    h.type('Look');h.photo('one.png');h.photo('two.png');h.click('Send message');
+    assert.deepEqual(tray(),[],'they are in the message');assert.equal(h.sent()[0].querySelectorAll('.message-photos img').length,2);assert.equal(h.named('Remove photo 1'),undefined,'so nothing can take them out of it');
+    await tick();h.photo('newer.png');assert.deepEqual(tray(),['blob:newer.png']);
+    uploads[0].resolve({id:'1'.repeat(32),status:'pending'});await tick();uploads[1].reject(refused(503));await tick();await tick();
+    assert.deepEqual(tray(),['blob:one.png','blob:two.png','blob:newer.png']);assert.ok([1,2,3].every(number=>!h.named(`Remove photo ${number}`).disabled));
+    assert.equal(h.sent().length,0);assert.equal(h.box().value,'Look');assert.equal(h.posts.length,0);assert.equal(h.journal(),null);
+  }finally{h.end();}
+});
+
+// What was written and picked must be somewhere, once, whatever happens and whenever.
+const FIRST='First words',NEWER='Newer thought',SECOND='Second message';
+const OUTCOMES=['accepted','rejected','uncertain, then found in history','upload fails'],TIMES=['chat still open','chat left','chat reopened'];
+const LATER=['nothing newer','newer text','the same words again','a second message','a second message that is accepted first','a newer photo'];
+function possible(outcome,time,later,photo) {
+  const second=later.startsWith('a second');
+  if(outcome==='upload fails' && !photo)return false;
+  // An unsent selection never survived leaving the chat, and a photo message must be settled before another one is sent.
+  if(later==='a newer photo' && time==='chat left' || second && photo)return false;
+  // Send is off while the message is on its way, so in the same chat another one can only follow an uncertain one.
+  if(second && time==='chat still open' && (!outcome.startsWith('uncertain') || later.endsWith('first')))return false;
+  // Opening the chat again already gives this message back, and it says that the photos must be picked again.
+  return !(outcome==='upload fails' && time==='chat reopened' && later==='the same words again');
+}
+for(const outcome of OUTCOMES)for(const time of TIMES)for(const later of LATER)for(const photo of [false,true]){
+  if(!possible(outcome,time,later,photo))continue;
+  test(`send table: ${photo?'photo message':'message'}, ${outcome}, ${time}, ${later}`,async()=>{
+    const replies=[deferred(),deferred()],upload=deferred(),history=[],second=later.startsWith('a second'),fails=outcome==='upload fails';let id=1;
+    const h=await open({snapshot:{items:[],total:0,offset:0,run:null},post:(body,count)=>replies[count-1].promise,upload:()=>fails?upload.promise:{id:'1'.repeat(32),status:'pending'}});
+    const settle=async()=>{for(let i=0;i<4;i++)await tick();};
+    const attachments=()=>photo?[{id:'1'.repeat(32),status:'bound'}]:[];
+    const save=(post,run)=>{history.push({id:id++,role:'user',content:post.input,timestamp:100+id,run_id:run,idempotency_key:post.idempotency_key,...(post.input===FIRST && photo?{attachments:attachments()}:{})},{id:id++,role:'assistant',content:`Answer to ${post.input}`,timestamp:100+id});h.setSnapshot({items:[...history],total:history.length,offset:0,run:null});};
+    const accept=async index=>{
+      const post=h.posts[index],run=accepted(post,{id:`run${index}`,status:'completed',output:`Answer to ${post.input}`,updated_at:120,...(index===0?{attachments:attachments()}:{})});
+      h.runs.set(run.id,run);save(post,run.id);replies[index].resolve(run);await settle();
+    };
+    const write=text=>h.type(h.box().value.trim()?`${h.box().value}\n\n${text}`:text);
+    const count=(text,part)=>text.split(part).length-1,tray=()=>[...h.doc.querySelectorAll('.photo-preview img')].map(node=>node.getAttribute('src'));
+    // Every piece is in the chat or in the box, and only in one of them.
+    const whole=(firstSent,label)=>{
+      const again=later==='the same words again',box=h.box().value,own=firstSent && !again?0:1;
+      assert.equal(h.texts().filter(text=>text===FIRST).length,firstSent?1:0,`${label}: the message in the chat`);
+      assert.equal(count(box,FIRST),own,`${label}: its words in the box`);assert.equal(count(box,NEWER),later==='newer text'?1:0,`${label}: the newer text`);
+      assert.equal(box.replace(FIRST,'').replace(NEWER,'').trim(),'',`${label}: nothing else in the box`);if(h.journal()===null)assert.equal((h.draft() ?? '').trim(),box.trim(),`${label}: the draft is what the box shows`);
+      const lost=fails && time==='chat reopened',newer=later==='a newer photo'?1:0;
+      assert.equal(tray().filter(src=>!src.includes('newer')).length,photo && !firstSent && !lost?1:0,`${label}: its photo in the box`);assert.equal(tray().filter(src=>src.includes('newer')).length,newer,`${label}: the newer photo`);
+      assert.equal([...h.doc.querySelectorAll('.message-photos img')].length,photo && firstSent?1:0,`${label}: its photo in the chat`);
+    };
+    const free=label=>{
+      for(const node of h.doc.querySelectorAll('.photo-remove'))assert.equal(node.disabled,false,`${label}: ${node.getAttribute('aria-label')}`);
+      assert.equal(h.named('Send message')?.disabled,false,`${label}: Send`);assert.equal(h.named('Add photos').disabled,false,`${label}: Add photos`);assert.equal(h.box().disabled,false);
+      assert.equal(h.journal(),null,`${label}: no attempt stays open`);assert.equal(h.doc.querySelector('.send-state'),null,`${label}: no mark stays`);
+    };
+    try{
+      h.type(FIRST);if(photo)h.photo('one.png');h.click('Send message');await settle();
+      assert.deepEqual(h.texts(),[FIRST]);assert.equal(h.box().value,'');assert.deepEqual(tray(),[],'the message has the photo');
+      const sendSecond=async()=>{h.type(SECOND);h.click('Send message');await settle();};
+      const work=async()=>{
+        if(later==='newer text')write(NEWER);else if(later==='the same words again')write(FIRST);else if(later==='a newer photo')h.photo('newer.png');
+        else if(second && time!=='chat still open')await sendSecond();
+        if(later.endsWith('first'))await accept(1);
+      };
+      if(time==='chat reopened' || time==='chat left' && second){await h.leave();await h.enter();}
+      if(fails && time==='chat reopened')assert.match(h.doc.querySelector('.photo-status').textContent,/select them again/);
+      await work();if(time==='chat left')await h.leave();
+      if(outcome==='accepted')await accept(0);
+      else if(outcome==='rejected')replies[0].reject(refused(422));
+      else if(fails)upload.reject(refused(503));
+      else{
+        replies[0].reject(new Error('Response lost'));await settle();
+        if(time==='chat left')await h.enter();
+        assert.ok(h.sent().find(node=>node.querySelector('.markdown').textContent.trim()===FIRST).querySelector('.send-state'),'marked as uncertain');assert.equal(h.posts.filter(post=>post.input===FIRST).length,1);
+        assert.equal(h.doc.querySelectorAll('[aria-label="Retry this message"]').length,second && time!=='chat still open'?0:1,'only the newest attempt can be retried');
+        if(second && time==='chat still open')await sendSecond();
+        if(time==='chat left')await h.leave();
+        save(h.posts[0],'run0');if(time!=='chat left')h.win.dispatchEvent(new h.win.Event('focus'));
+      }
+      await settle();if(time==='chat left')await h.enter();await settle();
+      const sent=outcome==='accepted' || outcome.startsWith('uncertain'),pending=second && !later.endsWith('first');
+      whole(sent,'after the outcome');
+      if(pending){assert.equal(h.journal().input,SECOND);await accept(1);if(time==='chat left'){await h.leave();await h.enter();}else h.win.dispatchEvent(new h.win.Event('focus'));await settle();whole(sent,'after the second is accepted');}
+      free('at the end');
+      if(second)assert.equal(h.texts().filter(text=>text===SECOND).length,1);
+      // Without an open message left, the chat reads as history has it.
+      const answers=()=>[...h.doc.querySelectorAll('.messages .user-message .markdown,.messages .assistant-message .markdown,.messages .live-message>.message-body')].map(node=>node.textContent.trim()).filter(Boolean);
+      assert.equal(new Set(answers()).size,answers().length,'no answer is shown twice');
+      const inputs=h.posts.map(post=>post.input).sort();assert.deepEqual(inputs,[...(fails?[]:[FIRST]),...(second?[SECOND]:[])],'nothing is sent twice');assert.equal(new Set(h.posts.map(post=>post.idempotency_key)).size,h.posts.length);
+      const box=h.box().value;await h.leave();await h.enter();assert.equal(h.box().value,box,'the draft survives');assert.equal(h.texts().filter(text=>text===FIRST).length,sent?1:0);assert.equal(h.posts.length,inputs.length);
+    }finally{h.end();}
+  });
+}

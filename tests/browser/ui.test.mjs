@@ -262,16 +262,14 @@ test('cancelled photo selection leaves the draft and selected photos unchanged',
     ['blob:selected.png']);
 });
 
-test('removing a photo during its upload restores the composer for retry',async t=>{
-  let finishUpload;
+test('a photo cannot be removed during its upload, and a failed upload restores the composer for retry',async t=>{
+  let failUpload;
   const {doc,app}=await setup(async path=>{
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
     if(path.startsWith('/sessions?'))return {items:[{id:'s1',title:'Photo fixture'}],total:1};
     if(path.includes('/messages'))return {items:[]};
     if(path==='/sessions/s1/attachments')
-      return new Promise(resolve=>{finishUpload=()=>resolve({
-        id:'00000000000000000000000000000001',status:'pending',
-      });});
+      return new Promise((resolve,reject)=>{failUpload=()=>reject(new Error('Synthetic upload failure'));});
     return {items:[]};
   },win=>{win.URL.createObjectURL=file=>`blob:${file.name}`;});
   t.after(()=>{app.destroy();doc.defaultView.close();});
@@ -282,9 +280,11 @@ test('removing a photo during its upload restores the composer for retry',async 
   ]});
   input.dispatchEvent(new win.Event('change'));
   click(doc,'Send message');await tick();
-  assert.equal(typeof finishUpload,'function');
+  assert.equal(typeof failUpload,'function');
+  assert.equal(doc.querySelector('[aria-label="Remove photo 1"]'),null,'the message that is being sent has the photo');
+  assert.equal(doc.querySelectorAll('.message-photos img').length,1);
+  failUpload();await tick();await tick();
   click(doc,'Remove photo 1');await tick();
-  finishUpload();await tick();await tick();
   assert.equal(doc.querySelector('[aria-label="Send message"]').disabled,false);
   assert.equal(doc.querySelectorAll('.photo-preview').length,0);
 });
@@ -596,8 +596,8 @@ for (const failure of ['cancelled','rejected','unsupported']) test(`job mutation
   assert.doesNotMatch(doc.body.textContent,/Job change saved/);
 });
 
-  test('removing an uploaded photo during the next upload cancels before run admission',async t=>{
-    let finishSecond,finishDelete,deleteCount=0;
+  test('a send while a photo is being removed stops before run admission',async t=>{
+    let failSecond,finishDelete,deleteCount=0;
     const uploads=[],runs=[],deletes=[];
     const {doc,app}=await setup(async(path,options={})=>{
       if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
@@ -605,7 +605,7 @@ for (const failure of ['cancelled','rejected','unsupported']) test(`job mutation
       if(path.includes('/messages'))return {items:[]};
       if(path==='/sessions/s1/attachments'){
         const id=String(uploads.length+1).padStart(32,'0');uploads.push(id);
-        if(uploads.length===2)return new Promise(resolve=>{finishSecond=()=>resolve({id,status:'pending'});});
+        if(uploads.length===2)return new Promise((resolve,reject)=>{failSecond=()=>reject(new Error('Synthetic upload failure'));});
         return {id,status:'pending'};
       }
       if(options.method==='DELETE'){
@@ -625,10 +625,13 @@ for (const failure of ['cancelled','rejected','unsupported']) test(`job mutation
     ]});
     input.dispatchEvent(new win.Event('change'));
     click(doc,'Send message');
-    for(let i=0;i<20&&!finishSecond;i++)await tick();
-    assert.equal(typeof finishSecond,'function');
+    for(let i=0;i<20&&!failSecond;i++)await tick();
+    assert.equal(typeof failSecond,'function');
+    assert.equal(doc.querySelector('[aria-label="Remove photo 1"]'),null,'photos cannot be taken out of a message on its way');
+    failSecond();await tick();await tick();
     click(doc,'Remove photo 1');await tick();
-    finishSecond();await tick();await tick();
+    click(doc,'Send message');await tick();await tick();
+    assert.match(doc.querySelector('.photo-status').textContent,/Photo selection changed before sending/);
     assert.deepEqual(runs,[]);
     finishDelete.reject(new Error('Synthetic delete failure'));await tick();await tick();
     assert.equal(doc.querySelectorAll('.photo-preview').length,2,'failed removal retains both selected photos');
@@ -638,7 +641,7 @@ for (const failure of ['cancelled','rejected','unsupported']) test(`job mutation
     assert.deepEqual([...doc.querySelectorAll('.photo-preview img')].map(img=>img.getAttribute('src')),
       ['blob:second.png']);
     click(doc,'Send message');await tick();await tick();
-    assert.deepEqual(runs[0].attachments,[uploads[1]]);
+    assert.deepEqual(runs[0].attachments,[uploads[2]]);
   });
 
   test('reopened ambiguous photo attempt restores opaque IDs and retries without image bytes',async t=>{
