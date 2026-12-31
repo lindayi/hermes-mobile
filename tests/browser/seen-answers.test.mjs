@@ -8,7 +8,7 @@ const {JSDOM}=createRequire('/usr/local/lib/hermes-agent/package.json')('jsdom')
 const tick=()=>new Promise(resolve=>setTimeout(resolve,10));
 const waitFor=async(check,message)=>{for(let i=0;i<60 && !check();i++)await tick();assert.ok(check(),message);};
 
-async function open(snapshot,{visible=true,fail=false}={}) {
+async function open(snapshot,{visible=true,fail=false,older=null}={}) {
   const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,streams=[],seen=[];
   let shown=visible,id=100;
   Object.defineProperty(doc,'visibilityState',{configurable:true,get:()=>shown?'visible':'hidden'});
@@ -17,7 +17,8 @@ async function open(snapshot,{visible=true,fail=false}={}) {
   const app=await mountApp(doc,{clear(){},async request(path,options){
     if(path==='/auth/me')return {user:{id:'owner',status:'ready'}};
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Synthetic chat'}],total:1};
-    if(path.startsWith('/sessions/s/messages'))return {offset:0,total:2,items:[{id:1,role:'user',content:'Ask'},{id:2,role:'assistant',content:'Answer',timestamp:140}],...snapshot};
+    if(path.startsWith('/sessions/s/messages') && path.includes('&offset=') && older)return {offset:0,total:4,items:older};
+    if(path.startsWith('/sessions/s/messages'))return {offset:0,total:2,items:[{id:1,role:'user',content:'Ask',run_id:'r'},{id:2,role:'assistant',content:'Answer',timestamp:140}],...snapshot};
     if(path.endsWith('/seen')){seen.push([options?.method,path]);if(fail)throw Object.assign(new Error('synthetic outage'),{status:503});return {seen:'r'};}
     return {items:[]};
   }},win);
@@ -69,6 +70,23 @@ test('a live answer that finishes out of sight stays new until the reader return
 test('leaving before the page is visible leaves the answer new',async()=>{
   const h=await open(last('completed'),{visible:false});
   h.end();await h.show(true);assert.deepEqual(h.seen,[]);
+});
+
+// Later WhatsApp or CLI turns can push the answer off the newest page.
+const LATER=[{id:3,role:'user',content:'Later question'},{id:4,role:'assistant',content:'Later answer',timestamp:200}];
+test('an answer outside the loaded page stays new until its page is loaded',async()=>{
+  const h=await open({...last('completed'),offset:2,total:4,items:LATER},{older:[{id:1,role:'user',content:'Ask',run_id:'r'},{id:2,role:'assistant',content:'Answer',timestamp:140}]});try{
+    assert.deepEqual(h.seen,[],'the answer was never shown');
+    [...h.doc.querySelectorAll('button')].find(node=>node.textContent==='Load older messages').click();
+    await waitFor(()=>/Ask/.test(h.doc.querySelector('.messages').textContent),'older page loads');await tick();
+    assert.deepEqual(h.seen,MARK);
+  }finally{h.end();}
+});
+
+test('a saved answer without a run identity is recognised by its own text',async()=>{
+  const run={...last('completed').last_run,output:'Answer\n'},items=[{id:2,role:'assistant',content:'Answer',timestamp:140}];
+  const h=await open({run:null,last_run:run,items});try{assert.deepEqual(h.seen,MARK);}finally{h.end();}
+  const other=await open({run:null,last_run:run,items:LATER});try{assert.deepEqual(other.seen,[]);}finally{other.end();}
 });
 
 test('an unconfirmed or missing run is not marked',async()=>{
