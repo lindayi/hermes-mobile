@@ -5,7 +5,7 @@ import {createModelControls} from './model-controls.mjs';
 import {createSessionSwipe} from './session-swipe.mjs';
 import {observeDisclosureReachability} from './disclosure-reachability.mjs';
 import {observeLatest} from './jump-latest.mjs';
-import {observeTurnFolds} from './turn-fold.mjs';
+import {observeTurnFolds,openTurns} from './turn-fold.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {messageImages,openImage} from './model-images.mjs';
 import {atBottom,keepPlace} from './reading-place.mjs';
@@ -128,6 +128,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   // The last view of a chat, for showing it at once when it is opened again.
   const memory=createChatMemory(doc);let keepView=null;
   const drafts = new Map();
+  // Which send the draft of a chat belongs to: its key, or null once the reader
+  // typed something else. After a reload it is not known, and the words decide.
+  const draftOf = new Map();
   const attempts = new Map();
   const inFlightSends = new Set(),photoPrompt='Please describe the attached image(s), including any visible text.';
   // Text that was not sent goes back in front of anything typed since.
@@ -236,10 +239,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       inform(errorMessage(error),true);
     }
   }
-  function expiredSession() {authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();routeVersion++;state.user=null;drafts.clear();attempts.clear();api.clear();showAuth();inform('Your session expired. Sign in with your passkey to continue.',true);}
+  function expiredSession() {authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();routeVersion++;state.user=null;drafts.clear();draftOf.clear();attempts.clear();api.clear();showAuth();inform('Your session expired. Sign in with your passkey to continue.',true);}
   async function signOut(remote=true) {
     if(remote)await api.request('/auth/logout',{method:'POST',body:{}});
-    authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();drafts.clear();attempts.clear();
+    authGeneration++;disconnect();leaveConversation();memory.clear();releasePresenceIdentity();drafts.clear();draftOf.clear();attempts.clear();
     try {for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user?.id}:`))win.sessionStorage.removeItem(name);}catch{}
     try {for(const name of Object.keys(win.localStorage))if(name.startsWith(`hermes:${state.user?.id}:`))win.localStorage.removeItem(name);}catch{}
     api.clear();state.user=null;showAuth();inform('Signed out. Local drafts on this device were cleared.');
@@ -284,7 +287,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
       sections.append(section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();attempts.clear();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
+    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'danger')));
     content.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
   // A push registration belongs to one sign-in. This record lives for one page
@@ -759,7 +762,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   async function completeDeletion(id,owner) {
     deletions.set(deletionKey(owner,id),'deleted');
-    memory.forget(id);drafts.delete(id);attempts.delete(id);
+    memory.forget(id);drafts.delete(id);draftOf.delete(id);attempts.delete(id);
     for(const name of ['draft','attempt','run'])for(const persistent of [false,true])storage.set(`hermes:${owner}:${name}:${id}`,null,persistent);
     for(const persistent of [false,true])storage.set(`hermes:${owner}:model-controls:${JSON.stringify([owner,id])}`,null,persistent);
     try{for(const name of Object.keys(win.sessionStorage)){const prefix=`hermes:${owner}:steer:`;if(name.startsWith(prefix) && name.slice(prefix.length,name.lastIndexOf(':'))===id)win.sessionStorage.removeItem(name);}}catch{}
@@ -916,7 +919,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const view=memory.view(owner,sessionId);if(!view)return null;
     view.className='messages saved-view';view.setAttribute('aria-label','Conversation');view.setAttribute('aria-busy','true');
     const draftKey=key(`draft:${sessionId}`),textarea=messageBox(),opened=watchOpened(view),stale=h('div',{class:'stale-view',role:'status',hidden:true});
-    const typed=()=>{if(current()){drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
+    const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
     textarea.value=drafts.get(sessionId) ?? storage.get(draftKey) ?? '';textarea.addEventListener('input',typed);
     content.replaceChildren(header,view,stale,h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
       h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true}))));
@@ -930,7 +933,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         view.removeAttribute('aria-busy');stale.replaceChildren(h('p',{},`This view may be out of date. ${errorMessage(error)}`),again);stale.hidden=false;
         if(bottom)view.scrollTop=view.scrollHeight;
       }),
-      leave(messages){textarea.removeEventListener('input',typed);opened(messages);}};
+      open:openTurns(view),reopen:opened,leave(messages){textarea.removeEventListener('input',typed);opened(messages);}};
   }
   async function openSession(session, notificationTarget=null) {
     if(deletions.get(deletionKey(state.user?.id,session.id))==='deleted'){inform('This session was deleted. Its stored history is no longer available.');return;}
@@ -1117,7 +1120,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     let older=null;const olderNote=h('p',{class:'caption older-note',role:'status'},'Older messages could not be loaded. Use the button to try again.');
     if(oldestOffset > 0){
-      more=button('Load older messages',e=>action(e.currentTarget,async()=>{await loadOlder();if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'secondary older-messages');
+      more=button('Load older messages',e=>action(e.currentTarget,async()=>{try{await loadOlder();}catch(error){if(error.status!==401)older?.stop(error);throw error;}if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'secondary older-messages');
       messages.prepend(more);
     }
     if (!result.items?.length) messages.append(empty('New chat',''));
@@ -1350,19 +1353,27 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const restoreText=(raw,onlyIfEmpty=false)=>{
       const typed=textarea.value;
       // Text the reader found in the box and then changed is already their choice.
-      if(!raw.trim() || typed.trim() && (onlyIfEmpty || openedText===raw.trim()))return;
+      if(!raw.trim() || typed.trim() && (onlyIfEmpty || openedText===raw.trim()))return false;
       const next=unsentText(raw,typed),shift=typed.trim()?next.length-typed.length:0,start=textarea.selectionStart+shift,end=textarea.selectionEnd+shift;
-      if(next===typed)return;
+      if(next===typed)return false;
       textarea.value=next;if(shift)textarea.setSelectionRange(start,end);
-      drafts.set(session.id,next);storage.set(draftKey,next);
+      drafts.set(session.id,next);storage.set(draftKey,next);return true;
+    };
+    const sameDraft=attempt=>draftOf.has(session.id)?draftOf.get(session.id)===attempt.idempotency_key:(drafts.get(session.id) ?? textarea.value).trim()===attempt.input;
+    // Sent photos leave the box. Photos that were not sent can be changed again.
+    const settlePhotos=(attempt,sent)=>{
+      const ids=attempt.attachment_ids || [],held=pendingPhotoSubmission?.attachmentIds;
+      if(sent)for(const photo of selectedPhotos.filter(photo=>ids.includes(photo.metadata?.id))){releasePreview(photo);selectedPhotos.splice(selectedPhotos.indexOf(photo),1);}
+      if(held?.length===ids.length && held.every(id=>ids.includes(id)))pendingPhotoSubmission=null;
+      renderPhotoSelection();
     };
     // A reply can arrive after this chat was reopened. The open view shows it.
     currentSends={owner:state.user?.id,sessionId:session.id,
-      uncertain(attempt,raw){sendState(attempt,'uncertain');restoreText(raw,true);},
-      rejected(attempt,raw){withdrawSent(attempt);restoreText(raw);},
-      accepted(attempt,run){
+      uncertain(attempt,raw){sendState(attempt,'uncertain');if(restoreText(raw,true))draftOf.set(session.id,attempt.idempotency_key);},
+      rejected(attempt,raw){withdrawSent(attempt);settlePhotos(attempt,false);restoreText(raw);},
+      accepted(attempt,run,draftSent){
+        settlePhotos(attempt,true);if(draftSent)textarea.value='';
         if(!settleSent(attempt,run))return;
-        if(!draftRevision && textarea.value.trim()===attempt.input)textarea.value='';
         if(!sentMessages.size && !liveRun(run) && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
       }};
     const approvalNotice=h('div',{class:'approval-notice',role:'status','aria-live':'polite',hidden:true});
@@ -2415,20 +2426,22 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       pending={...pending,attachment_ids:[],legacy_text:true};
       attempts.set(session.id,pending);storage.set(key(`attempt:${session.id}`),JSON.stringify(pending));
     }
-    const savedSend=(attempt,items)=>items?.some(item=>item.role==='user' && item.kind!=='guidance' && item.idempotency_key===attempt.idempotency_key);
+    const savedSend=(sendKey,items)=>items?.some(item=>item.role==='user' && item.kind!=='guidance' && item.idempotency_key===sendKey);
     const forgetSend=attempt=>{
       attempts.delete(session.id);storage.set(key(`attempt:${session.id}`),null);
-      if(textarea.value.trim()===attempt.input){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
+      if(sameDraft(attempt)){textarea.value='';drafts.delete(session.id);storage.set(draftKey,null);}
     };
-    if(pending?.idempotency_key && (accepted?.idempotency_key===pending.idempotency_key || savedSend(pending,result.items))){
+    if(pending?.idempotency_key && (accepted?.idempotency_key===pending.idempotency_key || savedSend(pending.idempotency_key,result.items))){
       forgetSend(pending);pending=null;
     }
     settleSavedSend=items=>{
-      const attempt=attempts.get(session.id);
-      if(!attempt || !sentMessages.has(attempt.idempotency_key) || !savedSend(attempt,items))return;
-      withdrawSent(attempt);forgetSend(attempt);
-      for(const photo of selectedPhotos.filter(photo=>attempt.attachment_ids?.includes(photo.metadata?.id))){releasePreview(photo);selectedPhotos.splice(selectedPhotos.indexOf(photo),1);}
-      pendingPhotoSubmission=null;renderPhotoSelection();photoStatus.hidden=true;currentModelSync?.(state.user?.id,session.id);
+      // Earlier uncertain messages count too. Only the newest one is in the journal.
+      for(const sendKey of [...sentMessages.keys()]){
+        if(!savedSend(sendKey,items))continue;
+        withdrawSent({idempotency_key:sendKey});
+        const attempt=attempts.get(session.id);if(attempt?.idempotency_key!==sendKey)continue;
+        forgetSend(attempt);settlePhotos(attempt,true);photoStatus.hidden=true;currentModelSync?.(state.user?.id,session.id);
+      }
     };
     if(pending?.upload_pending===true && !Array.isArray(pending.attachment_ids)){
       if(pending.input!==photoPrompt)restoreText(pending.input);
@@ -2452,7 +2465,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       showSent(pending,selectedPhotos,inFlightSends.has(pending.idempotency_key)?'sending':'uncertain');
     }
     let draftRevision=0;
-    textarea.addEventListener('input',()=>{if(version!==routeVersion)return;draftRevision++;drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);});
+    textarea.addEventListener('input',()=>{if(version!==routeVersion)return;draftRevision++;draftOf.set(session.id,null);drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);});
     // Capability gated steering never falls back to submitting a new turn.
     let steeringRun=null,steeringEnabled=false,steeringBusy=false,steeringStatus='idle',steeringStop=null,controlsRevision=0,clearedSteer=null,stopHeading=null,placeGuidance=null;
     const steeringOwner=state.user?.id,steeringOutcomes=new Map();
@@ -2562,8 +2575,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));syncModelLock();
       const owner=state.user?.id;
       // The box empties now; the stored draft keeps the text until the outcome is known.
-      const took=!retry || textarea.value.trim()===input,raw=took?textarea.value:input===photoPrompt?'':input,submittedRevision=draftRevision;
-      if(took){if(raw.trim()){drafts.set(session.id,raw);storage.set(draftKey,raw);}textarea.value='';openedText='';}
+      const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:input===photoPrompt?'':input;
+      if(took){draftOf.set(session.id,attempt.idempotency_key);if(raw.trim()){drafts.set(session.id,raw);storage.set(draftKey,raw);}textarea.value='';openedText='';}
       const held=()=>owner===state.user?.id && attempts.get(session.id)?.idempotency_key===attempt.idempotency_key;
       const openView=()=>owner===state.user?.id && currentSends?.owner===owner && currentSends.sessionId===session.id?currentSends:null;
       const notSent=()=>{
@@ -2648,14 +2661,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(owner!==state.user?.id)return;
       photoStatus.hidden=true;photoStatus.textContent='';
       storage.set(key(`run:${session.id}`),run.id,true);
+      let draftSent=false;
       if(attempts.get(session.id)?.idempotency_key===attempt.idempotency_key){
         // Only the submitted draft goes. Anything typed since then stays.
-        if(version===routeVersion?took && draftRevision===submittedRevision:(drafts.get(session.id) ?? '').trim()===input){drafts.delete(session.id);storage.set(draftKey,null);}
+        draftSent=sameDraft(attempt);if(draftSent){drafts.delete(session.id);storage.set(draftKey,null);}
         attempts.delete(session.id);
         storage.set(key(`attempt:${session.id}`),null);
         syncModelLock();
       }
-      if(version!==routeVersion){currentModelSync?.(owner,session.id);openView()?.accepted(attempt,run);return;}
+      if(version!==routeVersion){currentModelSync?.(owner,session.id);openView()?.accepted(attempt,run,draftSent);return;}
       const settled=settleSent(attempt,run);
       for(const photo of submittedPhotos){const position=selectedPhotos.indexOf(photo);if(position>=0){releasePreview(photo);selectedPhotos.splice(position,1);}}
       pendingPhotoSubmission=null;renderPhotoSelection();
@@ -2710,7 +2724,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
     content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),technical,composer);
-    early?.leave(messages);if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
+    if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
     if(notificationTarget?.kind==='approval')focusApprovalTarget();
@@ -2945,7 +2959,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(!notificationTarget && !marks)messages.scrollTop=messages.scrollHeight;
         const tracking=trackRun(result.run,messages,composerAction,result.tool_replay,{follow:shouldFollowInitialRestore,finish:finishInitialRestore});
         // The reader may have been inside the running turn, which is only drawn now.
-        place();await tracking;
+        early?.reopen(messages);place();await tracking;
       } else if(result.last_run?.status==='unknown') {
         composerAction.set('unknown');
         inform('Outcome unknown. Check the session before submitting again; Hermes will not replay this action.',true);
@@ -3813,7 +3827,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(destroyed || version!==routeVersion)return;
       await preparePresenceIdentity(data,()=>!destroyed && version===routeVersion);
       if(destroyed || version!==routeVersion)return;
-      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();attempts.clear();}
+      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();draftOf.clear();attempts.clear();}
       state.user=data.user;shell();renewPush();
       const params=new URL(win.location.href).searchParams;
       const notification=params.get('notification') || params.get('inbox');

@@ -155,3 +155,27 @@ test('the memory holds a few chats of a limited size and only passive content',a
   memory.keep('me','s',chat('text'));memory.forget('s');assert.equal(memory.view('me','s'),null);
   memory.keep('me','s',chat('text'));memory.clear();assert.equal(memory.view('me','s'),null);
 });
+
+test('what was open when the chat was left is still open after the update',async()=>{
+  const h=await app(),steps=[{id:1,role:'user',content:'Do it',timestamp:10},{id:2,role:'tool',name:'terminal',tool_call_id:'c1',status:'success',content:'first output',timestamp:12},
+    {id:3,role:'assistant',content:'All done',timestamp:20}];
+  h.server.items.s=[...steps,{id:4,role:'user',content:'And again',timestamp:30},{...steps[1],id:5,tool_call_id:'c2',timestamp:32},{id:6,role:'assistant',content:'Done again',timestamp:40}];
+  try{
+    await h.open();await h.ready();
+    const lines=()=>[...h.doc.querySelectorAll('.turn-fold>button')],cards=()=>[...h.doc.querySelectorAll('.messages .tool-activity')];
+    assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['false','false']);
+    lines()[0].click();cards()[0].open=true;await h.leave();
+    const release=h.pause();await h.open();
+    assert.equal(cards()[0].open,true,'open in the saved view');assert.equal(lines()[0].getAttribute('aria-expanded'),'true');
+    release();await h.ready();
+    assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['true','false'],'only the line the reader opened');
+    assert.deepEqual(cards().map(node=>node.open),[true,false]);assert.equal(cards()[0].hasAttribute('data-step-folded'),false);assert.equal(cards()[1].hasAttribute('data-step-folded'),true);
+    lines()[0].click();assert.equal(lines()[0].getAttribute('aria-expanded'),'false','and it still closes');
+  }finally{h.end();}
+});
+test('what the reader closed over the saved view stays closed',async()=>{
+  const h=await app();h.server.items.s.push({id:3,role:'assistant',channel:'commentary',content:'A note on the way',timestamp:30});try{
+    await h.open();await h.ready();const note=()=>h.$('.messages .activity-summary');assert.equal(note().open,true);await h.leave();
+    const release=h.pause();await h.open();note().open=false;release();await h.ready();assert.equal(note().open,false);
+  }finally{h.end();}
+});

@@ -78,3 +78,12 @@ test('an expired session and a chat that was left end it',async()=>{
     assert.equal(h.note(),null);assert.equal(h.server.asked.length,1);
   }finally{h.end();}
 });
+
+test('a first failure of the button also stops the loading by itself',async()=>{
+  const h=await open(350);try{
+    h.server.fail=503;h.button().click();await tick();assert.deepEqual(h.server.asked,[150]);assert.match(h.note()?.textContent || '',/could not be loaded/);
+    await h.wheel(300);await h.wheel(200);await h.wheel(0);assert.equal(h.server.asked.length,1,'only the button tries again');
+    h.server.fail=null;h.button().click();await tick();assert.equal(h.count(),200);assert.equal(h.note(),null);
+    await h.wheel(300);await tick();assert.equal(h.count(),300,'then scrolling loads again');
+  }finally{h.end();}
+});

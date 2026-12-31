@@ -178,3 +178,16 @@ test('an accepted photo message keeps its photo and shows it once',async()=>{
     assert.equal(h.sent().length,1);assert.equal(h.doc.querySelectorAll('.photo-preview').length,0);
   }finally{h.end();}
 });
+
+for(const outcome of ['accepted','rejected'])test(`a photo send that is ${outcome} after reopening leaves the photos usable`,async()=>{
+  const reply=deferred();const h=await open({post:()=>reply.promise});try{
+    h.type('Look');h.photo('one.png');h.click('Send message');await tick();await tick();assert.equal(h.posts.length,1);
+    await h.leave();await h.enter();h.photo('two.png');await tick();
+    if(outcome==='accepted')reply.resolve(accepted(h.posts[0],{attachments:[{id:'1'.repeat(32),status:'bound'}]}));else reply.reject(refused(413));
+    await tick();await tick();
+    const removes=[...h.doc.querySelectorAll('.photo-tray button')];
+    assert.equal(removes.length,outcome==='accepted'?1:2,'a sent photo is no longer selected and a newer one stays');
+    assert.ok(removes.every(node=>!node.disabled),'every photo left can be removed');
+    assert.equal(h.sent().length,outcome==='accepted'?1:0);
+  }finally{h.end();}
+});

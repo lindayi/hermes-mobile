@@ -2,23 +2,24 @@
 // Messages from WhatsApp or the CLI join this way. It draws nothing itself.
 export const MAX_PAGES=5;
 
-const digest=text=>{let value=0;for(let i=0;i<text.length;i++)value=Math.imul(value,31)+text.charCodeAt(i)|0;return `${text.length}:${value}`;};
-// Compression copies a message under a new ID. Role, time and words stay the same.
 function names(item) {
   if(item.id==null)return [];
   const list=[`id:${item.id}`];
-  if(Number.isFinite(item.timestamp)){
-    if(typeof item.content==='string')list.push(`${item.role}:${item.timestamp}:${digest(item.content)}`);
-    if(item.role==='tool' && item.tool_call_id)list.push(`call:${item.timestamp}:${item.tool_call_id}`);
-  }
+  if(Number.isFinite(item.timestamp) && item.role==='tool' && item.tool_call_id)list.push(`call:${item.timestamp}:${item.tool_call_id}`);
   return list;
 }
 
 export function trackSaved(messages) {
-  const known=new Map(),stand=new Map();
-  const shown=item=>{for(const name of names(item))if(known.has(name))return known.get(name);return undefined;};
+  const known=new Map(),copies=new Map(),stand=new Map();
+  // Compression copies a message under a new ID. Role, time and words stay the same.
+  // The words are compared as they are: a checksum can be equal for different ones.
+  const moment=item=>item.id!=null && Number.isFinite(item.timestamp) && typeof item.content==='string'?`${item.role}:${item.timestamp}`:null;
+  const shown=item=>{for(const name of names(item))if(known.has(name))return known.get(name);return copies.get(moment(item))?.get(item.content);};
   const has=item=>item.id==null || shown(item)!==undefined;
-  const note=item=>{const id=shown(item) ?? String(item.id);for(const name of names(item))if(!known.has(name))known.set(name,id);};
+  const note=item=>{
+    const id=shown(item) ?? String(item.id),at=moment(item);for(const name of names(item))if(!known.has(name))known.set(name,id);
+    if(at){if(!copies.has(at))copies.set(at,new Map());if(!copies.get(at).has(item.content))copies.get(at).set(item.content,id);}
+  };
   const starts=item=>item.role==='user' && item.kind!=='guidance';
   const top=node=>{while(node && node.parentElement!==messages)node=node.parentElement;return node;};
   return {

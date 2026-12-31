@@ -173,3 +173,31 @@ test('a reply that arrives after leaving, or an expired session, changes nothing
     h.doc.querySelector('[data-view=inbox]').click();await tick();h.server.hold=null;release();await tick();await tick();assert.doesNotMatch(h.doc.body.textContent,/Too late/);
   }finally{h.end();}
 });
+
+test('two different messages that share a time and a checksum are both shown',async()=>{
+  const h=await open();try{
+    h.server.rows=[...start(),row(3,'assistant','Aa',{timestamp:2000}),row(4,'assistant','BB',{timestamp:2000})];await h.check();
+    assert.deepEqual(h.texts(),['Saved question','Saved answer','Aa','BB']);
+    h.server.rows.push(row(5,'assistant','C#',{timestamp:2000}));await h.check();assert.deepEqual(h.texts().slice(-3),['Aa','BB','C#']);
+  }finally{h.end();}
+});
+test('the same words typed again while a send is open are not taken for the sent draft',async()=>{
+  const h=await open();try{
+    let answer;h.server.reply=()=>new Promise((resolve,reject)=>{answer={resolve,reject};});h.say('Yes');await tick();const key=h.server.posts[0].idempotency_key;
+    const box=h.doc.querySelector('textarea[name=message]');box.value='Yes';box.dispatchEvent(new h.win.Event('input'));
+    answer.reject(failure(502));await tick();h.server.rows.push(row(3,'user','Yes',{run_id:'r',idempotency_key:key}),row(4,'assistant','Its answer'));await h.focus();
+    assert.deepEqual(h.texts().slice(2),['Yes','Its answer']);assert.equal(h.doc.querySelector('[data-send-state]'),null);
+    assert.equal(box.value,'Yes','the newer draft stays');assert.equal(h.win.sessionStorage.getItem('hermes:owner:draft:s'),'Yes');
+  }finally{h.end();}
+});
+test('every uncertain message that history holds loses its copy, not only the newest',async()=>{
+  const h=await open();try{
+    h.server.reply=()=>Promise.reject(failure(502));h.say('First');await tick();h.say('Second');await tick();
+    const [one,two]=h.server.posts.map(post=>post.idempotency_key);assert.equal(h.doc.querySelectorAll('[data-send-state]').length,2);
+    h.server.rows.push(row(3,'user','First',{run_id:'r1',idempotency_key:one}),row(4,'assistant','Answer one'));await h.focus();
+    assert.deepEqual(h.texts().filter(text=>text==='First').length,1);assert.equal(h.doc.querySelectorAll('[data-send-state]').length,1,'the second is still open');
+    assert.equal(JSON.parse(h.win.sessionStorage.getItem('hermes:owner:attempt:s')).idempotency_key,two,'and can still be retried');
+    h.server.rows.push(row(5,'user','Second',{run_id:'r2',idempotency_key:two}),row(6,'assistant','Answer two'));await h.focus();
+    assert.deepEqual(h.texts().slice(2),['First','Answer one','Second','Answer two']);assert.equal(h.doc.querySelector('[data-send-state]'),null);assert.equal(h.server.posts.length,2);
+  }finally{h.end();}
+});

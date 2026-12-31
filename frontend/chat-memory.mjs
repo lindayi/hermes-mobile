@@ -83,15 +83,16 @@ export function restoreMarks(messages,marks) {
   return false;
 }
 
-// Remembers what is open now. The result opens or closes the same parts in the fresh view.
+// The result gives the same parts of the fresh view the open state they have here.
+// A running turn is drawn later, so what was not found yet can be asked for again.
 export function watchOpened(view) {
-  const before=new Map([...view.querySelectorAll('details')].map(node=>[node,node.open]));
+  let left=[...view.querySelectorAll('details')];
+  const parts=root=>[root,...root.querySelectorAll('details')].filter(item=>item.matches('details'));
   return messages=>{
-    for(const [node,open] of before){
-      if(node.open===open)continue;
-      const owner=node.closest('[data-history-id]') || node,fresh=sameNode(messages,owner);if(!fresh)continue;
-      const parts=root=>[root,...root.querySelectorAll('details')].filter(item=>item.matches('details'));
-      const target=parts(fresh)[parts(owner).indexOf(node)];if(target)target.open=node.open;
-    }
+    left=left.filter(node=>{
+      const owner=node.closest('[data-history-id]') || node,fresh=sameNode(messages,owner);if(!fresh)return true;
+      const target=parts(fresh)[parts(owner).indexOf(node)];if(target && target.open!==node.open)target.open=node.open;
+      return false;
+    });
   };
 }
