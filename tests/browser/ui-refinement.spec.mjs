@@ -57,7 +57,7 @@ test('generated toolbar, swipe and folded process layout at 320/390/768/1280 in 
   const rb=await remove.boundingBox();assert.ok(rb.width>=44&&rb.height>=44&&rb.x+rb.width<=width);assert.equal(await remove.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(168, 47, 52)');
   await page.screenshot({path:`${proof}/list-${width}-${theme}.png`});await page.keyboard.press('Escape');assert.equal(await remove.isVisible(),false);
   await row.focus();await page.keyboard.press('Shift+F10');await remove.click();await page.getByRole('dialog').waitFor();await page.getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(await remove.isVisible(),true);await page.keyboard.press('Escape');
-  await row.click();await page.locator('[data-background-id=bg1]').waitFor();
+  await row.click();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});await page.locator('[data-background-id=bg1]').waitFor();
   const bg=page.locator('[data-background-id=bg1]'),process=page.locator('.context-compression');assert.equal(await bg.evaluate(e=>e.open),false);assert.equal(await process.evaluate(e=>e.open),false);assert.equal(await bg.locator('.markdown').isVisible(),false);assert.equal(await process.locator('.markdown').isVisible(),false);
   for(const summary of [bg.locator('summary'),process.locator('summary')]){const b=await summary.boundingBox();assert.ok(b.height>=44&&b.height<=68,'compact accessible process header');}
   const model=page.getByRole('combobox',{name:'Model',exact:true});await model.waitFor();const b=await model.boundingBox();assert.ok(b.width>=44&&b.height>=44&&b.height<=48&&b.x+b.width<=width);assert.equal(await model.evaluate(e=>getComputedStyle(e).appearance),'auto');

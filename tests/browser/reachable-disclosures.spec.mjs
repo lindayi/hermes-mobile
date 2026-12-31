@@ -79,6 +79,7 @@ async function foldGeometry(summary){
 async function expandedToolAtEnd(page,width=320){
  await page.setViewportSize({width,height:844});
  await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();
+ await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});
  await page.locator('.background-result').waitFor({state:'attached'});
  const card=page.locator('.messages > .tool-activity').first(),summary=card.locator(':scope > summary'),body=card.locator('.tool-rows');
  await summary.evaluate(el=>el.addEventListener('click',event=>{window.foldClickTrusted=event.isTrusted;},{once:true}));
@@ -232,6 +233,7 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
   for(const viewport of [{width:320,height:844},{width:390,height:500},{width:768,height:600},{width:1024,height:1000}]){
    await page.setViewportSize(viewport);
    await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();
+   await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});
    await page.locator('.background-result').waitFor({state:'attached'});
    for(const [selector,body,label] of [
     ['.messages > .tool-activity','.tool-rows','tools'],
