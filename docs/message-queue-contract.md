@@ -89,9 +89,9 @@ request goes out: only the connection to Hermes follows it, so the second row is
 very short moment. A connection that fails there also counts as "may have left".
 
 So an item starts at most once, but not always exactly once. If the app stops between
-the commit and the send, the message never ran, and the app cannot tell this from a
-lost reply. It shows the run as unknown and leaves the decision to the owner. This is
-the one known exception to "starts exactly once" in issue 169.
+the commit and the send, or the connection fails there, the message never ran, and the
+app cannot tell this from a lost reply. It shows the run as unknown and leaves the
+decision to the owner. This is the known exception to "starts exactly once" in issue 169.
 
 An `unknown` run without an ID from Hermes stays unresolved. The installed Hermes
 does keep idempotency keys, but that cannot prove the outcome here. There is no way to ask
