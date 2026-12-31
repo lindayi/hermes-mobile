@@ -96,8 +96,16 @@ class RunJournal:
               operation_id TEXT NOT NULL, state TEXT NOT NULL, created_at REAL NOT NULL,
               PRIMARY KEY(user_id,profile,session_id));
               CREATE TABLE IF NOT EXISTS run_stop_intents(run_id TEXT PRIMARY KEY);
+              CREATE TABLE IF NOT EXISTS session_seen(
+              user_id TEXT NOT NULL, profile TEXT NOT NULL, session_id TEXT NOT NULL,
+              run_id TEXT NOT NULL, PRIMARY KEY(user_id,profile,session_id));
+              CREATE TABLE IF NOT EXISTS session_seen_start(
+              singleton INTEGER PRIMARY KEY CHECK(singleton=1), started_at REAL NOT NULL);
+              CREATE INDEX IF NOT EXISTS events_run_name ON events(run_id,name,id);
               CREATE TABLE IF NOT EXISTS deployment_gate(
               singleton INTEGER PRIMARY KEY CHECK(singleton=1), owner TEXT NOT NULL);''')
+            # Answers from before this feature first started are never "new".
+            c.execute('INSERT OR IGNORE INTO session_seen_start VALUES(1,?)', (time.time(),))
         self.path.chmod(0o600)
 
     def connect(self):
@@ -353,6 +361,47 @@ class RunJournal:
             result[row['session_id']] = dict(status='idle' if last in ('completed','cancelled') else last,
                 last_status=last, id=row['id'], source='web_run_journal', observed_at=row['updated_at'])
         return result
+
+    def session_attention(self, user_id, profile, run_ids):
+        """Unread and current-step facts for the newest runs of one list page."""
+        ids = list(dict.fromkeys(rid for rid in run_ids if rid))
+        if not ids:
+            return {}
+        marks = ','.join('?' for _ in ids)
+        with closing(self.connect()) as c:
+            # Order comes from the journal when read, so a stored mark stays a plain run ID.
+            rows = c.execute(f'''SELECT r.id,r.status,r.created_at,
+                r.status='completed' AND r.updated_at>=(SELECT started_at FROM session_seen_start)
+                AND NOT EXISTS(SELECT 1 FROM session_seen s JOIN runs seen ON seen.id=s.run_id
+                    WHERE s.user_id=r.user_id AND s.profile=r.profile
+                    AND s.session_id=r.session_id AND seen.rowid>=r.rowid) AS unread
+                FROM runs r WHERE r.user_id=? AND r.profile=? AND r.id IN ({marks})''',
+                (user_id, profile, *ids)).fetchall()
+            active = [row['id'] for row in rows if row['status'] not in ('completed', 'failed', 'cancelled')]
+            steps = {}
+            if active:
+                for row in c.execute(f'''SELECT run_id,data FROM events WHERE id IN (
+                    SELECT MAX(id) FROM events WHERE name='tool' AND run_id IN ({','.join('?' for _ in active)})
+                    AND json_extract(data,'$.event')='tool.started' GROUP BY run_id)''', active):
+                    summary = json.loads(row['data']).get('summary')
+                    steps[row['run_id']] = summary if isinstance(summary, str) and summary.strip() else None
+        return {row['id']: dict(unread=bool(row['unread']), step=steps.get(row['id']),
+                                started_at=row['created_at']) for row in rows}
+
+    def mark_seen(self, user_id, profile, run_id):
+        """The owner saw this finished run. An older run never replaces a newer mark."""
+        with closing(self.connect()) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            run = self._require_run(c, user_id, run_id)
+            if run['profile'] != profile:
+                raise KeyError(run_id)
+            if run['status'] not in ('completed', 'failed', 'cancelled'):
+                raise RunConflict('Only a finished run can be marked as seen')
+            c.execute('''INSERT INTO session_seen VALUES(?,?,?,?)
+                ON CONFLICT(user_id,profile,session_id) DO UPDATE SET run_id=excluded.run_id
+                WHERE COALESCE((SELECT rowid FROM runs WHERE id=session_seen.run_id),0)
+                    <(SELECT rowid FROM runs WHERE id=excluded.run_id)''',
+                (user_id, profile, run['session_id'], run_id))
 
     def latest_selection(self, user_id, profile, session_id):
         """Newest owned run's explicit model selection, never prompts or outputs."""
