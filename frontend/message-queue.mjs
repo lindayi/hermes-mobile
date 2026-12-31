@@ -6,7 +6,7 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
   const path=`/sessions/${encodeURIComponent(sessionId)}/queue`;
   const count=h('strong',{}),why=h('span',{}),head=h('div',{class:'queue-head'},h('p',{role:'status','aria-live':'polite'},count,why)),list=h('ol',{class:'queue-list'});
   const element=h('section',{class:'message-queue','aria-label':'Queued messages',hidden:true},head,list);
-  let view={items:[],paused:null,waiting:null,sent:null},revision=0,asked=0,applied=0,timer=null,settle=SETTLE.length,disposed=false,face='',note='',editor=null,busy=false,kept=null;
+  let view={items:[],paused:null,waiting:null,sent:null},revision=0,asked=0,applied=0,reset=0,timer=null,settle=SETTLE.length,disposed=false,face='',note='',editor=null,busy=false,kept=null;
   const live=()=>!disposed && current();
   // A press must not take focus from the message box and close the keyboard.
   const press=(label,run,name,action,content=label)=>{
@@ -51,11 +51,15 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     });
     refocus();
   };
-  // Replies can arrive out of order. A later question, or a newer list, wins.
+  // Replies can arrive out of order. The newer list wins, whoever asked first. Between
+  // equal ones the later question wins. An answer that there is no queue has no revision.
+  // It holds from its question on: a list asked for earlier cannot bring the queue back.
   const accept=(data,order)=>{
-    if(!live() || order<applied || !Array.isArray(data?.items) || !data.items.every(item=>typeof item?.id==='string' && typeof item.input==='string'))return false;
-    const at=Number(data.revision) || 0;if(at<revision && at!==0)return false;
-    applied=order;revision=Math.max(revision,at);
+    if(!live() || !Array.isArray(data?.items) || !data.items.every(item=>typeof item?.id==='string' && typeof item.input==='string'))return false;
+    const at=Number(data.revision) || 0;
+    if(at && at!==revision?at<revision || order<reset:order<applied)return false;
+    if(!at)reset=order;
+    applied=Math.max(applied,order);revision=Math.max(revision,at);
     const before=JSON.stringify([view.items,view.paused]);
     view={items:data.items,paused:data.paused || null,waiting:data.waiting || null,sent:data.sent || null};
     if(JSON.stringify([view.items,view.paused])!==before)note='';   // It was about the list as it was.
@@ -96,7 +100,7 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     const close=(focus=true)=>{overlay.remove();shell?.removeAttribute('inert');editor=null;if(!focus)return;if(opener?.isConnected && !opener.disabled)opener.focus({preventScroll:true});else{kept=spot;refocus();}};
     async function store() {
       const input=text.value.trim();if(!input){note.textContent='A queued message needs text. Use Remove to delete it.';return;}
-      save.disabled=true;const order=++asked,body={input,revision:item.revision};
+      save.disabled=text.readOnly=true;const order=++asked,body={input,revision:item.revision};
       if(held)Object.assign(body,picked);
       try{const data=await api.request(`${path}/${encodeURIComponent(item.id)}`,{method:'PATCH',body});accept(data,order);if(editor===close)close();schedule();}
       catch(error){
@@ -105,7 +109,8 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
         // The words stay here whatever happened, so nothing typed is lost.
         const latest=view.items.find(other=>other.id===item.id);
         note.textContent=error.status?error.message:'Not confirmed. Check the queue, then save again.';
-        if(!latest || latest.state==='sending'){text.readOnly=true;cancel.textContent='Close';return;}
+        if(!latest || latest.state==='sending'){cancel.textContent='Close';return;}
+        text.readOnly=false;
         if(latest.revision!==item.revision)note.textContent+=` It now says: ${latest.input}`;
         item=latest;if(held)void name(`${note.textContent} `);else save.disabled=false;
       }

@@ -107,7 +107,7 @@ using('a refused message keeps its text, and a lost reply is retried with the sa
   s.fail=failure(409,'The queue is full. A chat can hold 20 queued messages.');await h.queue('Keep me');
   assert.equal(h.box().value,'Keep me');assert.match(h.status(),/was not queued.*queue is full/);
   s.fail=new Error('Network');await h.queue('Keep me');assert.match(h.status(),/Not confirmed/);assert.equal(h.box().value,'Keep me');
-  const key=JSON.parse(h.win.sessionStorage.getItem('hermes:u:queue:s1')).idempotency_key;
+  const key=newest(h).idempotency_key;
   h.click('Queue message');await tick();assert.equal(s.posts.at(-1)[1].idempotency_key,key);assert.deepEqual(h.rows(),['Keep me']);assert.equal(h.box().value,'');assert.equal(h.status(),'');
   s.lose=true;await h.queue('Arrived anyway');assert.equal(h.box().value,'Arrived anyway');await h.focus();
   assert.equal(h.box().value,'','the list shows that it arrived');assert.deepEqual(h.rows(),['Keep me','Arrived anyway']);assert.equal(h.status(),'');
@@ -115,7 +115,7 @@ using('a refused message keeps its text, and a lost reply is retried with the sa
 
 test('after a reload the list is back and a lost reply does not leave a second copy to send',async()=>{
   const s=server();s.items=[{id:'q1',input:'Waiting',idempotency_key:'k',revision:1,state:'queued'}];s.revision=5;
-  const h=await open(s,{storage:{'hermes:u:queue:s1':JSON.stringify({input:'Waiting',idempotency_key:'k'}),'hermes:u:draft:s1':'Waiting'}});
+  const h=await open(s,{storage:{'hermes:u:queue:s1':JSON.stringify([{input:'Waiting',idempotency_key:'k'}]),'hermes:u:draft:s1':'Waiting'}});
   try{assert.deepEqual(h.rows(),['Waiting']);assert.equal(h.box().value,'');assert.equal(h.win.sessionStorage.getItem('hermes:u:queue:s1'),null);assert.equal(h.win.sessionStorage.getItem('hermes:u:draft:s1'),null);}finally{h.end();}
 });
 
@@ -260,7 +260,8 @@ test('the remembered view of a chat holds no queue to act on',async()=>{
 
 const queueKey='hermes:u:queue:s1',draftKey='hermes:u:draft:s1';
 const stored=(h,name=queueKey)=>h.win.sessionStorage.getItem(name);
-const lost=(input,idempotency_key='k')=>({[queueKey]:JSON.stringify({input,idempotency_key}),[draftKey]:input});
+const newest=h=>JSON.parse(stored(h)).at(-1);  // Every unconfirmed request is kept, oldest first.
+const lost=(input,idempotency_key='k')=>({[queueKey]:JSON.stringify([{input,idempotency_key}]),[draftKey]:input});
 async function reopen(h){h.click('Sessions');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();}
 // Holds the next Queue request until the test answers it.
 function holdPost(s){
@@ -291,11 +292,11 @@ test('an unconfirmed message cannot go out again by ordinary Send, only by Queue
 });
 
 using('Send stays blocked while the outcome is open, and an expired sign-in does not settle it',{},async(h,s)=>{
-  s.fail=new Error('Network');await h.queue('Keep me');const key=JSON.parse(stored(h)).idempotency_key;
+  s.fail=new Error('Network');await h.queue('Keep me');const key=newest(h).idempotency_key;
   s.run=null;s.last={...running,status:'completed'};await h.done();
   assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));
   s.fail=failure(403,'Request origin could not be checked');h.click('Queue message');await tick();
-  assert.equal(JSON.parse(stored(h)).idempotency_key,key,'this answer says nothing about the first try');assert.equal(h.named('Send message'),null);
+  assert.equal(newest(h).idempotency_key,key,'this answer says nothing about the first try');assert.equal(h.named('Send message'),null);
   s.fail=failure(409,'The queue is full. A chat can hold 20 queued messages.');h.click('Queue message');await tick();
   assert.equal(stored(h),null);assert.match(h.status(),/was not queued/);assert.ok(h.named('Send message'),'refused for certain, so it is an ordinary draft again');
 });
@@ -311,7 +312,7 @@ using('Clear local drafts removes the unconfirmed copy, and its late reply chang
 
 test('deleting a chat removes its unconfirmed copy',async()=>{
   const s=server({run:null}),real=s.request;s.request=async(path,options)=>options?.method==='DELETE' && path==='/sessions/s1'?{id:'s1',deleted:true}:real(path,options);
-  const h=await open(s,{storage:{[queueKey]:JSON.stringify({input:'Private words',idempotency_key:'k'})}});
+  const h=await open(s,{storage:{[queueKey]:JSON.stringify([{input:'Private words',idempotency_key:'k'},{input:'More private words',idempotency_key:'l'}])}});
   try{
     h.click('Sessions');await tick(50);h.click('Session actions: Chat one');h.click('Delete session: Chat one');await tick();
     h.click('Delete session');await tick(50);
@@ -329,7 +330,7 @@ for(const outcome of ['accept','refuse'])using(`a reply to an earlier request ($
   const held=holdPost(s);await h.queue('Older');await reopen(h);await h.queue('Newer');
   assert.equal(held.length,2);const newer=held[1].body.idempotency_key;assert.notEqual(newer,held[0].body.idempotency_key);
   if(outcome==='accept')await held[0].accept();else held[0].fail(failure(409,'The queue is full.'));await tick();
-  assert.equal(JSON.parse(stored(h)).idempotency_key,newer);assert.equal(h.box().value,'Newer');assert.equal(stored(h,draftKey),'Newer');
+  assert.equal(newest(h).idempotency_key,newer);assert.equal(h.box().value,'Newer');assert.equal(stored(h,draftKey),'Newer');
   held[1].fail(new Error('Response lost'));await tick();held.stop();h.click('Queue message');await tick();
   assert.equal(s.posts.at(-1)[1].idempotency_key,newer,'the retry has the key of the request it repeats');
 });
@@ -338,6 +339,89 @@ using('a reply that comes after the chat was opened again empties the box there'
   const held=holdPost(s);await h.queue('Two');await reopen(h);assert.equal(h.box().value,'Two');
   held.stop();await held[0].accept();await tick();
   assert.equal(h.box().value,'');assert.equal(stored(h),null);assert.equal(stored(h,draftKey),null);
+});
+
+// The list cannot be read, so only an answer to the request itself can settle it.
+function noLists(s){const real=s.request;s.request=(path,options)=>!options?.method && path.includes('/queue')?Promise.reject(new Error('Network')):real(path,options);return()=>{s.request=real;};}
+
+using('an unconfirmed message keeps its key while another one is queued',{},async(h,s)=>{
+  const lists=noLists(s);s.lose=true;await h.queue('Lost');const key=newest(h).idempotency_key;
+  await h.queue('Another');assert.equal(h.box().value,'');
+  assert.equal(newest(h).idempotency_key,key,'the settled one is gone and the open one is not');
+  await h.queue('Lost');assert.equal(s.posts.at(-1)[1].idempotency_key,key);
+  assert.deepEqual(s.items.map(item=>item.input),['Lost','Another']);assert.equal(stored(h),null);assert.equal(h.box().value,'');lists();
+});
+
+using('at most five messages stay unconfirmed, and none is dropped for a sixth',{},async(h,s)=>{
+  const lists=noLists(s),texts=['One','Two','Three','Four','Five'];
+  for(const text of texts){s.fail=new Error('Network');await h.queue(text);}
+  assert.deepEqual(JSON.parse(stored(h)).map(item=>item.input),texts);const before=stored(h);
+  await h.queue('Six');assert.equal(s.posts.length,0);assert.equal(h.box().value,'Six');assert.equal(stored(h),before);
+  assert.match(h.status(),/was not queued.*text is kept.*5 earlier messages/i);
+  await h.queue('Three');assert.deepEqual(s.items.map(item=>item.input),['Three'],'one of the five can still be tried again');
+  await h.queue('Six');assert.deepEqual(s.items.map(item=>item.input),['Three','Six']);lists();
+});
+
+test('the outcome of every unconfirmed message is asked for',async()=>{
+  const s=server({run:null});s.last={...running,status:'completed'};Object.assign(s.receipts,{a:'sent',b:'removed',d:'sent'});
+  const h=await open(s,{storage:{[queueKey]:JSON.stringify(['a','b','c','d'].map(key=>({input:`Text ${key}`,idempotency_key:key}))),[draftKey]:'Text c'}});
+  try{
+    for(let n=0;n<4;n++)await h.focus();
+    assert.deepEqual(JSON.parse(stored(h)).map(item=>item.idempotency_key),['c']);
+    assert.equal(h.box().value,'Text c');assert.match(h.status(),/Not confirmed/);assert.equal(h.named('Send message'),null);
+  }finally{h.end();}
+});
+
+using('Clear local drafts removes every unconfirmed copy, and no late reply brings one back',{},async(h,s)=>{
+  const held=holdPost(s);await h.queue('First private words');await reopen(h);await h.queue('Second private words');assert.equal(JSON.parse(stored(h)).length,2);
+  h.click('Sessions');await tick();h.click('Settings');await tick();h.click('Clear local drafts');
+  assert.equal(Object.values({...h.win.sessionStorage}).some(value=>value.includes('private words')),false);
+  h.click('Sessions');await tick();h.doc.querySelector('.session-row').click();await tick();await tick();h.type('Second private words');
+  await held[0].accept();held[1].fail(failure(409,'The queue is full.'));await tick();
+  assert.equal(stored(h),null);assert.equal(h.box().value,'Second private words');assert.equal(h.status(),'');held.stop();
+});
+
+using('the editor takes no more words while it saves',{},async(h,s)=>{
+  await h.queue('Two');const real=s.request;let answer;
+  s.request=(path,options)=>options?.method==='PATCH'?new Promise((resolve,reject)=>{answer={accept:async()=>resolve(await real(path,options)),fail:reject};}):real(path,options);
+  h.click('Edit queued message 1');const text=h.doc.querySelector('.queue-editor textarea');h.type('Two and more',text);assert.equal(text.readOnly,false);
+  h.click('Save');assert.equal(text.readOnly,true);answer.fail(new Error('Network'));await tick();
+  assert.equal(text.readOnly,false,'it can be tried again');h.type('Two and even more',text);
+  h.click('Save');assert.equal(text.readOnly,true);await answer.accept();await tick();
+  assert.equal(h.doc.querySelector('.queue-editor'),null);assert.deepEqual(h.rows(),['Two and even more']);
+});
+
+using('a newer list wins, also when it was asked for first',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');const real=s.request;let release;
+  s.request=(path,options)=>options?.method==='DELETE'?new Promise(resolve=>{release=async()=>resolve(await real(path,options));}):real(path,options);
+  h.click('Remove queued message 1');await h.focus();assert.deepEqual(h.rows(),['Two','Three'],'this list was read before the change');
+  await release();await tick();assert.deepEqual(h.rows(),['Three']);
+});
+
+using('a list from before the queue was deleted cannot bring it back',{},async(h,s)=>{
+  await h.queue('Two');const real=s.request;let release;
+  s.items.push({...s.items[0],id:'q8',input:'Three',idempotency_key:'x'});s.revision+=5;const late=s.view();
+  s.request=(path,options)=>!options?.method && path.includes('/queue')?new Promise(resolve=>{release=()=>resolve(late);}):real(path,options);
+  await h.focus();const old=release;s.request=(path,options)=>!options?.method && path.includes('/queue')?Promise.reject(failure(409,'Session deletion is pending')):real(path,options);
+  await h.focus();assert.deepEqual(h.rows(),[]);old();await tick();assert.deepEqual(h.rows(),[]);
+});
+
+for(const steering of [true,false])using(`a message can be queued while the run is stopping (steering ${steering})`,{steering},async(h,s)=>{
+  s.run={...running,status:'stopping'};h.stream().on.status({data:JSON.stringify({status:'stopping'}),lastEventId:'3'});await tick();
+  await h.queue('After the stop');assert.deepEqual(h.rows(),['After the stop']);assert.equal(s.posts.length,1);assert.equal(s.posts[0][0],'POST ');
+  assert.equal(h.doc.querySelector('.send').hidden,false,'Send keeps its place');assert.equal(h.doc.querySelector('.send').disabled,true);
+});
+
+using('a queued message that Hermes refused is only in the queue again',{},async(h,s)=>{
+  await h.queue('Two');const item=s.items[0];
+  s.history=[{id:1,role:'user',content:'First',run_id:'r1',timestamp:100},{id:2,role:'assistant',content:'Answer',timestamp:149}];s.next();
+  await h.done();await tick(400);assert.deepEqual(h.texts(),['First','Two']);
+  // The server took the run away and put the message back.
+  const real=s.request,gone=s.run.id;s.request=(path,options)=>path.startsWith(`/runs/${gone}`)?Promise.reject(failure(404,'Not found')):real(path,options);
+  s.run=null;s.sent=null;s.items=[item];s.paused={code:'refused',reason:'Paused because Hermes did not accept the next message.',item_id:item.id};s.revision++;
+  h.stream().onerror();await tick(1100);
+  assert.deepEqual(h.texts(),['First']);assert.equal([...h.doc.querySelectorAll('.live-message')].some(node=>node.dataset.historyRun===gone),false);
+  assert.deepEqual(h.rows(),['Two']);assert.match(h.doc.querySelector('.notice').textContent,/did not start.*back in the queue/);
 });
 
 using('keyboard focus stays on the action, or goes to one beside it',{},async(h,s)=>{

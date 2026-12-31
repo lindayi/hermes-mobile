@@ -2880,49 +2880,52 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const queueKey=key(`queue:${session.id}`),queueOwner=state.user?.id;
     const queueButton=button('Queue',()=>void enqueue(),'queue-message secondary',{'aria-label':'Queue message',title:'Send this message when the current run has finished',hidden:true});
     queueButton.addEventListener('mousedown',event=>event.preventDefault()); // Keep the keyboard open.
-    const queueAttempt=()=>{try{return JSON.parse(storage.get(queueKey));}catch{return null;}};
+    // Every Queue request without a known outcome, oldest first. None is ever dropped to
+    // make room: its key is the only way to try the same message again without a copy.
+    const UNCONFIRMED=5;let turn=0;
+    const queueAttempts=()=>{try{const kept=JSON.parse(storage.get(queueKey));return Array.isArray(kept)?kept:[];}catch{return [];}};
     // This text may already be in the queue. Until that is known only Queue may repeat
     // it, because Queue uses the same key and the server adds one key only once.
-    const unconfirmed=()=>!selectedPhotos.length && !!textarea.value.trim() && queueAttempt()?.input===textarea.value.trim();
+    const unconfirmed=()=>selectedPhotos.length?null:queueAttempts().find(attempt=>attempt.input===textarea.value.trim());
     const askAgain='Not confirmed. Your text is kept. Press Queue again; it will be added only once.';
     const offerQueue=()=>{
       if(version!==routeVersion)return;
-      const behind=['queued','submitted','running','waiting_for_approval','waiting_for_clarification'].includes(steeringStatus)
-        || dispatch===submit && (!!queue?.pending() || unconfirmed());
+      const behind=runActive || dispatch===submit && (!!queue?.pending() || unconfirmed());
       const offer=behind && !!(textarea.value.trim() || selectedPhotos.length),between=dispatch===submit;
       queueButton.hidden=!offer;queueButton.disabled=queueBusy;
       addPhotos.hidden=offer && !between;send.hidden=offer && between;
     };
     const queueSaid=text=>{photoStatus.hidden=!text;photoStatus.textContent=text;};
-    // The answer to one request is known. A request that was cleared, or replaced by a
-    // newer one, has no say any more. The chat may have been opened again since.
+    // The answer to one request is known. A request that was cleared has no say any
+    // more. The chat may have been opened again since.
     const settleQueued=(sendKey,accepted)=>{
-      const attempt=queueAttempt();if(attempt?.idempotency_key!==sendKey)return;
-      storage.set(queueKey,null);
+      const kept=queueAttempts(),attempt=kept.find(item=>item.idempotency_key===sendKey);if(!attempt)return;
+      storage.set(queueKey,kept.length>1?JSON.stringify(kept.filter(item=>item!==attempt)):null);
       const open=currentQueue?.key===queueKey?currentQueue:null;
       if(accepted && (open?open.text():drafts.get(session.id) ?? '').trim()===attempt.input){open?.empty();drafts.delete(session.id);storage.set(draftKey,null);}
       open?.settled();
     };
     // A reply that was lost: the list or the server's record of the key names the request.
     const confirmQueued=view=>{
-      const sendKey=queueAttempt()?.idempotency_key;if(!sendKey || queueBusy)return;
-      const receipt=view.receipt?.idempotency_key===sendKey?view.receipt:null;
-      if(receipt?.state || [...view.items,view.sent].some(item=>item?.idempotency_key===sendKey))settleQueued(sendKey,true);
-      else if(receipt && unconfirmed())queueSaid(askAgain);
+      if(queueBusy)return;
+      const known=[...view.items,view.sent,view.receipt?.state && view.receipt].map(item=>item?.idempotency_key);
+      for(const attempt of queueAttempts())if(known.includes(attempt.idempotency_key))settleQueued(attempt.idempotency_key,true);
+      if(view.receipt && unconfirmed()?.idempotency_key===view.receipt.idempotency_key)queueSaid(askAgain);
     };
     async function enqueue(){
       if(version!==routeVersion || queueBusy)return;
       if(selectedPhotos.length){queueSaid('Photos cannot be queued yet. Your text and photos stay here. Send them when the current run has finished.');return;}
       const input=textarea.value.trim();if(!input)return;
-      let attempt=queueAttempt();
-      if(attempt?.input!==input){
+      const others=queueAttempts().filter(item=>item.input!==input);let attempt=unconfirmed();
+      if(!attempt){
+        if(others.length>=UNCONFIRMED){queueSaid(`Message was not queued. Your text is kept. ${others.length} earlier messages are not confirmed yet. Queue one of them again, or use Clear local drafts in Settings.`);return;}
         if(!modelControls.canSubmit()){queueSaid('Saved model choice could not be checked. Reload before queueing.');return;}
         const selection=modelControls.selection(),shown=modelControls.shownDefault();
         attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:{}),...(shown?{default_model:shown}:{})};
       }
       // The same key goes with every try of the same text, also after a reload. Without
       // a stored key a lost reply could not be told from a new message.
-      const serialized=JSON.stringify(attempt),sendKey=attempt.idempotency_key;storage.set(queueKey,serialized);
+      const serialized=JSON.stringify([...others,attempt]),sendKey=attempt.idempotency_key;storage.set(queueKey,serialized);
       if(storage.get(queueKey)!==serialized){queueSaid('Message was not queued, because this browser could not store it. Your text is kept.');return;}
       queueBusy=true;offerQueue();
       try{
@@ -3092,9 +3095,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,queueButton,send));
     queue=createMessageQueue({doc,win,api,h,button,icon,root,sessionId:session.id,current,active:()=>!!steeringRun && !finalStates.has(steeringStatus) && steeringStatus!=='idle',
       place:change=>keepPlace(messages,change),choice:async()=>{if(!await modelControls.reload() || !modelControls.canSubmit())return null;const selection=modelControls.selection(),shown=modelControls.shownDefault();return selection || shown?{selection,...(shown?{default_model:shown}:{})}:null;},
-      lookup:()=>queueBusy?null:queueAttempt()?.idempotency_key,leave:()=>textarea.focus({preventScroll:true}),
+      lookup(){const open=queueAttempts();return queueBusy || !open.length?null:open.at(-1-turn++%open.length).idempotency_key;},leave:()=>textarea.focus({preventScroll:true}),
       changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
-    currentQueue={key:queueKey,text:()=>textarea.value,empty(){textarea.value='';},settled(){queueSaid('');offerQueue();}};
+    currentQueue={key:queueKey,text:()=>textarea.value,empty(){textarea.value='';},settled(){queueSaid(unconfirmed()?askAgain:'');offerQueue();}};
     const fit=foldBox(composer,textarea),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
@@ -3945,7 +3948,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           if(error.status===401)expiredSession();
           else if(error.status===404 && currentRevision){
             apply({status:'failed'});
-            inform('This run is no longer available. Check the session before sending again.',true);
+            // Only a queued message that Hermes refused leaves no run. It never was a turn.
+            const returned=run.idempotency_key?.startsWith('queue-');
+            if(returned)for(const node of [...messages.children])if(node.dataset.historyRun===run.id)node.remove();
+            inform(returned?'Hermes did not start this message. It is back in the queue.':'This run is no longer available. Check the session before sending again.',true);
           }
         }
       } finally {

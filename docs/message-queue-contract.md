@@ -88,6 +88,11 @@ The run is the record that sending began. The commit is the last step before the
 request goes out: only the connection to Hermes follows it, so the second row is a
 very short moment. A connection that fails there also counts as "may have left".
 
+So an item starts at most once, but not always exactly once. If the app stops between
+the commit and the send, the message never ran, and the app cannot tell this from a
+lost reply. It shows the run as unknown and leaves the decision to the owner. This is
+the one known exception to "starts exactly once" in issue 169.
+
 An `unknown` run without an ID from Hermes stays unresolved. The installed Hermes
 does keep idempotency keys, but that cannot prove the outcome here. There is no way to ask
 about a key without sending the request again, and a missing key proves nothing:
@@ -100,8 +105,17 @@ if their file cannot be opened. A changed chat history is refused without naming
   sent and the text stays.
 - After a lost reply the app asks for the receipt of the key. Until the outcome is
   known, ordinary Send is not offered for the same text. Queue is, with the same key.
-- Only an answer to the stored request may clear it. Clearing local drafts, deleting
-  the chat and signing out remove it, and a later reply then changes nothing.
+- Every unconfirmed request is kept, at most five for each chat. A sixth is refused and
+  its text stays in the box: none is dropped, because its key is the only safe way to
+  repeat it. Each poll asks for the receipt of one of them, in turn.
+- Only an answer to a stored request may clear it. Clearing local drafts, deleting
+  the chat and signing out remove all of them, and a later reply then changes nothing.
+- The list with the newest revision is shown, whoever asked first. Between equal
+  revisions the later question wins. An answer that there is no queue counts from its
+  own question on, so an older list cannot bring a deleted queue back.
+- The text of the editor is locked while it is being saved.
+- If Hermes refuses a queued message that the chat already shows, the message and its
+  run disappear from the chat and the list shows it again.
 - The list is read again when a run starts and when it ends, also if it was empty.
 - After a queue action the keyboard focus returns to the same action of the same
   message, else to a control beside it, else to the message box.
@@ -114,5 +128,6 @@ rollback needs no migration. Items then wait until the newer code returns.
 
 `steering-ui-contract.md` still holds: guidance never becomes a new turn. A queued
 message is a separate, explicit action. Steer stays the main action. Queue shows
-only with text, in place of the photo button, and Send does not move. Between two
+only with text, in place of the photo button, also while the run is stopping, and Send
+does not move. Between two
 queued messages Queue replaces Send, so a new message cannot jump the line.
