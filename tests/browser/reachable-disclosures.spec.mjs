@@ -248,7 +248,7 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
     if(label!=='tools')assert.match(await card.locator(body).textContent(),new RegExp(`END ${label}`),'report tail is preserved verbatim');
    }
    await page.getByRole('button',{name:'Back to chats'}).click();
-   await page.getByRole('button',{name:'Inbox',exact:true}).click();
+   await page.getByRole('button',{name:'Scheduled',exact:true}).click();
    const toolbar=await page.locator('.inbox-heading button').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}));
    const heading=await page.locator('.inbox-heading h1').boundingBox();
    for(const b of toolbar){assert.ok(Math.abs(b.y-toolbar[0].y)<1,'Inbox buttons retain one row');assert.ok(Math.abs(b.y+b.height/2-heading.y-heading.height/2)<1,'Inbox controls retain title row');assert.ok(b.width>=44 && b.height>=44);}
@@ -265,10 +265,10 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
      await card.locator('summary').focus();await page.keyboard.press('Space');
     }
    }
-   await page.getByRole('button',{name:'Jobs',exact:true}).click();
+   await page.getByRole('button',{name:'Scheduled',exact:true}).click();
    const job=page.locator('.job-card');await cappedBody(job,job.locator('.job-body'),page,`${viewport.width} jobs`);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal page overflow');
-   await page.getByRole('button',{name:'Chats',exact:true}).click();
+   await page.getByRole('button',{name:'Sessions',exact:true}).click();
   }
   assert.deepEqual(h.errors,[]);assert.deepEqual(withoutValidatedPresence(h.calls).filter(c=>c.method!=='GET'),[],'no live mutations or approval decisions');
  }finally{await h.close();}

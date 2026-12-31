@@ -176,7 +176,7 @@ test('saving preferences never steals user-moved focus or restores a detached ch
   await page.locator('input[name=approval]').focus();await page.keyboard.press('Space');
   await page.getByRole('button',{name:'Save notification preferences',exact:true}).click();
   await page.getByText('Saving notification preferences…',{exact:true}).waitFor();
-  if(transition==='route')await page.getByRole('button',{name:'Chats',exact:true}).click();
+  if(transition==='route')await page.getByRole('button',{name:'Sessions',exact:true}).click();
   else {await page.getByRole('combobox',{name:'Appearance'}).focus();if(transition==='focus-then-body')await page.evaluate(()=>document.activeElement.blur());}
   const before=await page.evaluate(()=>({tag:document.activeElement.tagName,name:document.activeElement.name}));
   control.hold=null;release();await page.waitForTimeout(80);

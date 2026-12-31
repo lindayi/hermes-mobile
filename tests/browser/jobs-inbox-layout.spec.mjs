@@ -39,7 +39,7 @@ async function fixture(){
   const context=await browser.newContext({viewport:{width:320,height:844},hasTouch:true,isMobile:true}),page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
-  await page.getByRole('button',{name:'Jobs',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Scheduled',exact:true}).waitFor();
   return {page,state,errors,temp,close};
  }catch(error){await close().catch(()=>{});throw error;}
 }
@@ -56,7 +56,7 @@ const noWrites=state=>assert.deepEqual(state.calls.filter(c=>c.method!=='GET'),[
 
 test('Inbox toolbar shares the title row and is right aligned at mobile and tablet widths',async()=>{
  const h=await fixture(),{page,state}=h;try{
-  await page.getByRole('button',{name:'Inbox',exact:true}).tap();await page.locator('.inbox-heading').waitFor();
+  await page.getByRole('button',{name:'Scheduled',exact:true}).tap();await page.locator('.inbox-heading').waitFor();
   const toolbar=page.locator('.inbox-heading .actions'),buttons=toolbar.getByRole('button');
   assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-label')||el.textContent)),['Refresh','Mark all read','Clear read']);
   for(const width of [320,359,360,375,390,480,481,759,760,768,1024]){
@@ -88,7 +88,7 @@ test('Inbox toolbar shares the title row and is right aligned at mobile and tabl
 
 test('job folds survive route refresh and reload by stable owner/job identity',async()=>{
  const h=await fixture(),{page,state}=h;try{
-  const jobs=page.getByRole('button',{name:'Jobs',exact:true});
+  const jobs=page.getByRole('button',{name:'Scheduled',exact:true});
   await jobs.tap();await page.locator('.job-list').waitFor();
   await page.locator('.job-list details').nth(1).locator('summary').tap();
   state.jobs.reverse();
@@ -109,7 +109,7 @@ test('job folds survive route refresh and reload by stable owner/job identity',a
 
  test('generated scheduled jobs start folded with safe independent touch and keyboard disclosures',async()=>{
   const h=await fixture(),{page,state}=h;try{
-   await page.getByRole('button',{name:'Jobs',exact:true}).tap();await page.locator('.job-list').waitFor();
+   await page.getByRole('button',{name:'Scheduled',exact:true}).tap();await page.locator('.job-list').waitFor();
    const folds=page.locator('.job-list details');
    assert.equal(await folds.count(),2,'each scheduled job has its own native disclosure');
    const first=folds.nth(0),second=folds.nth(1),summary=first.locator('summary');

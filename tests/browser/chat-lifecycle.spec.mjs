@@ -109,7 +109,7 @@ test('real HTTP/SSE chat survives navigation, disconnect, cleared storage, and p
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
     const external=[];context.on('request',request=>{if(new URL(request.url()).origin!==new URL(f.url).origin)external.push(request.url());});
-    const open=async()=>{await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:session.title,exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});};
+    const open=async()=>{await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:session.title,exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});};
     const owns=()=>page.locator('.user-message').filter({hasText:prompt});
     const outputs=()=>page.getByText(answer,{exact:true});
     await page.goto(f.url);

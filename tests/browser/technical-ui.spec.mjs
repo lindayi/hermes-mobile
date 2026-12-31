@@ -72,8 +72,8 @@ test('technical chat tools, expanded draft, title edit grouping and resolved app
   const box=await editor.boundingBox();assert.ok(box.height>=300,'expanded editor has meaningful writing space');
   await editor.press('End');await editor.press('Enter');await editor.type('Another line');assert.equal(posts,0,'multiline editing never sends');await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.match(await compact.inputValue(),/Another line/);
   await page.getByRole('button',{name:'Expand editor',exact:true}).click();await dialog.getByRole('textbox').fill('Preserved expanded draft');await dialog.getByRole('button',{name:'Done',exact:true}).click();assert.equal(await compact.inputValue(),'Preserved expanded draft');
-  await page.locator('.approval-notice').filter({hasText:'review'}).waitFor();await page.getByRole('button',{name:'Inbox',exact:true}).click();await page.locator('[data-approval-id="a1"] summary').click();await page.getByRole('button',{name:'Deny',exact:true}).click();await page.getByText('No updates',{exact:true}).waitFor();assert.equal(decisions,1);
-  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:'Research fixture',exact:true}).click();await page.locator('.conversation-status[data-state=running]').waitFor();
+  await page.locator('.approval-notice').filter({hasText:'review'}).waitFor();await page.getByRole('button',{name:'Scheduled',exact:true}).click();await page.locator('[data-approval-id="a1"] summary').click();await page.getByRole('button',{name:'Deny',exact:true}).click();await page.getByText('No updates',{exact:true}).waitFor();assert.equal(decisions,1);
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:'Research fixture',exact:true}).click();await page.locator('.conversation-status[data-state=running]').waitFor();
   assert.doesNotMatch((await page.locator('.notice,.approval-notice').allInnerTexts()).join(' '),/needs your review|requires.*action|action.*required/i,'old approval replay does not resurrect banner');
   assert.equal(await compact.inputValue(),'Preserved expanded draft');
   await page.locator('.live-message .tool-preview[data-status=success]').waitFor({state:'attached'});
@@ -196,7 +196,7 @@ test('generated browser preserves dispatched decisions and fences unknown-run ap
   await page.waitForFunction(()=>document.querySelector('[data-approval-id="a"] h3')?.textContent==='Decision pending');
   for(let i=0;i<100 && decisionPosts!==1;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(decisionPosts,1,'the explicit decision POST is held');
-  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chats',exact:true}).click();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
   await page.locator('.session-row').waitFor();
   await page.locator('.session-row').click();
   await page.locator('[data-approval-id="a"] h3').filter({hasText:'Decision pending'}).waitFor();
@@ -333,7 +333,7 @@ for(const runSession of ['research','source-alias'])test(`generated browser abor
   assert.ok(detailReads>=2,'post-transition detail reads do not reuse the old in-flight request');
   assert.equal(await card.getByRole('button').count(),0,'unknown status remains non-actionable');
   run.status='waiting_for_approval';
-  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chats',exact:true}).click();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
   await page.locator('.session-row').click();
   await card.getByRole('button',{name:'Approve once',exact:true}).waitFor();
   assert.equal(await page.locator('[data-approval-id="a"]').count(),1,'re-entry keeps one exact approval card');

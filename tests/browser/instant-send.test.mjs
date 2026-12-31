@@ -33,7 +33,7 @@ async function open({snapshot={items:[],run:null},post,upload,journal}={}) {
     click(name){const el=named(name);assert.ok(el,name);el.click();},
     type(text){const el=h.box();el.value=text;el.dispatchEvent(new win.Event('input',{bubbles:true}));},
     photo(name){const input=doc.querySelector('input[type=file]');Object.defineProperty(input,'files',{configurable:true,value:[new win.File(['synthetic'],name,{type:'image/png'})]});input.dispatchEvent(new win.Event('change'));},
-    setSnapshot(value){current=value;},async leave(){h.click('Chats');await tick();},async enter(){doc.querySelector('.session-row').click();await tick();await tick();},
+    setSnapshot(value){current=value;},async leave(){h.click('Sessions');await tick();},async enter(){doc.querySelector('.session-row').click();await tick();await tick();},
     end(){app.destroy();win.close();}};
   await h.enter();return h;
 }

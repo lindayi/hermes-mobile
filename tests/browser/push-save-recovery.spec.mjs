@@ -208,7 +208,7 @@ for(const departure of ['route','owner','logout','destroy'])for(const httpStatus
  await page.getByRole('checkbox',{name:'Hide notification details',exact:true}).check();
  await save(page).click();await started;
  if(departure==='route'){
-  await page.getByRole('button',{name:'Chats',exact:true}).click();
+  await page.getByRole('button',{name:'Sessions',exact:true}).click();
   control.preferences={...defaults(),revision:2};await settings(page);await ready(page);
  }
  if(departure==='owner'){control.user='new-owner';await page.evaluate(()=>app.start());}

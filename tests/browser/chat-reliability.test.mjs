@@ -23,7 +23,7 @@ async function harness({snapshot,request:override,storage=true,events=true}={}){
   throw new Error('Unexpected request '+path);
  };
  const app=await mountApp(doc,{request,clear(){}},win);
- return {doc,win,app,streams,calls,timers,setSnapshot(value){current=value;},async open(name='Chat one'){click(doc,name);await tick();},async navigate(){click(doc,'Chats');await tick();},async fireTimer(){const entry=timers.entries().next().value;assert.ok(entry,'reconciliation timer scheduled');timers.delete(entry[0]);entry[1].fn();await tick();},close(){app.destroy();dom.window.close();}};
+ return {doc,win,app,streams,calls,timers,setSnapshot(value){current=value;},async open(name='Chat one'){click(doc,name);await tick();},async navigate(){click(doc,'Sessions');await tick();},async fireTimer(){const entry=timers.entries().next().value;assert.ok(entry,'reconciliation timer scheduled');timers.delete(entry[0]);entry[1].fn();await tick();},close(){app.destroy();dom.window.close();}};
 }
 
 test('late history failure cannot overwrite the currently open chat notice',async()=>{

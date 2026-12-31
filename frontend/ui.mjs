@@ -235,8 +235,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     nav = h('nav',{'aria-label':'Main navigation',class:'bottom-nav'},
       ...Object.entries({chats:'Sessions',scheduled:'Scheduled'}).map(([view,label])=>button(label,()=>navigate(view),'nav-item',{'data-view':view})),
       button([icon('newchat'),h('span',{},'New chat')],e=>action(e.currentTarget,async()=>{
-        const version=routeVersion,session=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});
-        if(!destroyed && version===routeVersion)await openSession(session);
+        // A button left over from another account or an older screen does nothing.
+        const version=routeVersion,owner=state.user?.id,bar=nav;
+        const current=()=>!destroyed && version===routeVersion && owner && owner===state.user?.id && bar===nav && bar.isConnected;
+        if(!bar.contains(e.target) || !current())return;
+        const session=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});
+        if(current())await openSession(session);
       }),'primary nav-new',{'aria-label':'New chat'}));
     root.replaceChildren(h('a',{class:'skip-link',href:'#main'},'Skip to content'),h('div',{class:'app-shell'},
       notice,content,nav));

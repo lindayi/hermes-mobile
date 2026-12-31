@@ -63,7 +63,7 @@ test('390px browser shell uses local assets, has no overflow, and supports all f
     });
     await page.reload();await page.getByRole('button',{name:'New chat',exact:true}).waitFor();
     assert.equal(await page.locator('nav button').count(),4);
-    for(const label of ['Inbox','Jobs','Settings','Chats']){await page.getByRole('button',{name:label,exact:true}).click();await page.waitForTimeout(60);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${label} no overflow`);}
+    for(const label of ['Scheduled','Sessions','Settings','Sessions']){await page.getByRole('button',{name:label,exact:true}).click();await page.waitForTimeout(60);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${label} no overflow`);}
     await page.getByRole('button',{name:'A little room to think',exact:true}).click();await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();
     await page.screenshot({path:fileURLToPath(artifactURL('chat-mobile.png')),fullPage:true,animations:'disabled'});
     assert.equal(await page.locator('.messages').evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2),true,'real mobile browser opens at latest message');
@@ -95,7 +95,7 @@ test('390px browser shell uses local assets, has no overflow, and supports all f
     await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('combobox',{name:'Appearance'}).selectOption('dark');
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
     await page.screenshot({path:fileURLToPath(artifactURL('settings-dark.png')),fullPage:true,animations:'disabled'});
-    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chats',exact:true}).click();
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Sessions',exact:true}).click();
     await page.getByRole('button',{name:'A little room to think',exact:true}).click();
     await page.getByRole('textbox',{name:'Message Hermes'}).waitFor();
     const small=await page.locator('button:visible').evaluateAll(elements=>elements.filter(el=>el.getBoundingClientRect().height<44 || el.getBoundingClientRect().width<44).map(el=>el.textContent));

@@ -20,7 +20,7 @@ async function setup({mutation,metadata,approvals=[],url='https://example.test/h
   if(options.method==='POST' && path.startsWith('/inbox/'))return mutation?mutation(path):{ok:true,updated:205};
   return {items:[]};
  }},win);
- if(!url.includes('?inbox=')){control(doc,'Inbox').click();await tick();}
+ if(!url.includes('?inbox=')){control(doc,'Scheduled').click();await tick();}
  return {doc,win,app,calls,setUser(id){user=id;},close(){app.destroy();win.close();}};
 }
 const reads=h=>h.calls.filter(c=>c.options.method==='POST' && c.path.startsWith('/inbox/'));
@@ -75,7 +75,7 @@ for(const metadata of [()=>({id:'s1',title:null}),()=>Promise.reject(Object.assi
 for(const departure of ['route','account'])test(`Inbox stale successful title cannot overwrite ${departure}`,async()=>{
  const gate=deferred(),h=await setup({metadata:()=>gate.promise});try{
  control(h.doc,'Open session').click();await tick();
- if(departure==='account'){h.setUser('bob');await h.app.start();}else{control(h.doc,'Chats').click();await tick();control(h.doc,'Known chat').click();await tick();}
+ if(departure==='account'){h.setUser('bob');await h.app.start();}else{control(h.doc,'Sessions').click();await tick();control(h.doc,'Known chat').click();await tick();}
  const text=h.doc.body.textContent;gate.resolve({id:'s1',title:'Stale conversation title'});await tick();
  assert.equal(h.doc.body.textContent,text);assert.equal(h.calls.some(c=>c.path.startsWith('/sessions/s1/messages')),false);
  }finally{h.close();}
@@ -123,7 +123,7 @@ for(const operation of ['single','bulk','title'])for(const departure of ['route'
  else if(operation==='single')h.doc.querySelector('[data-inbox-id="n1"] summary')?.click();
  else control(h.doc,'Open session').click();
  await tick();assert.ok(h.calls.some(c=>c.path===(operation==='title'?'/sessions/s1':operation==='bulk'?'/inbox/read-all':'/inbox/n1/read')),'operation actually started');
- if(departure==='account'){h.setUser('bob');await h.app.start();}else{control(h.doc,'Chats').click();await tick();}
+ if(departure==='account'){h.setUser('bob');await h.app.start();}else{control(h.doc,'Sessions').click();await tick();}
  gate.reject(Object.assign(new Error('Expired old account'),{status:401}));await tick();
  assert.ok(h.doc.querySelector('nav'));assert.equal(h.doc.querySelector('nav [aria-current=page]').dataset.view,'chats');assert.doesNotMatch(h.doc.body.textContent,/Expired old|session expired/);
  }finally{h.close();}
