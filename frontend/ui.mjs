@@ -822,7 +822,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const token=revision;controller=new win.AbortController();const {signal}=controller;
       const titleToken=titleRevision;
       deadline=win.setTimeout(()=>controller?.abort(),10000);
-      const failed=error=>{if(active() && token===revision){if(error.status===401)expiredSession();else failure(token);}};
+      // A newer state may outdate a failed check, never the end of the sign-in.
+      const failed=error=>{if(active()){if(error.status===401)expiredSession();else failure(token);}};
       try{
         // A rejected health read must not drop the shared deadline or single-flight
         // guard while the independent receipt request is still outstanding.
