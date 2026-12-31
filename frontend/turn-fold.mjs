@@ -1,6 +1,8 @@
 // A finished turn reads as one line and an answer. Steps are marked, never
 // moved: background results and approvals are placed against the same nodes.
+import {sameNode} from './chat-memory.mjs';
 import {stepKinds} from './plain-words.mjs';
+
 const STEPS='.tool-activity:not([hidden]),.activity-summary,.assistant-message[data-turn-step]';
 const DONE=new Set(['completed','done']);
 
@@ -11,12 +13,12 @@ export function workedFor(started,finished) {
   return [hours && `${hours}h`,minutes && `${minutes}m`,!hours && seconds && `${seconds}s`].filter(Boolean).join(' ');
 }
 
-// The turns whose steps are open in a view, by the identity of what started them.
+// What started each turn whose steps are open in a view.
 export function openTurns(view) {
   return [...view.querySelectorAll('.turn-fold>button[aria-expanded=true]')].flatMap(({parentElement:bar})=>{
     let owner=bar.closest('.live-message') || bar.previousElementSibling;
     while(owner && !owner.matches('.live-message,[data-turn-start=true],.delegation-result'))owner=owner.previousElementSibling;
-    return owner?[{id:owner.dataset.historyId,run:owner.dataset.historyRun}]:[];
+    return owner?[owner]:[];
   });
 }
 
@@ -24,8 +26,9 @@ export function observeTurnFolds(messages,disclosure,current=()=>true) {
   const doc=messages.ownerDocument,win=doc.defaultView,folds=new Map(),runs=new WeakMap(),opened=new WeakSet();
   let frame=0,disposed=false,wanted=[];
   // Each turn is opened once. After that the reader decides.
-  const wants=({dataset})=>{
-    const at=wanted.findIndex(({id,run})=>id && id===dataset.historyId || run && run===dataset.historyRun);
+  const wants=owner=>{
+    const {historyId,historyRun}=owner.dataset;
+    const at=wanted.findIndex(old=>historyId && old.dataset.historyId===historyId || historyRun && old.dataset.historyRun===historyRun || sameNode(messages,old)===owner);
     if(at>=0)wanted.splice(at,1);return at>=0;
   };
   const step=node=>node.matches(STEPS),shows=node=>node?.textContent.trim() || node?.querySelector('.model-image');

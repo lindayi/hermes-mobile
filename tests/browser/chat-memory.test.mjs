@@ -125,6 +125,12 @@ test('signing out, an expired session, another account and deletion forget the v
     await opened(h);await h.leave();h.server.user='member';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);await h.ready();await h.leave();
     h.server.user='owner';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
   }finally{h.end();}
+  for(const left of [true,false]){
+    h=await app();try{ // another account that opens no chat, then the first one again
+      await opened(h);if(left)await h.leave();h.server.user='member';await h.app.start();await waitFor(()=>h.$('.session-row'));
+      h.server.user='owner';await h.app.start();await waitFor(()=>h.$('.session-row'));await hidden(h);
+    }finally{h.end();}
+  }
   h=await app();try{ // deletion forgets it when it starts, so a refused one is read afresh
     await opened(h);await h.leave();const remove=async()=>{h.button('Session actions: Synthetic chat').click();await tick();h.button('Delete session: Synthetic chat').click();await waitFor(()=>h.$('.dialog'));[...h.doc.querySelectorAll('.dialog button')].find(node=>node.textContent==='Delete session').click();await tick();await tick();};
     h.server.refuseDelete=true;await remove();await hidden(h);await h.ready();await h.leave();
@@ -230,5 +236,15 @@ test('when only the read of the new messages fails, the status stays and the nex
     for(const failPage of [503,502]){h.server.failPage=failPage;const asked=h.server.requests.length;h.win.dispatchEvent(new h.win.Event('focus'));await tick();await tick();
       assert.ok(h.server.requests.slice(asked).some(path=>/turn_boundary/.test(path)),'it was read');assert.equal(status(),before);assert.ok(h.$('.app-shell'));assert.doesNotMatch(h.text(),/New elsewhere/);}
     h.server.failPage=null;h.win.dispatchEvent(new h.win.Event('focus'));await waitFor(()=>/New elsewhere/.test(h.text()));assert.equal(status(),before);
+  }finally{h.end();}
+});
+test('steps that were open stay open when compression gave their turn other IDs',async()=>{
+  const h=await app(),turn=(id,words,time)=>[{id,role:'user',content:words,timestamp:time},{id:id+1,role:'tool',name:'terminal',tool_call_id:`c${id}`,status:'success',content:'output',timestamp:time+2},{id:id+2,role:'assistant',content:`Done: ${words}`,timestamp:time+10}];
+  h.server.items.s=[...turn(1,'On WhatsApp',10),...turn(4,'Later there',40)];
+  try{
+    await h.open();await h.ready();const states=()=>[...h.doc.querySelectorAll('.turn-fold>button')].map(node=>node.getAttribute('aria-expanded'));
+    h.doc.querySelector('.turn-fold>button').click();assert.deepEqual(states(),['true','false']);await h.leave();
+    h.server.items.s=h.server.items.s.map(item=>({...item,id:item.id+100}));await h.open();await h.ready();
+    assert.deepEqual(states(),['true','false']);
   }finally{h.end();}
 });

@@ -53,6 +53,14 @@ def test_hostile_text_is_read_in_linear_time():
     assert time.monotonic() - started < 5
 
 
+def test_a_long_run_of_spaces_is_read_once():
+    import time
+    started = time.monotonic()
+    assert image_paths('MEDIA:/a' + ' ' * 1_000_000) == ['/a']
+    assert image_paths('MEDIA:/a' + ' \t' * 500_000 + '/b.png') == ['/a']
+    assert time.monotonic() - started < 1
+
+
 @pytest.mark.parametrize('kind,content_type', [('PNG', 'image/png'), ('JPEG', 'image/jpeg'),
                                               ('GIF', 'image/gif'), ('WEBP', 'image/webp')])
 def test_route_serves_the_four_types_by_content(tmp_path, kind, content_type):

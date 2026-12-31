@@ -41,6 +41,12 @@ test('both sides find the same paths',async()=>{
   assert.deepEqual(cases.map(item=>mediaPaths(item.text)),cases.map(item=>item.paths));
 });
 
+test('a long run of spaces is read once',async()=>{
+  const {mediaPaths}=await import('../../frontend/model-images.mjs'),started=performance.now();
+  assert.deepEqual(mediaPaths(`MEDIA:/a${' '.repeat(1000000)}`),['/a']);assert.deepEqual(mediaPaths(`MEDIA:/a${' \t'.repeat(500000)}/b.png`),['/a']);
+  assert.ok(performance.now()-started<1000);
+});
+
 test('a named image is shown from an address without its path',async()=>{
   const h=await saved(ANSWER);try{
     assert.deepEqual(h.images().map(node=>node.getAttribute('src')),['/hermes/app-api/sessions/s/messages/2/images/0','/hermes/app-api/sessions/s/messages/2/images/1']);

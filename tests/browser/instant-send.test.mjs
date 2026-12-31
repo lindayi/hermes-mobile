@@ -233,6 +233,19 @@ test('leaving during an upload releases what was uploaded at once and keeps the 
   }finally{h.end();}
 });
 
+test('reopening during an upload gives the text and the photos back at once, and the old upload cannot touch them',async()=>{
+  const old=deferred();let count=0;const h=await open({post:body=>accepted(body),upload:()=>++count===2?old.promise:{id:String(count).repeat(32),status:'pending'}});try{
+    h.type('Look');h.photo('one.png');h.photo('two.png');h.click('Send message');await tick();await tick();assert.equal(count,2);
+    await h.leave();await h.enter();
+    const tray=()=>[...h.doc.querySelectorAll('.photo-preview img')].map(node=>node.getAttribute('src'));
+    assert.deepEqual(tray(),['blob:one.png','blob:two.png']);assert.equal(h.box().value,'Look');assert.equal(h.sent().length,0);assert.match(h.doc.querySelector('.photo-status').textContent,/not sent/);
+    h.click('Send message');await tick();await tick();await tick();assert.deepEqual(h.posts.map(post=>post.attachments),[['3'.repeat(32),'4'.repeat(32)]]);
+    old.resolve({id:'2'.repeat(32),status:'pending'});await tick();await tick();
+    assert.deepEqual(h.deletes,['1','2'].map(id=>`/sessions/s1/attachments/${id.repeat(32)}`),'only the old uploads are released');
+    assert.equal(h.posts.length,1);assert.deepEqual(h.texts(),['Look']);assert.deepEqual(tray(),[]);
+  }finally{h.end();}
+});
+
 // What was written and picked must be somewhere, once, whatever happens and whenever.
 const FIRST='First words',NEWER='Newer thought',SECOND='Second message';
 const OUTCOMES=['accepted','rejected','uncertain, then found in history','upload fails'],TIMES=['chat still open','chat left','chat reopened'];
@@ -244,7 +257,7 @@ function possible(outcome,time,later,photo) {
   if(later==='a newer photo' && time==='chat left' || second && photo)return false;
   // Send is off while the message is on its way, so in the same chat another one can only follow an uncertain one.
   if(second && time==='chat still open' && (!outcome.startsWith('uncertain') || later.endsWith(' first')))return false;
-  // Opening the chat again already gives this message back, and it says that the photos must be picked again.
+  // Opening the chat again already gives this message back, words and photos.
   return !(outcome==='upload fails' && time==='chat reopened' && later==='the same words again');
 }
 for(const outcome of OUTCOMES)for(const time of TIMES)for(const later of LATER)for(const photo of [false,true]){
@@ -267,8 +280,8 @@ for(const outcome of OUTCOMES)for(const time of TIMES)for(const later of LATER)f
       assert.equal(h.texts().filter(text=>text===FIRST).length,firstSent?1:0,`${label}: the message in the chat`);
       assert.equal(count(box,FIRST),own,`${label}: its words in the box`);assert.equal(count(box,NEWER),later==='newer text'?1:0,`${label}: the newer text`);
       assert.equal(box.replace(FIRST,'').replace(NEWER,'').trim(),later.endsWith('uncertain first') && h.journal() && firstSent?SECOND:'',`${label}: nothing else in the box, unless the unchanged text can be retried`);if(h.journal()===null)assert.equal((h.draft() ?? '').trim(),box.trim(),`${label}: the draft is what the box shows`);
-      const lost=fails && time==='chat reopened',newer=later==='a newer photo'?1:0;
-      assert.equal(tray().filter(src=>!src.includes('newer')).length,photo && !firstSent && !lost?1:0,`${label}: its photo in the box`);assert.equal(tray().filter(src=>src.includes('newer')).length,newer,`${label}: the newer photo`);
+      const newer=later==='a newer photo'?1:0;
+      assert.equal(tray().filter(src=>!src.includes('newer')).length,photo && !firstSent?1:0,`${label}: its photo in the box`);assert.equal(tray().filter(src=>src.includes('newer')).length,newer,`${label}: the newer photo`);
       assert.equal([...h.doc.querySelectorAll('.message-photos img')].length,photo && firstSent?1:0,`${label}: its photo in the chat`);
     };
     const free=label=>{
@@ -287,7 +300,7 @@ for(const outcome of OUTCOMES)for(const time of TIMES)for(const later of LATER)f
         if(later.endsWith('uncertain first')){replies[1].reject(new Error('Response lost'));await settle();}
       };
       if(time==='chat reopened' || time==='chat left' && second){await h.leave();await h.enter();}
-      if(fails && time==='chat reopened')assert.match(h.doc.querySelector('.photo-status').textContent,/select them again/);
+      if(fails && time==='chat reopened')assert.match(h.doc.querySelector('.photo-status').textContent,/not sent/);
       await work();if(time==='chat left')await h.leave();
       if(outcome==='accepted')await accept(0);
       else if(outcome==='rejected')replies[0].reject(refused(422));

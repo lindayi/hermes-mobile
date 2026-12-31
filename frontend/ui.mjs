@@ -1547,9 +1547,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         sentMessages.set(attempt.idempotency_key,node);
       }
       emptyChat=messages.querySelector('.empty') || emptyChat;emptyChat?.remove();
-      if(node!==messages.lastElementChild)messages.append(node);
-      sendState(record);
+      // A retry is the same message, so it keeps its place.
+      if(node.parentElement!==messages)messages.append(node);
+      sendState(record);return node;
     };
+    // Messages from elsewhere can have arrived below one whose sending was uncertain.
+    const overtaken=node=>{const all=[...messages.children];return all.slice(all.indexOf(node)+1).some(other=>other.matches('.message,[data-history-id]'));};
+    const withReminders=node=>{const own=[node];while(own.at(-1).nextElementSibling?.matches('.process-history'))own.push(own.at(-1).nextElementSibling);return own;};
     const withdrawSent=sendKey=>{
       sentMessages.get(sendKey)?.remove();sentMessages.delete(sendKey);
       if(emptyChat && !messages.querySelector('.message,details,.card'))messages.append(emptyChat);
@@ -1558,6 +1562,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const liveRun=run=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyRun===run.id);
     // Turns started from this chat. Their saved messages are already on screen.
     const ownRuns=new Map(),ran=(run,input)=>{if(run?.id && !ownRuns.has(run.id))ownRuns.set(run.id,{input:input ?? '',created_at:run.created_at});};
+    // Accepted messages whose turn was not followed here, because a newer one was sent.
+    // Their answer shows at once if it is there. History brings the whole turn.
+    const behind=new Map();
+    const showBehind=(run,node)=>{
+      const answer=run.status==='completed' && typeof run.output==='string' && run.output.trim()
+        ?renderMessage({id:`journal:${run.id}:assistant`,role:'assistant',content:run.output,timestamp:run.updated_at,run_id:run.id,session_id:session.id}):null;
+      behind.set(run.id,{node,answer});if(!answer)return;
+      keepPlace(messages,()=>{withReminders(node).at(-1).after(answer);folds.refresh();});markSeen(run,version);
+    };
     // The copy on screen becomes the saved message, unless history already has it.
     const settleSent=(attempt,run)=>{
       ran(run,attempt.input);
@@ -1600,7 +1613,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(draftSent)setBox('');
         const node=settleSent(attempt,run);if(!node)return;
         const later=[...sentMessages.values()].some(other=>node.compareDocumentPosition(other)&4);
-        if(!later && !liveRun(run) && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
+        if(liveRun(run))return;
+        if(!later && dispatch===submit && !send.disabled)void trackRun({...run,session_id:session.id},messages,composerAction);
+        else showBehind(run,node);
       }};
     const approvalNotice=h('div',{class:'approval-notice',role:'status','aria-live':'polite',hidden:true});
     const approvalCards=new Map(),approvalItems=new Map(),approvalFinals=new Map(),approvalCardViews=new Map(),approvalActionStates=new Map(),approvalDetailReads=new Map(),
@@ -2685,12 +2700,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(sendKey && (accepted?.idempotency_key===sendKey || savedSend(sendKey,result.items)))forgetSend(sendKey);
     pending=attempts.get(session.id);
     if(pending?.upload_pending===true && !Array.isArray(pending.attachment_ids)){
-      const raw=sends.get(pending.idempotency_key)?.raw ?? (pending.input===photoPrompt?'':pending.input);
-      // Files do not survive composer teardown; only this marker proves no run dispatch.
+      const record=sends.get(pending.idempotency_key),raw=record?.raw ?? (pending.input===photoPrompt?'':pending.input);
+      // This marker proves that no run was dispatched. The files are still here unless the
+      // page was loaded again. They come back as new entries, which the old upload cannot touch.
+      const files=record?.photos.length && record.photos.every(photo=>photo.file)?record.photos.map(photo=>photo.file):[];
+      selectedPhotos.push(...files.map(file=>({file,previewUrl:previewOf(file),uploadKey:win.crypto.randomUUID(),metadata:null})));
       endSend(pending.idempotency_key);clearAttempt(session.id,pending.idempotency_key);restoreText(raw);
       pending=null;
       photoStatus.hidden=false;
-      photoStatus.textContent='Photos could not be restored. Your draft is retained; select them again before sending.';
+      photoStatus.textContent=files.length?'The message was not sent, because the chat was closed during the photo upload. Your text and photos are ready to send again.'
+        :'Photos could not be restored. Your draft is retained; select them again before sending.';
     }
     // After a reload only the journal knows the message, and nobody waits for its answer.
     if(pending?.idempotency_key && pending.input && !sends.has(pending.idempotency_key)){
@@ -2840,8 +2859,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(own.raw.trim())setDraft(session.id,unsentText(own.raw,typed));
         if(own.photos.length){for(const photo of own.photos)dropPreview(photo);own.state='returned';sends.set(sendKey,own);}
       };
-      showSent(record);
-      messages.scrollTop=messages.scrollHeight;
+      if(!overtaken(showSent(record)))messages.scrollTop=messages.scrollHeight;
       composerAction.set('sending');connection.run('sending');const token=connection.token();
       let run,runDispatched=false;try{
         for(let index=0;index<submittedPhotos.length;index++){
@@ -2899,6 +2917,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       loadTelemetry();
       // Saved history already shows this run and its answer.
       if(!settled && (savedRun(run) || liveRun(run))){if(finalStates.has(run.status))storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;}
+      if(settled && overtaken(settled)){
+        // It had already run, so its answer belongs where it stands. A turn that starts now goes to the end.
+        if(run.status==='completed' && typeof run.output==='string' && run.output.trim()){
+          showBehind(run,settled);storage.set(key(`run:${session.id}`),null,true);composerAction.set(run.status,steeringStop);connection.run(run.status);return;
+        }
+        keepPlace(messages,()=>messages.append(...withReminders(settled)));approvalHistoryAnchors=null;
+      }
       await trackRun({...run,session_id:session.id},messages,composerAction);
     }
     const expand=button(icon('expand'),()=>{
@@ -3121,12 +3146,28 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(item.run_id){const node=last(item.run_id);if(node && ownRuns.has(item.run_id))ownRuns.get(item.run_id).saved=item.id;return node;}
       for(const [id,run] of ownRuns){
         if(run.saved!==undefined && run.saved!==item.id || run.input.trim()!==String(item.content).trim())continue;
-        const node=last(id),ended=Number(node?.querySelector(':scope > .message-body')?.dataset.historyTime);
+        const node=last(id),ended=node?turnEnd(node):NaN;
         if(!node || item.timestamp<run.created_at-5 || item.timestamp>ended+5)continue;
         run.saved=item.id;return node;
       }
       return null;
     };
+    // The question of such a turn stands only for itself, so the rest of the turn counts as new.
+    const joinBehind=items=>{
+      const asks=item=>item.role==='user' && item.kind!=='guidance';
+      for(const [at,item] of items.entries()){
+        if(!behind.size)return;
+        if(!asks(item))continue;
+        if(!saved.hasId(item.id))ownTurn(item);
+        const id=[...behind.keys()].find(id=>ownRuns.get(id)?.saved===item.id);if(id===undefined)continue;
+        const {node,answer}=behind.get(id),next=items.findIndex((other,i)=>i>at && asks(other)),turn=items.slice(at+1,next<0?items.length:next);
+        node.dataset.historyId=String(item.id);saved.note(item);
+        // The answer shown early stays until history has it.
+        if(answer && !turn.some(other=>other.role==='assistant' && other.channel!=='commentary' && !other.tool_calls?.length))continue;
+        answer?.remove();behind.delete(id);
+      }
+    };
+    const turnEnd=node=>Number(node.querySelector(':scope > .message-body')?.dataset.historyTime);
     const unfinished=()=>[...messages.querySelectorAll('.live-message')].some(node=>node.dataset.historyFinal!=='true')
       || [...sentMessages.values()].some(node=>node.dataset.sendState==='sending');
     const addNew=groups=>{
@@ -3164,10 +3205,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const missed=()=>{gap=true;keepPlace(messages,()=>messages.append(notice('history-gap','More new messages arrived than can be added here.','Reopen chat to see them',()=>openSession(session))));};
       if(far || saved.size() && items.length && !saved.meets(items,ownTurn)){missed();return;}
       try{
-        settleSavedSend(items);
-        const sent=new Map([...sentMessages.values()].map(node=>[node,node.sentAt]));
-        const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent});
-        if(groups.length)keepPlace(messages,()=>addNew(groups));
+        // Settled copies above the reader go away here too, so the place is held around all of it.
+        keepPlace(messages,()=>{
+          settleSavedSend(items);joinBehind(items);
+          const sent=new Map([...sentMessages.values()].map(node=>[node,node.sentAt]));
+          const groups=saved.place(items,ownTurn,{first:offset,oldest:oldestOffset,sent,ends:turnEnd});
+          if(groups.length)addNew(groups);
+        });
       }catch(error){missed();throw error;}
     };
     connection.messages(addOutside);showContinued(result.continued_in);
@@ -4102,7 +4146,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(destroyed || version!==routeVersion)return;
       await preparePresenceIdentity(data,()=>!destroyed && version===routeVersion);
       if(destroyed || version!==routeVersion)return;
-      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;drafts.clear();draftOf.clear();attempts.clear();clearSends();}
+      if(state.user?.id!==data.user.id){authGeneration++;state.kind='chats';state.query='';state.searchOpen=false;state.offset=0;state.session=null;memory.clear();drafts.clear();draftOf.clear();attempts.clear();clearSends();}
       state.user=data.user;shell();renewPush();
       const params=new URL(win.location.href).searchParams;
       const notification=params.get('notification') || params.get('inbox');

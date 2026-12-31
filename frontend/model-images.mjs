@@ -5,7 +5,7 @@
 const ENDINGS='png jpg jpeg gif webp svg bmp tif tiff heic avif pdf txt md csv tsv json xml yaml yml html htm doc docx xls xlsx ppt pptx zip gz mp3 wav ogg opus m4a flac mp4 mov webm mkv avi';
 const KNOWN=[...ENDINGS.split(' '),...ENDINGS.toUpperCase().split(' ')].join('|'),SPACE=' \\t\\r\\n\\f\\v\\u00a0\\u3000';
 const MEDIA=`MEDIA:[ \\t]*(?:"(/[^"\\r\\n]+)"|'(/[^'\\r\\n]+)'|\`(/[^\`\\r\\n]+)\`|`
-  +`(/(?:(?!MEDIA:|[ \\t]+/)[^\\r\\n"'\`<>|]){0,4095}?\\.(?:${KNOWN}))(?:(?=MEDIA:)|(?![A-Za-z0-9/-]|[._]+[A-Za-z0-9/-]))|`
+  +`(/(?:(?!MEDIA:|[ \\t]/)[^\\r\\n"'\`<>|]){0,4095}?\\.(?:${KNOWN}))(?:(?=MEDIA:)|(?![A-Za-z0-9/-]|[._]+[A-Za-z0-9/-]))|`
   +`(/(?:(?!MEDIA:)[^"'\`<>|${SPACE}])*(?!MEDIA:)[^"'\`<>|.,;:!?)\\]}*_${SPACE}]))`;
 const MAX_IMAGES=200,MAX_EMBEDDED=20,MAX_EMBEDDED_CHARS=Math.ceil(2*1024*1024/3)*4;
 const EMBEDDED=/^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
