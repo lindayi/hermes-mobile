@@ -17,7 +17,7 @@ async function open(snapshot,{visible=true,fail=false,older=null}={}) {
   const app=await mountApp(doc,{clear(){},async request(path,options){
     if(path==='/auth/me')return {user:{id:'owner',status:'ready'}};
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Synthetic chat'}],total:1};
-    if(path.startsWith('/sessions/s/messages') && path.includes('&offset=') && older)return {offset:0,total:4,items:older};
+    if(path.startsWith('/sessions/s/messages') && path.includes('&offset=') && older)return {offset:0,total:4,items:older,answered_run_id:'r'};
     if(path.startsWith('/sessions/s/messages'))return {offset:0,total:2,items:[{id:1,role:'user',content:'Ask',run_id:'r'},{id:2,role:'assistant',content:'Answer',timestamp:140}],...snapshot};
     if(path.endsWith('/seen')){seen.push([options?.method,path]);if(fail)throw Object.assign(new Error('synthetic outage'),{status:503});return {seen:'r'};}
     return {items:[]};
@@ -31,7 +31,7 @@ async function open(snapshot,{visible=true,fail=false,older=null}={}) {
     async emit(name,data){streams.at(-1).on[name]({data:JSON.stringify(data),lastEventId:String(++id)});await tick();},
     end(){app.destroy();win.close();}};
 }
-const last=status=>({run:null,last_run:{id:'r',session_id:'s',status,input:'Ask',created_at:100,updated_at:140}});
+const last=status=>({answered_run_id:status==='completed'?'r':null,run:null,last_run:{id:'r',session_id:'s',status,input:'Ask',created_at:100,updated_at:140}});
 const running={items:[],total:0,run:{id:'r',session_id:'s',status:'running',input:'Ask',created_at:100}};
 const MARK=[['PUT','/runs/r/seen']];
 
@@ -75,7 +75,7 @@ test('leaving before the page is visible leaves the answer new',async()=>{
 // Later WhatsApp or CLI turns can push the answer off the newest page.
 const LATER=[{id:3,role:'user',content:'Later question'},{id:4,role:'assistant',content:'Later answer',timestamp:200}];
 test('an answer outside the loaded page stays new until its page is loaded',async()=>{
-  const h=await open({...last('completed'),offset:2,total:4,items:LATER},{older:[{id:1,role:'user',content:'Ask',run_id:'r'},{id:2,role:'assistant',content:'Answer',timestamp:140}]});try{
+  const h=await open({...last('completed'),answered_run_id:null,offset:2,total:4,items:LATER},{older:[{id:1,role:'user',content:'Ask',run_id:'r'},{id:2,role:'assistant',content:'Answer',timestamp:140}]});try{
     assert.deepEqual(h.seen,[],'the answer was never shown');
     [...h.doc.querySelectorAll('button')].find(node=>node.textContent==='Load older messages').click();
     await waitFor(()=>/Ask/.test(h.doc.querySelector('.messages').textContent),'older page loads');await tick();
@@ -83,10 +83,11 @@ test('an answer outside the loaded page stays new until its page is loaded',asyn
   }finally{h.end();}
 });
 
-test('a saved answer without a run identity is recognised by its own text',async()=>{
-  const run={...last('completed').last_run,output:'Answer\n'},items=[{id:2,role:'assistant',content:'Answer',timestamp:140}];
-  const h=await open({run:null,last_run:run,items});try{assert.deepEqual(h.seen,MARK);}finally{h.end();}
-  const other=await open({run:null,last_run:run,items:LATER});try{assert.deepEqual(other.seen,[]);}finally{other.end();}
+test('an equal answer from a later turn does not mark the run',async()=>{
+  // Two turns can both answer "OK". Only the server knows which row belongs to the run.
+  const run={...last('completed').last_run,output:'OK'},items=[{id:3,role:'user',content:'Later question'},{id:4,role:'assistant',content:'OK',timestamp:200}];
+  const h=await open({run:null,last_run:run,answered_run_id:null,items});try{assert.deepEqual(h.seen,[]);}finally{h.end();}
+  const asked=await open({run:null,last_run:run,answered_run_id:null,items:[{id:1,role:'user',content:'Ask',run_id:'r'}]});try{assert.deepEqual(asked.seen,[],'the question alone is not the answer');}finally{asked.end();}
 });
 
 test('an unconfirmed or missing run is not marked',async()=>{
