@@ -81,7 +81,9 @@ for(const otherAccount of [false,true])test(`late rejection preserves ${otherAcc
   reject(Object.assign(new Error('Old rejection'),{status:422}));await tick();
   assert.equal(h.win.sessionStorage.getItem(key),saved);assert.ok(saved);
   assert.equal(h.control('Model').disabled,true);
-  assert.equal(h.doc.querySelector('textarea').value,'New draft');
+  // The newer message is still in the chat, marked, and can be retried there. The box gives back what was refused.
+  assert.equal(h.doc.querySelector('textarea').value,otherAccount?'New draft':'Old draft');
+  const open=h.doc.querySelector('[data-send-state=uncertain]');assert.match(open.textContent,/New draft/);assert.ok(open.querySelector('[aria-label="Retry this message"]'));
   assert.equal(h.requests.filter(r=>r.path==='/runs').length,2);
  }finally{h.close();}
 });
