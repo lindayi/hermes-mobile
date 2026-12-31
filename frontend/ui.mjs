@@ -13,7 +13,7 @@ import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
 import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
-import {approvalWords,commandLines,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
+import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -222,7 +222,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',plus:'M12 5v14 M5 12h14',chevron:'M6 9l6 6 6-6',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -932,7 +932,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // Each page arrives newest first, so only the two groups on top change its order.
     const groups=new Map([['Needs you',[]],['Working',[]]]);
     visibleItems.forEach((session,i)=>{const name=sessionGroup(session);if(!groups.has(name))groups.set(name,[]);groups.get(name).push(entries[i]);});
-    list.replaceChildren(...[...groups].filter(([,rows])=>rows.length).map(([name,rows])=>h('section',{class:'session-group'},h('h2',{},name),...rows)));
+    list.replaceChildren(...[...groups].filter(([,rows])=>rows.length).map(([name,rows])=>h('section',{class:'session-group'},h('h2',{},name),h('div',{class:'session-rows'},...rows))));
     shownAs=signatureOf(result);hideCarded();
     if(visibleItems.some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(visibleItems.map(session=>[session.id,session.title])));else needs.clear();
     if(!visibleItems.length)list.append(empty('No sessions',state.query ? 'No sessions match this search and filter.' : 'No sessions in this filter.'));
@@ -1141,15 +1141,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(live){live=false;send(false);}
     };
   }
-  const messageBox=()=>h('textarea',{name:'message',rows:2,placeholder:'Message Hermes…','aria-label':'Message Hermes',maxlength:32000});
+  const messageBox=()=>h('textarea',{name:'message',rows:1,placeholder:'Message Hermes','aria-label':'Message Hermes',maxlength:32000});
   // What a reopened chat shows until fresh data arrives: the last view to read
   // and scroll, and a box to go on writing in. Nothing in it can act.
   // An empty box is one row. It opens for typing or a model choice. It closes after a
   // click outside it, never on the press, so nothing moves under the finger.
-  function foldBox(composer,textarea) {
+  function foldBox(composer,textarea,photos=()=>false) {
     // An attribute, not :has(): that is checked again for each change in a long chat.
-    const row=()=>{composer.toggleAttribute('data-row',composer.dataset.open!=='true' && !textarea.value);};
-    const open=event=>{if(event.target.matches('textarea,select')){composer.dataset.open='true';row();}};
+    const row=()=>{
+      const one=composer.dataset.open!=='true' && !textarea.value && !photos();
+      composer.toggleAttribute('data-row',one);composer.toggleAttribute('data-ready',Boolean(textarea.value.trim()) || photos());
+      // Browsers without field-sizing get the height of the text from here.
+      if(win.CSS?.supports?.('field-sizing','content'))return;
+      textarea.style.height='';if(one)return;
+      textarea.style.height='auto';const tall=textarea.scrollHeight;textarea.style.height=tall?`${tall}px`:'';
+    };
+    // Focus on the model alone moves nothing: its native list opens where it was pressed.
+    const open=event=>{if(event.target.matches(event.type==='change'?'textarea,select':'textarea')){composer.dataset.open='true';row();}};
     const close=event=>{if(!composer.contains(event.target))delete composer.dataset.open;row();};
     row();textarea.addEventListener('input',row);
     for(const type of ['focusin','change'])composer.addEventListener(type,open);
@@ -1163,9 +1171,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
     textarea.value=boxText(sessionId);textarea.addEventListener('input',typed);
     const composer=h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
-      h('div',{class:'composer-bottom'},button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true})));
+      h('div',{class:'composer-bottom'},button(icon('plus'),null,'quiet icon-button',{'aria-label':'Add photos',disabled:true}),button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true})));
     const fit=foldBox(composer,textarea),beforeBox=stopExtras;stopExtras=()=>{fit.stop();beforeBox?.();};
-    content.replaceChildren(header,view,stale,composer);
+    content.replaceChildren(header,view,stale,composer);fit.row();
     view.scrollTop=view.scrollHeight;
     return {textarea,marks:()=>readingMarks(view),left:()=>view.scrollHeight-view.scrollTop,
       // Settles when the reader asks again or the connection comes back.
@@ -1510,8 +1518,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const selectedPhotos=[];
     let photoSelectionChanged=null;
     const photoInput=h('input',{class:'photo-input',type:'file',hidden:true,multiple:true,accept:'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp','aria-label':'Add photos'});
-    const addPhotos=button('',()=>photoInput.click(),'quiet',{'aria-label':'Add photos',title:'Add up to four JPEG, PNG, or WebP photos'});
-    addPhotos.append(icon('image'));
+    const addPhotos=button('',()=>photoInput.click(),'quiet icon-button',{'aria-label':'Add photos',title:'Add up to four JPEG, PNG, or WebP photos'});
+    addPhotos.append(icon('plus'));
     const photoTray=h('div',{class:'photo-tray',hidden:true,'aria-label':'Selected photos'});
     const photoStatus=h('p',{class:'photo-status caption',role:'status','aria-live':'polite',hidden:true});
     const releasePhoto=async photo=>{if(photo.metadata)try{await api.request(`/sessions/${encodeURIComponent(session.id)}/attachments/${photo.metadata.id}`,{method:'DELETE'});}catch{}};
@@ -1547,7 +1555,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const preview=photo.previewUrl || photo.metadata?.url;
         photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${index+1}`}):h('span',{class:'caption'},'Photo selected'),remove));
       });
-      photoTray.hidden=!photoTray.childNodes.length;
+      photoTray.hidden=!photoTray.childNodes.length;rowBox();
       photoSelectionChanged?.();
     };
     // The photos of a message leave the box with it. What comes back goes before newer ones.
@@ -2955,9 +2963,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     let lastTelemetry=null,telemetrySeq=0;
     // Newest request wins; route/account checks happen in renderTelemetry.
     const loadTelemetry=()=>{const seq=++telemetrySeq,owner=state.user?.id;void api.request(`/sessions/${encodeURIComponent(session.id)}/telemetry`).then(data=>{if(seq===telemetrySeq && owner===state.user?.id)renderTelemetry(data);}).catch(error=>{if(version===routeVersion && error.status===401)expiredSession();});};
-    const modelControls=createModelControls({doc,win,api,sessionId:session.id,userId:modelOwner,isCurrent:()=>version===routeVersion && state.user?.id===modelOwner,onChange:()=>{if(lastTelemetry)renderTelemetry(lastTelemetry);}});
-    modelControls.element.className='quiet model-control-button';
-    modelControls.reasoningElement.className='quiet model-control-button reasoning-control';
+    const modelControls=createModelControls({doc,win,api,sessionId:session.id,userId:modelOwner,isCurrent:()=>version===routeVersion && state.user?.id===modelOwner,onChange:()=>{showPicks();if(lastTelemetry)renderTelemetry(lastTelemetry);}});
+    modelControls.element.className='model-control-button';
+    modelControls.reasoningElement.className='model-control-button reasoning-control';
+    // A short label over the native list, which keeps the full names.
+    const pick=(select,kind)=>h('label',{class:`pick ${kind}`,hidden:true},h('span',{'aria-hidden':'true'}),icon('chevron'),select);
+    const modelPick=pick(modelControls.element,'model'),effortPick=pick(modelControls.reasoningElement,'effort');
+    const showPicks=()=>{
+      const shown=modelControls.shown(),effort=shown?.effort;
+      modelPick.firstChild.textContent=shown?modelName(shown.model):'Choose model';
+      effortPick.firstChild.textContent=effort?effort==='xhigh'?'Extra high':effort[0].toUpperCase()+effort.slice(1):'Effort';
+      for(const node of [modelPick,effortPick]){const select=node.lastChild;node.hidden=select.hidden;node.toggleAttribute('data-locked',select.disabled);}
+    };
+    for(const node of [modelPick,effortPick])node.addEventListener('change',showPicks);
     const syncModelLock=()=>{
       if(version!==routeVersion || state.user?.id!==modelOwner)return;
       let currentAttempt=attempts.get(session.id);
@@ -3093,20 +3111,20 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const dialog=h('section',{class:'editor-dialog',role:'dialog','aria-modal':'true','aria-label':'Message editor','data-editor-dialog':true},h('h2',{},'Message editor'),textarea,done);
       const overlay=h('div',{class:'dialog-overlay editor-overlay'},dialog);
       const shell=root.querySelector('.app-shell');shell?.setAttribute('inert','');
-      closeEditor=(focus=true)=>{const a=textarea.selectionStart,b=textarea.selectionEnd;editorSlot.prepend(textarea);overlay.remove();shell?.removeAttribute('inert');closeEditor=null;messages.scrollTop=atBottom?messages.scrollHeight:scrollTop;if(focus && textarea.isConnected){textarea.focus();textarea.setSelectionRange(a,b);}};
+      closeEditor=(focus=true)=>{const a=textarea.selectionStart,b=textarea.selectionEnd;editorSlot.prepend(textarea);overlay.remove();rowBox();shell?.removeAttribute('inert');closeEditor=null;messages.scrollTop=atBottom?messages.scrollHeight:scrollTop;if(focus && textarea.isConnected){textarea.focus();textarea.setSelectionRange(a,b);}};
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeEditor?.();}if(event.key==='Tab'){if(event.shiftKey && doc.activeElement===textarea){event.preventDefault();done.focus();}else if(!event.shiftKey && doc.activeElement===done){event.preventDefault();textarea.focus();}}});
       root.append(overlay);textarea.focus();textarea.setSelectionRange(start,end);
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
-    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},modelControls.element,modelControls.reasoningElement,addPhotos,queueButton,send));
+    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},addPhotos,queueButton,modelPick,effortPick,send));
     queue=createMessageQueue({doc,win,api,h,button,icon,root,sessionId:session.id,current,active:()=>!!steeringRun && !finalStates.has(steeringStatus) && steeringStatus!=='idle',
       place:change=>keepPlace(messages,change),choice:async()=>{if(!await modelControls.reload() || !modelControls.canSubmit())return null;const selection=modelControls.selection(),shown=modelControls.shownDefault();return selection || shown?{selection,...(shown?{default_model:shown}:{})}:null;},
       // First the text in the box, then each one that has no answer yet, then in turn.
       lookup(){const open=queueAttempts(),fresh=item=>item && !judged.has(item.idempotency_key),mine=unconfirmed();return queueBusy || !open.length?null:(fresh(mine)?mine:open.find(fresh) || open.at(-1-turn++%open.length)).idempotency_key;},
       unasked:()=>queueAttempts().some(item=>!judged.has(item.idempotency_key)),leave:()=>textarea.focus({preventScroll:true}),
       changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
-    currentQueue={key:queueKey,text:()=>selectedPhotos.length?'':textarea.value,empty(){textarea.value='';},settled(){queueSaid(unconfirmed()?askAgain:'');offerQueue();}};
-    const fit=foldBox(composer,textarea),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
+    currentQueue={key:queueKey,text:()=>selectedPhotos.length?'':textarea.value,empty(){setBox('');},settled(){queueSaid(unconfirmed()?askAgain:'');offerQueue();}};
+    const fit=foldBox(composer,textarea,()=>selectedPhotos.length>0),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;
       lastTelemetry=data;
@@ -3138,7 +3156,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // The fresh view takes the place of the saved one: same reader, same draft.
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,composer);
+    // Text has a height only in the page, so a saved draft is measured again here.
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,composer);rowBox();
     if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;

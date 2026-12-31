@@ -13,7 +13,7 @@ const history=Array.from({length:14},(_,i)=>({id:i+1,role:i%2?'assistant':'user'
 const run={id:'r',session_id:'s',status:'running',input:'Go',created_at:200};
 const long='A longer queued message that cannot fit on one line of a phone and is cut with an ellipsis';
 
-async function phone(t,{status='running',steering=true,items=[],paused=null,run:active=true}={}) {
+async function phone(t,{status='running',steering=true,items=[],paused=null,run:active=true,models=false}={}) {
   const temporary=await mkdtemp(join(tmpdir(),'hmqueue-')),state={items,paused,revision:items.length?5:0,number:items.length,sent:null,calls:[],events:null,run:active?{...run,status}:null,history};let browser,id=0;
   const assets=generatedAssets(temporary);
   const view=extra=>({items:state.items,paused:state.paused,waiting:null,sent:state.sent,revision:state.revision,limit:20,...extra});
@@ -26,6 +26,7 @@ async function phone(t,{status='running',steering=true,items=[],paused=null,run:
       if(path==='/sessions')return json({items:[{id:'s',title:'Queue chat'}],total:1});
       if(path==='/sessions/s/messages')return json({items:state.history,offset:0,total:state.history.length,run:state.run,last_run:null});
       if(path==='/sessions/s/telemetry')return json({model:'synthetic-model',provider:'maker',context:{used_tokens:1200,limit_tokens:200000,source:'last_request'}});
+      if(models && path.endsWith('/model-options'))return json({available:true,default:{model:'default',provider:'maker'},models:['default','A model with a long name'].map(name=>({id:name,provider:'maker',label:name,reasoning_efforts:['low','high']}))});
       if(path.endsWith('/controls'))return json({steering,attempts:[]});
       if(path.endsWith('/events')){state.events=res;res.writeHead(200,{'Content-Type':'text/event-stream'}).write(': connected\n\n');return;}
       if(path.startsWith('/sessions/s/queue')){
@@ -75,6 +76,17 @@ test('typing offers Queue without moving anything, and the list opens above a co
   const [,top,,height]=await rect('.message-queue');assert.ok(top+height<=before['.composer'][1]);
   for(const name of ['Send now, queued message 1','Edit queued message 1','Remove queued message 1'])assert.equal(await reachable(named(name)),true,name);
   await proof('queue-one.png');assert.equal(state.calls.length,1);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);
+});
+
+for(const width of [320,390])test(`Queue, the model, the effort and Send fit in one line at ${width} px`,{timeout:60000},async t=>{
+  const {page,errors,box,named,rect,reachable,proof}=await phone(t,{models:true});await page.setViewportSize({width,height:780});
+  await page.getByRole('combobox',{name:'Model'}).waitFor();await box.click();await page.getByRole('combobox',{name:'Model'}).selectOption({index:1});
+  await box.fill('Next');await named('Queue message').waitFor();
+  const [,y,,height]=await rect('.composer-bottom .send'),bar=await rect('.composer-bottom');assert.equal(bar[3],height,'one line');
+  const places=await page.locator('.composer-bottom').evaluate(node=>[...node.querySelectorAll('button,select')].filter(item=>item.getClientRects().length).map(item=>{const {left,right,top}=item.getBoundingClientRect();return {left,right,top};}).sort((a,b)=>a.left-b.left));
+  assert.ok(places.length>=3);places.forEach((place,i)=>{assert.ok(place.left>=0 && place.right<=width);if(i)assert.ok(place.left>=places[i-1].right-1,'no overlap');});
+  for(const name of ['Queue message','Steer current run'])assert.equal(await reachable(named(name)),true,name);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await proof(`queue-models-${width}.png`);assert.ok(y>0);assert.deepEqual(errors,[]);
 });
 
 test('Queue sits beside a Send that stays put while an approval is waiting',{timeout:60000},async t=>{

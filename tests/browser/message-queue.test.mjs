@@ -96,6 +96,12 @@ using('an idle chat sends as before',{run:null},async(h,s)=>{
   assert.equal(s.posts[0][0],'run');assert.equal(h.panel().hidden,true);
 });
 
+using('the message box folds back to one row after its text was queued',{},async(h,s)=>{
+  const box=h.doc.querySelector('.composer');h.type('Two');assert.equal(box.hasAttribute('data-ready'),true);assert.equal(box.hasAttribute('data-row'),false);
+  h.click('Queue message');await tick();assert.equal(h.box().value,'');assert.equal(box.hasAttribute('data-ready'),false,'Send does not look ready without text');
+  h.doc.body.click();assert.equal(box.hasAttribute('data-row'),true);
+});
+
 using('photos stay with their text and are not queued',{run:{...running,status:'waiting_for_approval'},steering:false},async(h,s)=>{
   const input=h.doc.querySelector('input[type=file]');
   Object.defineProperty(input,'files',{configurable:true,value:[new h.win.File(['synthetic'],'a.png',{type:'image/png'})]});input.dispatchEvent(new h.win.Event('change'));
