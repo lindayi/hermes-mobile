@@ -141,7 +141,6 @@ select.model-control-button.reasoning-control{flex:0 1 24vw;width:min(24vw,120px
 .queue-list li{display:flex;align-items:center;min-height:45px;border-top:1px solid var(--border)}
 .queue-text{flex:1;min-width:0;padding:5px 0}.queue-text p{margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.queue-text .caption{font-size:11px;line-height:1.3}
 .queue-list button{flex:none;min-width:44px;height:44px;padding:0 6px;font-size:12px}
-.queue-note{margin:0;padding:6px 0;border-top:1px solid var(--border)}
 .composer-bottom .queue-message{flex:none;min-width:44px;height:44px;padding:0 3px;font-size:12px}.queue-message:has(+.send[hidden]){margin-left:auto}
 .queue-editor .caption{margin:0}.queue-editor .form-actions{display:flex;justify-content:flex-end;gap:8px}
 @media(min-width:760px){.content.conversation{--reading-gutter:max(28px,calc((100% - 800px)/2));padding-bottom:16px}}

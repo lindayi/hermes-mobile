@@ -2,13 +2,12 @@
 // one once and keeps the order. This only shows its latest answer and asks for changes.
 const POLL=4000,QUIET=10000,SETTLE=[250,750,1500,3000]; // After a run ends the next message starts within seconds.
 
-export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,current,active,place,choice,changed,sent,expired}) {
+export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,current,active,place,choice,changed,sent,expired,announce}) {
   const path=`/sessions/${encodeURIComponent(sessionId)}/queue`;
-  const head=h('div',{class:'queue-head'}),list=h('ol',{class:'queue-list'}),said=h('p',{class:'queue-note caption',role:'status','aria-live':'polite',hidden:true});
-  const element=h('section',{class:'message-queue','aria-label':'Queued messages',hidden:true},head,list,said);
-  let view={items:[],paused:null,waiting:null,sent:null},revision=0,asked=0,applied=0,timer=null,settle=SETTLE.length,disposed=false,face='',editor=null,busy=false;
+  const count=h('strong',{}),why=h('span',{}),head=h('div',{class:'queue-head'},h('p',{role:'status','aria-live':'polite'},count,why)),list=h('ol',{class:'queue-list'});
+  const element=h('section',{class:'message-queue','aria-label':'Queued messages',hidden:true},head,list);
+  let view={items:[],paused:null,waiting:null,sent:null},revision=0,asked=0,applied=0,timer=null,settle=SETTLE.length,disposed=false,face='',note='',editor=null,busy=false;
   const live=()=>!disposed && current();
-  const say=text=>place(()=>{said.textContent=text || '';said.hidden=!text;});
   // A press must not take focus from the message box and close the keyboard.
   const press=(label,run,name,content=label)=>{
     const node=button(content,()=>void change(run),'quiet',{'aria-label':name,title:label,'data-queue-action':name});
@@ -28,15 +27,16 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
   };
   const render=()=>{
     if(!live())return;
-    const next=JSON.stringify([view.items,view.paused,view.waiting,busy]);if(next===face)return;face=next;
+    const next=JSON.stringify([view.items,view.paused,view.waiting,busy,note]);if(next===face)return;face=next;
     const focused=element.contains(doc.activeElement)?doc.activeElement.dataset.queueAction:null;
     place(()=>{
       element.hidden=!view.items.length;
-      const count=`${view.items.length} queued`,why=view.paused?.reason || view.waiting?.reason;
-      head.replaceChildren(h('p',{role:'status'},h('strong',{},count),why?` · ${why}`:''),
-        ...(view.paused?[press('Resume',()=>api.request(`${path}/resume`,{method:'POST'}),'Resume queued messages')]:[]));
+      // One line says it all: a separate note would push the message box down.
+      const text=note || view.paused?.reason || view.waiting?.reason;
+      count.textContent=view.items.length?`${view.items.length} queued`:'';why.textContent=text?` · ${text}`:'';
+      head.querySelector('button')?.remove();
+      if(view.paused)head.append(press('Resume',()=>api.request(`${path}/resume`,{method:'POST'}),'Resume queued messages'));
       list.replaceChildren(...view.items.map(row));
-      if(!view.items.length){said.hidden=true;said.textContent='';}
     });
     if(focused)[...element.querySelectorAll('[data-queue-action]')].find(node=>node.dataset.queueAction===focused && !node.disabled)?.focus({preventScroll:true});
   };
@@ -45,7 +45,9 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     if(!live() || order<applied || !Array.isArray(data?.items) || !data.items.every(item=>typeof item?.id==='string' && typeof item.input==='string'))return false;
     const at=Number(data.revision) || 0;if(at<revision && at!==0)return false;
     applied=order;revision=Math.max(revision,at);
+    const before=JSON.stringify([view.items,view.paused]);
     view={items:data.items,paused:data.paused || null,waiting:data.waiting || null,sent:data.sent || null};
+    if(JSON.stringify([view.items,view.paused])!==before)note='';   // It was about the list as it was.
     render();changed(view);if(view.sent?.run_id)sent(view.sent);
     return true;
   };
@@ -63,12 +65,12 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
   }
   async function change(run) {
     if(!live() || busy)return;
-    busy=true;render();say('');const order=++asked;
-    try{const data=await run();busy=false;accept(data,order);if(live() && data?.notice)say(data.notice);settle=0;}
+    busy=true;note='';render();const order=++asked;
+    try{const data=await run();busy=false;accept(data,order);note=data?.notice || '';settle=0;}
     catch(error){
       busy=false;if(!live())return;if(error.status===401)return expired();
-      say(error.status?error.message || 'The queue was not changed.':'Not confirmed. The list below shows the current state.');
-      render();await refresh();return;
+      await refresh();note=error.status?error.message || 'The queue was not changed.':'Not confirmed. This is the current list.';
+      if(!view.items.length){announce(note);note='';}  // An empty list is not on screen.
     }
     render();schedule();
   }

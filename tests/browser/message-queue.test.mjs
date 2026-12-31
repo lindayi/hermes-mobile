@@ -117,10 +117,23 @@ test('after a reload the list is back and a lost reply does not leave a second c
 
 using('Send now moves an item first and says that the run goes on; Remove takes one away',{},async(h,s)=>{
   await h.queue('Two');await h.queue('Three');h.click('Send now, queued message 2');await tick();
-  assert.deepEqual(h.rows(),['Three','Two']);assert.match(h.panel().querySelector('.queue-note').textContent,/now first.*current run finishes/);
+  assert.deepEqual(h.rows(),['Three','Two']);assert.match(h.panel().querySelector('.queue-head').textContent,/^2 queued · .*now first.*current run finishes/);
   assert.equal(s.calls.some(call=>call.includes('/stop')),false);
   h.click('Remove queued message 1');await tick();assert.deepEqual(h.rows(),['Two']);assert.deepEqual(s.posts.at(-1),['DELETE q2',{revision:1}]);
   h.click('Remove queued message 1');await tick();assert.equal(h.panel().hidden,true);
+});
+
+using('a change that lost says so and shows the list as it is now',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');s.items.shift();s.revision++;
+  h.click('Remove queued message 1');await tick();assert.deepEqual(h.rows(),['Three']);assert.match(h.panel().querySelector('.queue-head').textContent,/^1 queued · .*already started/);
+  s.paused={code:'unresolved',reason:'Paused because the last run has no confirmed result yet.'};await h.focus();assert.match(h.panel().querySelector('.queue-head').textContent,/^1 queued · Paused because/);
+  s.fail=failure(409,'The last run has no confirmed result yet, so nothing new can start.');h.click('Resume queued messages');await tick();
+  assert.match(h.panel().querySelector('.queue-head').textContent,/nothing new can start/);assert.ok(h.named('Resume queued messages'));
+});
+
+using('the reason still shows when the item that started was the only one',{},async(h,s)=>{
+  await h.queue('Two');s.items=[];s.revision++;h.click('Remove queued message 1');await tick();
+  assert.equal(h.panel().hidden,true);assert.match(h.doc.querySelector('.notice').textContent,/already started/);assert.equal(h.doc.querySelector('.notice').hidden,false);
 });
 
 using('Edit changes the text in a dialog, and a conflict keeps the words and shows the other version',{},async(h,s)=>{
