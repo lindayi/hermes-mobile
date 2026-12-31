@@ -83,8 +83,8 @@ using('Queue is beside Steer only while there is text, and Steer stays the main 
 
 for(const status of ['queued','waiting_for_approval'])using(`Queue is the way to send while a run is ${status}`,{run:{...running,status},steering:false},async(h,s)=>{
   assert.ok(h.named('Run in progress'));h.type('Afterwards');
-  assert.equal(h.named('Run in progress'),null);assert.ok(h.named('Add photos'));h.click('Queue message');await tick();
-  assert.deepEqual(h.rows(),['Afterwards']);assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);assert.ok(h.named('Run in progress'));
+  assert.equal(h.named('Run in progress').disabled,true);assert.equal(h.named('Add photos'),null);h.click('Queue message');await tick();
+  assert.deepEqual(h.rows(),['Afterwards']);assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);assert.ok(h.named('Run in progress'));assert.ok(h.named('Add photos'));
 });
 
 using('an idle chat sends as before',{run:null},async(h,s)=>{

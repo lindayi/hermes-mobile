@@ -77,10 +77,11 @@ test('typing offers Queue without moving anything, and the list opens above a co
   await proof('queue-one.png');assert.equal(state.calls.length,1);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);
 });
 
-test('Queue takes the place of Send while an approval is waiting',{timeout:60000},async t=>{
+test('Queue sits beside a Send that stays put while an approval is waiting',{timeout:60000},async t=>{
   const {page,errors,box,named,rect,reachable,proof}=await phone(t,{status:'waiting_for_approval',steering:false});
   const send=await rect('.composer-bottom .send'),bar=await rect('.composer-bottom');await box.fill('Next');await named('Queue message').waitFor();
-  const [x,y,width,height]=await rect('.queue-message');assert.equal(x+width,send[0]+send[2]);assert.deepEqual([y,height],[send[1],send[3]]);assert.deepEqual(await rect('.composer-bottom'),bar);
+  const [x,y,width,height]=await rect('.queue-message');assert.ok(x+width<=send[0]);assert.deepEqual([y,height],[send[1],send[3]]);
+  assert.deepEqual(await rect('.composer-bottom .send'),send);assert.deepEqual(await rect('.composer-bottom'),bar);
   assert.equal(await reachable(named('Queue message')),true);await proof('queue-approval.png');assert.deepEqual(errors,[]);
 });
 

@@ -2525,8 +2525,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(finalStates.has(status))queue?.settle();
       offerQueue();
     }};
-    // Queue takes the place of a control that cannot be used now: the photo button
-    // while Send guides the run, or Send itself while nothing else can be sent.
+    // Queue takes the place of the photo button, because photos cannot be queued and
+    // guidance cannot use them. Send stays where it is during a run. Between two
+    // queued messages Send would jump the line, so there Queue replaces it.
     let queue=null,queueBusy=false,showQueued=async()=>{};
     const queueKey=key(`queue:${session.id}`),queueOwner=state.user?.id;
     const queueButton=button('Queue',()=>void enqueue(),'queue-message secondary',{'aria-label':'Queue message',title:'Send this message when the current run has finished',hidden:true});
@@ -2535,9 +2536,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(version!==routeVersion)return;
       const behind=['queued','submitted','running','waiting_for_approval','waiting_for_clarification'].includes(steeringStatus)
         || dispatch===submit && !!queue?.pending();
-      const offer=behind && !!(textarea.value.trim() || selectedPhotos.length),steering=dispatch===steer;
+      const offer=behind && !!(textarea.value.trim() || selectedPhotos.length),between=dispatch===submit;
       queueButton.hidden=!offer;queueButton.disabled=queueBusy;
-      addPhotos.hidden=offer && steering;send.hidden=offer && !steering;
+      addPhotos.hidden=offer && !between;send.hidden=offer && between;
     };
     const queueSaid=text=>{photoStatus.hidden=!text;photoStatus.textContent=text;};
     const clearQueued=input=>{
