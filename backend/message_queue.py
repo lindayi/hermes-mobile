@@ -99,6 +99,14 @@ class MessageQueue:
             c.execute('CREATE INDEX IF NOT EXISTS message_queue_order ON message_queue_items(queue_id,state,position)')
             c.execute('''CREATE TABLE IF NOT EXISTS message_queue_contents(
                 item_id TEXT PRIMARY KEY, input TEXT NOT NULL, attachments TEXT NOT NULL, reason TEXT)''')
+            # The database keeps this rule itself, so it also holds while older code runs:
+            # words that its editor writes go beside the attachments, never where it sends from.
+            c.execute('''CREATE TRIGGER IF NOT EXISTS message_queue_words AFTER UPDATE OF input ON message_queue_items
+                WHEN NEW.input!='' AND EXISTS(SELECT 1 FROM message_queue_contents WHERE item_id=NEW.id)
+                BEGIN
+                    UPDATE message_queue_contents SET input=NEW.input WHERE item_id=NEW.id;
+                    UPDATE message_queue_items SET input='' WHERE id=NEW.id;
+                END''')
             # Older code records a deletion without knowing about queues.
             self._delete(c, [row['id'] for row in c.execute('''SELECT id FROM message_queues q WHERE EXISTS(
                 SELECT 1 FROM session_deletions d WHERE d.user_id=q.user_id AND d.profile=q.profile
@@ -112,11 +120,8 @@ class MessageQueue:
 
     @staticmethod
     def _after_older_code(c):
-        """Older code changes only its own table. Words typed there are newer than these."""
+        """Older code removes items without knowing about their attachments."""
         waiting = "SELECT id FROM message_queue_items WHERE state IN ('queued','sending')"
-        c.execute(f'''UPDATE message_queue_contents SET input=(SELECT input FROM message_queue_items WHERE id=item_id)
-            WHERE item_id IN ({waiting} AND input!='')''')
-        c.execute("UPDATE message_queue_items SET input='' WHERE input!='' AND id IN (SELECT item_id FROM message_queue_contents)")
         gone = f'SELECT item_id FROM message_queue_contents WHERE item_id NOT IN ({waiting})'
         if AttachmentStore.has_queue(c):
             gone += f" UNION SELECT queue_item FROM attachments WHERE state='queued' AND queue_item NOT IN ({waiting})"
@@ -126,13 +131,13 @@ class MessageQueue:
 
     @staticmethod
     def _store(c, item_id, text, attachments):
+        if not attachments:     # First, or the trigger would keep the words beside the attachments.
+            c.execute('DELETE FROM message_queue_contents WHERE item_id=?', (item_id,))
         c.execute('UPDATE message_queue_items SET input=? WHERE id=?', ('' if attachments else text, item_id))
         if attachments:
             c.execute('''INSERT INTO message_queue_contents(item_id,input,attachments) VALUES(?,?,?)
                 ON CONFLICT(item_id) DO UPDATE SET input=excluded.input,attachments=excluded.attachments''',
                 (item_id, text, json.dumps(attachments)))
-        else:
-            c.execute('DELETE FROM message_queue_contents WHERE item_id=?', (item_id,))
 
     @staticmethod
     def _forget(c, item_ids):

@@ -165,6 +165,15 @@ using('leaving during an upload cancels it, and the files are still there',{},as
   h.send();await settle();assert.equal(s.uploads.size,4,'the old uploads are not used again');assert.deepEqual(h.rows(),[{text:'Later',files:['a.txt'],photos:1}]);
 });
 
+using('an older request that settles during a newer upload does not forget that upload',{},async(h,s)=>{
+  h.type('Older');s.hold(/POST .*\/queue$/);h.send();await settle();
+  await h.leave();await h.enter();h.type('Newer');h.pick([h.file('a.txt')]);s.hold(/POST .*\/files$/);h.send();await settle();
+  assert.equal(s.held.length,2);await s.held[0].accept();
+  assert.deepEqual(h.stored().map(item=>!!item.upload_pending),[true]);assert.match(h.status(),/^Uploading file 1 of 1/);
+  await h.leave();await s.held[1].accept();await h.enter();
+  assert.equal(h.box().value,'Newer');assert.deepEqual(h.chosen(),['a.txt']);assert.match(h.status(),/was not queued, because the chat was closed during the upload/);
+});
+
 test('a reload during an upload keeps the text and says that the files must be chosen again',async()=>{
   const s=server(),first=await open(s);let storage;
   try{first.pick([first.file('a.txt')]);first.type('Later');s.hold(/POST .*\/files$/);first.send();await tick();storage=first.storage();}finally{first.end();}

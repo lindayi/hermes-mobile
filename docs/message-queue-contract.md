@@ -185,7 +185,9 @@ the text and the list of such an item are only in the table `message_queue_conte
 
 The old tables never get a new column or a new pause code, because that code writes them
 by position and fails on a code that it does not know. If the owner types new words for
-such an item there, these words win when the newer code returns, and the attachments stay.
+such an item there, a trigger in the database moves them beside the attachments at once, so
+`input` stays empty and that code still cannot send them alone. It shows the item without
+words. The new words win when the newer code returns, and the attachments stay.
 The newer code says that an older version paused, and Resume sends the whole message.
 
 ## Relation to steering

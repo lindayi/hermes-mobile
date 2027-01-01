@@ -482,6 +482,23 @@ async def test_text_typed_in_older_code_wins_and_the_attachments_stay(bench):
 
 
 @pytest.mark.asyncio
+async def test_an_edit_in_older_code_cannot_make_it_send_the_words_alone(bench):
+    file = await bench.file()
+    item = (await bench.queue('first words', attachments=[file]))['items'][0]['id']
+    with closing(sqlite3.connect(bench.path)) as c, c:      # Exactly what its editor writes.
+        c.execute("UPDATE message_queues SET hold='refused',hold_ref=?", (item,))
+        c.execute("""UPDATE message_queue_items SET input=?,selection=?,default_model=?,
+            revision=revision+1,updated_at=? WHERE id=?""", ('typed meanwhile', None, None, time.time(), item))
+        c.execute('UPDATE message_queues SET hold=NULL,hold_ref=NULL')
+    # It reads the text from this column when it starts an item, and refuses an empty one.
+    assert kept(bench, item) == ('', ('typed meanwhile', [file]))
+    older_code_is_safe(bench, file)
+    # Taking the last attachment out gives the words back to the old column.
+    shown = (await bench.runtime.queue_edit(USER, 'chat', item, {'input': 'only words', 'revision': 2, 'attachments': []}))['items'][0]
+    assert (shown['input'], shown['attachments']) == ('only words', []) and kept(bench, item)[0] == 'only words'
+
+
+@pytest.mark.asyncio
 async def test_a_long_list_reads_all_attachments_at_once(bench):
     queries = []
     for number in range(8):

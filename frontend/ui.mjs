@@ -3041,7 +3041,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // more. The chat may have been opened again since.
     const settleQueued=(sendKey,accepted)=>{
       const kept=queueAttempts(),attempt=kept.find(item=>item.idempotency_key===sendKey);if(!attempt)return;
-      storeAttempts(kept.filter(item=>item!==attempt));
+      storeAttempts(storedAttempts().filter(item=>item.idempotency_key!==sendKey));    // A newer upload keeps its mark.
       const files=filesOf(attempt),own=files.length?ownText(attempt.input):attempt.input,open=currentQueue?.key===queueKey?currentQueue:null;
       // What waits in the queue leaves the box. A refused message gives its attachments back.
       if(accepted)open?.take(files);
@@ -3279,7 +3279,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       photos:{stored:storedPhoto,attach,upload,release:releasePhoto,drop:dropPreview,usualWords,
         typed:item=>item.attachments?.length?ownText(item.input):item.input},
       changed:view=>{confirmQueued(view);showSend();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
-    currentQueue={key:queueKey,text:()=>selectedPhotos.length?null:textarea.value,empty(){setBox('');},settled(){renderPhotoSelection();sayOpen();},
+    currentQueue={key:queueKey,text:()=>selectedPhotos.length?null:textarea.value,empty(){setBox('');},settled(){renderPhotoSelection();if(!uploading)sayOpen();},
       take(files){const gone=selectedPhotos.filter(photo=>files.some(item=>item.id===photo.metadata?.id));gone.forEach(dropPreview);takePhotos(gone);}};
     // The attachments of an open request come back, and those of a message that was not queued.
     const unqueued=leftFromQueue.get(session.id),cut=storedAttempts().length>queueAttempts().length;leftFromQueue.delete(session.id);
