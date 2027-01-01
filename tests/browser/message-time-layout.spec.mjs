@@ -44,7 +44,7 @@ test('generated timestamp layout stays quiet, readable and aligned at phone/tabl
   const open=async()=>{await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);await page.getByRole('button',{name:'Clock layout',exact:true}).click();await page.locator('[data-background-id=background] time').waitFor();};
   await open();
   for(const width of [320,390,768,1280])for(const theme of ['light','dark']){
-   await page.setViewportSize({width,height:844});
+   await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
    await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
    const untimedProcess=page.locator('.context-compression').filter({hasText:'Retained native envelope.'});
    assert.equal(await untimedProcess.locator('time').count(),0,'missing process timestamp stays absent');

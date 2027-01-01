@@ -202,7 +202,7 @@ test('generated mobile chat displays compact receipts and preserves older readin
   assert.deepEqual(await page.evaluate(()=>({editor:savedEditor===document.querySelector('textarea'),card:savedCard===document.querySelector('[data-background-id]'),open:savedCard.open,native:savedMessage===document.querySelector('.assistant-message'),focus:document.activeElement===savedEditor,start:savedEditor.selectionStart,end:savedEditor.selectionEnd,value:savedEditor.value})),{editor:true,card:true,open:true,native:true,focus:true,start:2,end:9,value:'Keep this unsent draft'});
   await h.refresh();assert.equal(await page.locator('[data-background-id]').count(),2);
   for(const width of [320,390,768,1280])for(const theme of ['light','dark']){
-   await page.setViewportSize({width,height:844});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+   await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    const header=await page.locator('.conversation-head').boundingBox(),composer=await page.locator('.composer').boundingBox();assert.ok(header.height<=60);assert.ok(composer.y+composer.height<=844);
    const padding=await card.evaluate(el=>parseFloat(getComputedStyle(el).paddingTop));assert.ok(padding<=16,`compact card padding: ${padding}`);
