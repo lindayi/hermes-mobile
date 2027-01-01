@@ -2893,7 +2893,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(choices.hidden)return;
       const held=choices.contains(doc.activeElement);
       choices.hidden=true;send.setAttribute('aria-expanded','false');doc.removeEventListener('click',outside);doc.removeEventListener('keydown',escape);
-      if(held)next.focus({preventScroll:true});
+      if(held)(next.disabled?textarea:next).focus({preventScroll:true});
     }
     function choose(event){
       if(!choices.hidden){closeChoices();return;}

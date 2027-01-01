@@ -114,6 +114,13 @@ using('a choice made with the keyboard leaves the focus in the message box',{},a
   assert.equal(h.doc.activeElement,h.doc.querySelector('.send'),'the run ended while the choice had the focus');
 });
 
+using('the focus goes to the message box when the choice closes and Send cannot be used',{},async(h,s)=>{
+  h.type('Keep me');h.named('Choose how to send').focus();h.click('Choose how to send');assert.equal(h.doc.activeElement,h.named('Queue'));
+  s.run={...running,status:'unknown'};h.stream().on.status({data:JSON.stringify({status:'unknown'}),lastEventId:'5'});await tick();
+  assert.equal(h.doc.querySelector('.send').disabled,true);assert.equal(h.doc.querySelector('.send-choices').hidden,true);
+  assert.equal(h.doc.activeElement,h.box());assert.equal(h.box().value,'Keep me');assert.equal(s.posts.length,0);
+});
+
 using('a press on Send keeps the on-screen keyboard open, also between two queued messages',{},async(h,s)=>{
   const kept=()=>{const event=new h.win.MouseEvent('mousedown',{bubbles:true,cancelable:true});h.doc.querySelector('.send').dispatchEvent(event);return event.defaultPrevented;};
   await h.queue('Two');h.type('Three');assert.equal(kept(),true);
