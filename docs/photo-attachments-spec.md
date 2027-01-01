@@ -387,8 +387,8 @@ activation success.
 | `backend/attachments.py` | `5ffea7b1d3085deffc39d7081ed006c63df232558fadfddc190ac0e302653c09` |
 | `backend/attached_files.py` | `809e37672942aed3054f0ccce0c93740cf48664c0afdf2e7a6776a900a025dd2` |
 | `backend/hermes_client.py` | `160bf981d13c235db8e3a77d828127e87a4465fafb943f22d9fc8d8859e75fe7` |
-| `backend/task_reminder_presentation.py` | `cac2b18d2ac05487889ea82fd296928f1ee765a5cbc823dac85c89aaff8e962f` |
-| `backend/native_catalog.py` | `7312c75e48e60a06cf307e0cf74d247e2a954acf394df9709c05cd21adedada4` |
+| `backend/task_reminder_presentation.py` | `b6823ce1dc571f62c30e87a032fbcbf77542a46e2189674f5122d7b872eaa39b` |
+| `backend/native_catalog.py` | `9bdca2b762282002309575642b69b2c7f86d132d5ad3ddb2b1f8467bd1f5af70` |
 | `backend/orchestration.py` | `919409433a34df834fd086a0f7ae7dbb3ac4e63e450d3683e725e6dcb65586fc` |
 | `backend/runs.py` | `761f7e6d552cb490fe0cd584024b2b54831cfd710c31243512fd5743062a2d6a` |
 | `requirements.lock` | `ae9402d803d936191d63d62c8d0f577df1303777d7fd9f03eca6191f41804e04` |

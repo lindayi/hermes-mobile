@@ -72,6 +72,9 @@ The text of the owner, then one block:
 - A saved native turn matches its run only if its text equals the typed text plus that
   exact block. The app then shows the typed text and the files, never the block or path.
   This must hold for live, reopened, compressed and photo-and-file turns.
+- Hermes can save old answers and tool results again after a message was accepted, when it
+  compresses a long chat. They get new IDs and keep their old time. Such a row never counts
+  as the first row of the new turn. An older user message still does.
 - Text that only looks like a block, without a matching run, is shown as it is.
 - Search and display agree: a search does not find a chat by block text that is hidden.
 - Other clients, such as WhatsApp and the CLI, show the block. That is accepted.

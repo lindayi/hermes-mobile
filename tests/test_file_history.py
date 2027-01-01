@@ -111,6 +111,35 @@ def test_a_reopened_message_is_the_live_message(tmp_path, files, photos, form, l
                 native_forms(sent, photos)[form][-20:])
 
 
+@pytest.mark.parametrize('files,photos', [((), 0), ((), 1), (('report.pdf',), 0), (('report.pdf', 'b.txt'), 1)])
+@pytest.mark.parametrize('status', ['completed', 'running'])
+@pytest.mark.parametrize('later', [False, True])
+def test_old_rows_that_hermes_saves_again_do_not_hide_whose_message_follows(tmp_path, files, photos, status, later):
+    """Hermes can save old rows again after the admission. They keep their old time."""
+    with chat_with(tmp_path) as chat:
+        run, sent = chat.send(files, photos)
+        live = said(chat.read())
+        if status == 'running' and not later:
+            with closing(chat.app.state.journal.connect()) as db, db:
+                db.execute("UPDATE runs SET status='running',output=NULL WHERE id=?", (run['id'],))
+        old = chat.write(('tool', 'Old result', None), ('tool', 'Older result', None), at=run['created_at'] - 500)
+        rows = [('user', sent + MARKER * photos, None)] + ([('assistant', ANSWER, None)] if status == 'completed' or later else [])
+        saved = chat.write(*rows, at=run['created_at'] + .5)[0]
+        if later:
+            second, text = chat.send(('later.txt',), text='A later message', key='run-2')
+            chat.write(('user', text, None), ('assistant', ANSWER, None), at=second['created_at'] + .5)
+            live.append(('A later message', second['attachments']))
+        if photos and not files and (status == 'completed' or later):
+            live[0] = (TYPED + MARKER, live[0][1])      # Saved photo messages keep this marker, as before.
+        page = chat.read()
+        assert said(page) == live and no_trace(page)
+        shown = [row['id'] for row in page['items']]
+        assert set(old) <= set(shown), 'the old rows stay in the history'
+        if status == 'completed' or later:
+            assert shown.index(saved) > shown.index(old[-1]), 'and the message keeps its place'
+            assert next(row for row in page['items'] if row['id'] == saved)['run_id'] == run['id']
+
+
 @pytest.mark.parametrize('status', ['running', 'failed', 'unknown'])
 def test_a_message_that_is_saved_during_its_run_is_shown_once(tmp_path, status):
     with chat_with(tmp_path) as chat:
@@ -366,10 +395,13 @@ def test_an_expired_file_keeps_its_name_in_the_chat(tmp_path):
         assert chat.search('report.pdf') == ['wa-1']
 
 
-def test_a_background_result_finds_the_turn_that_had_files(tmp_path):
+@pytest.mark.parametrize('saved_again', [False, True])
+def test_a_background_result_finds_the_turn_that_had_files(tmp_path, saved_again):
     from backend.background_delivery import BackgroundDeliveryService, _ProofBudget
     with chat_with(tmp_path) as chat:
         run, sent = chat.send(photos=1)
+        if saved_again:
+            chat.write(('tool', 'Old result', None), ('assistant', 'Old answer', None), at=run['created_at'] - 500)
         [saved, _] = chat.write(('user', sent + MARKER, None), ('assistant', ANSWER, None))
         with closing(chat.app.state.journal.connect()) as db, closing(chat.app.state.catalog._connect('default')) as native:
             anchor = db.execute('SELECT * FROM run_history_anchors WHERE run_id=?', (run['id'],)).fetchone()

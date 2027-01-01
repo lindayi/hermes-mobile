@@ -880,6 +880,23 @@ def test_background_proof_preflights_oversized_fields_before_materialization(sou
                               origin_anchor={'session_id': 'chat', 'message_id': 10}, origin_message_id=None)
 
 
+@pytest.mark.parametrize('source', ['native', 'journal'])
+@pytest.mark.parametrize('value', ['X' * (9 * 1024 * 1024), b'X' * (9 * 1024 * 1024)], ids=['text', 'bytes'])
+def test_background_proof_never_loads_a_time_that_is_not_a_number(source, value):
+    journal, native = _placement_databases()
+    with closing(journal), closing(native):
+        if source == 'native':
+            native.execute('UPDATE messages SET timestamp=? WHERE id=12', (value,))
+        else:
+            journal.execute('ALTER TABLE runs ADD COLUMN created_at REAL')
+            journal.execute('UPDATE runs SET created_at=?', (value,))
+        for connection in (journal, native):
+            connection.row_factory = lambda cursor, values: (
+                [pytest.fail('oversized time crossed the SQL boundary') for item in values
+                 if isinstance(item, (str, bytes)) and len(item) > 1024 * 1024], sqlite3.Row(cursor, values))[1]
+        assert _isolated_placement(journal, native)['origin_message_id'] == 11
+
+
 @pytest.mark.parametrize('limit', ['steps', 'seconds'])
 def test_background_owned_execution_budget_preserves_anchor_and_releases_readers(monkeypatch, limit):
     from backend import background_delivery
