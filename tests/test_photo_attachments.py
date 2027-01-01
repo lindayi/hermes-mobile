@@ -757,6 +757,12 @@ def photo_client(tmp_path, *, gateway_client=None, raise_server_exceptions=True,
                     raise_server_exceptions=raise_server_exceptions) as client:
         client.headers['Origin'] = ORIGIN
         enroll(client)
+        # The background worker cleans the same store once at startup. Let that pass
+        # finish, so it cannot run in the middle of a case. The next one is 15 s later.
+        deadline = time.monotonic() + 10
+        while not hasattr(app.state, 'attachment_cleanup_error') and time.monotonic() < deadline:
+            time.sleep(.005)
+        assert app.state.attachment_cleanup_error is False
         yield app, client
 
 
