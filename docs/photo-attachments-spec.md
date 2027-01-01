@@ -383,7 +383,7 @@ activation success.
 | `backend/native_run_controls.py` | `d8af6f7687c7d75b0c148b0572f7f4c13c1ac9bedc295e59719a7a3ee43f5058` |
 | `backend/model_controls.py` | `fee5b5b6130e73d5fdce0a79362c09f5ace7621e8b426b5fb1b574cd3cd2bbef` |
 | `deploy/native_controls_release.py` | `c71522cb5edff8836d0e91e4b587da89f8e57891c8ba37fb2f176c687ff31750` |
-| `backend/app.py` | `29e12590ca6f0ca6ec7583d2ebe41bfc2ae7224273660285c8162764e3c25ec0` |
+| `backend/app.py` | `650bf71dadeb12f5db0961e2fba31ea03acb53dcc7431620b49430a2d3b374fd` |
 | `backend/attachments.py` | `5ffea7b1d3085deffc39d7081ed006c63df232558fadfddc190ac0e302653c09` |
 | `backend/attached_files.py` | `809e37672942aed3054f0ccce0c93740cf48664c0afdf2e7a6776a900a025dd2` |
 | `backend/hermes_client.py` | `160bf981d13c235db8e3a77d828127e87a4465fafb943f22d9fc8d8859e75fe7` |
