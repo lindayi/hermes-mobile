@@ -6,7 +6,7 @@ export function createAPI(fetcher = globalThis.fetch.bind(globalThis)) {
   let csrf = '';
   return {
     clear() { csrf = ''; },
-    async request(path, {method = 'GET', body, rawBody, headers:extraHeaders, signal, query} = {}) {
+    async request(path, {method = 'GET', body, rawBody, headers:extraHeaders, signal, query, blob = false} = {}) {
       if (!path.startsWith('/') || path.startsWith('//') || /[\\\r\n]/.test(path) || path.split(/[/?]/).includes('..')) throw new APIError('Invalid API path.');
       if (body !== undefined && rawBody !== undefined) throw new APIError('Invalid API request body.');
       if (query !== undefined && (!query || typeof query !== 'object' || Array.isArray(query)
@@ -26,6 +26,13 @@ export function createAPI(fetcher = globalThis.fetch.bind(globalThis)) {
       } catch (error) {
         if (error.name === 'AbortError') throw error;
         throw new APIError('Cannot connect to Hermes. Check your connection and try again. Nothing was automatically retried.');
+      }
+      if (blob && response.ok) {
+        try { return await response.blob(); }
+        catch (error) {
+          if (error.name === 'AbortError') throw error;
+          throw new APIError('The connection was lost before the whole file arrived. Try again.');
+        }
       }
       const text = await response.text();
       let data;

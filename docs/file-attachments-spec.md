@@ -86,6 +86,11 @@ The text of the owner, then one block:
 - A file is a chip with its name, its size and a remove button, in the box and in the
   sent message. A long name is cut in the middle, so the extension stays visible. A tap
   on a sent file downloads it.
+- In the iPhone or iPad Home Screen app a download link replaces the whole app with the iOS
+  file viewer, which has no way back (WebKit bug 236943). There the chip is a button. It
+  gets the file inside the app and opens the share sheet. If iOS no longer accepts the
+  first tap, the app asks for a second one and does not get the file again. It never
+  falls back to a link. Leaving the chat stops it.
 - Send, retry, navigation, reload, uncertain results and rejection work as for photos.
 - Messages that say "photo" but now cover both say "attachment" or "file".
 - Guide stays text only. With an attachment selected it is disabled and says why.

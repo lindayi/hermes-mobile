@@ -13,7 +13,7 @@
 .file-chip{display:flex;align-items:center;gap:10px;min-width:0;max-width:100%;min-height:44px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--text);text-decoration:none}
 .file-chip>.ui-icon{flex:none;color:var(--muted)}.file-text{flex:1 1 auto;min-width:0}.file-name{display:flex;white-space:pre;font-size:var(--m);line-height:1.35}.file-name>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}.file-name>:last-child{flex:none}
 .file-size{display:block;color:var(--muted);font-size:var(--s);line-height:1.35}.photo-tray .file-chip{position:relative;flex:0 1 auto;align-self:flex-start;padding-right:0}.file-chip .photo-remove{flex:none;width:44px;min-width:44px;min-height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center}
-.message-files{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}.message-files .file-chip{position:relative}.user-message a.file-chip{color:var(--text)}a.file-chip:hover{border-color:var(--edge)}
+.message-files{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}.message-files .file-chip{position:relative}.user-message a.file-chip{color:var(--text)}button.file-chip{font-weight:400;text-align:left}a.file-chip:hover,button.file-chip:hover{border-color:var(--edge)}
 .photo-status{overflow-wrap:anywhere}
 .expired-photo{margin:8px 0}.older-messages[aria-busy=true]{opacity:.6}
 /* A saved view looks like the fresh one that is about to replace it. */

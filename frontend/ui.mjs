@@ -14,7 +14,7 @@ import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
-import {MAX_ATTACHMENTS,TOO_MANY,chosenFiles,fileChip,heicPhoto,isHeic,isPhoto,uploadAll,usableFiles} from './attached-files.mjs';
+import {MAX_ATTACHMENTS,TOO_MANY,chosenFiles,createFileOpener,fileChip,heicPhoto,isHeic,isPhoto,linksTrap,uploadAll,usableFiles} from './attached-files.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -116,7 +116,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
   };
   function leaveConversation(){
-    dropCommands();
+    dropCommands();fileOpener.stop();
     keepView?.();keepView=null;
     stopDisclosureReachability?.();stopDisclosureReachability=null;stopPushPresence?.();stopPushPresence=null;
     currentModelSync=null;currentSends=null;currentQueue=null;openingSession=null;closeEditor?.(false);reader?.close(false);closeDetails?.(false);closeImage?.(false);closeImage=null;stopExtras?.();stopExtras=null;approvalState=null;
@@ -193,6 +193,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const notice = h('div', {class:'notice',role:'status','aria-live':'polite',hidden:true});
   let noticeOwner=null;
   function inform(message, error = false, owner=null) { noticeOwner=owner; notice.textContent = message; notice.hidden = !message; notice.classList.toggle('error',error); }
+  // Its messages take away only their own, never a message about something else.
+  const fileNotice={},fileOpener=createFileOpener({win,read:(path,signal)=>api.request(path,{blob:true,signal}),ended:()=>expiredSession(),
+    say:(text,error=false)=>{if(text || noticeOwner===fileNotice)inform(text,error,text?fileNotice:null);}});
   function errorMessage(error) { return error.name === 'NotAllowedError' ? 'Passkey request cancelled or not allowed. Try again when you are ready.' : error.message || 'Something went wrong. Please try again.'; }
   async function action(control, fn) {
     if (control?.disabled) return;
@@ -4524,7 +4527,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const attached=Array.isArray(message.attachments) ? message.attachments.slice(0,MAX_ATTACHMENTS) : [];
     const attachments=attached.filter(item=>item?.kind!=='file'),files=attached.filter(item=>item?.kind==='file').map(item=>{
       const expired=item.status==='expired',known=/^[a-f0-9]{32}$/.test(item.id);
-      return fileChip({h,icon},{...item,expired},{href:known && !expired?attachmentURL(message.session_id || state.session?.id || '','file',item.id):''});
+      if(!known || expired)return fileChip({h,icon},{...item,expired});
+      const from=message.session_id || state.session?.id || '';
+      return fileChip({h,icon},item,linksTrap(win)?{open:name=>fileOpener.open(attachmentPath(from,'file',item.id),name)}:{href:attachmentURL(from,'file',item.id)});
     });
     const photos=h('div',{class:'message-photos','aria-label':'Attached photos'});
     for(const item of attachments){

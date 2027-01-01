@@ -77,12 +77,51 @@ export function chosenFiles({h,button,icon},photos,{remove,locked=()=>false}) {
   });
 }
 
-// One file: in the box with a remove button, in a message as a download, or by name only.
-export function fileChip({h,icon},{name,size,expired=false},{href='',remove=null}={}) {
+// An iPhone or iPad app on the Home Screen has one window. A link to a file replaces the app in it,
+// with no way back (WebKit bug 236943). So there the file goes to the share sheet, never to a link.
+export const linksTrap=win=>win.navigator.standalone===true && win.navigator.maxTouchPoints>0;
+export function createFileOpener({win,read,say,ended}) {
+  let now=null;
+  const stop=()=>{const entry=now;now=null;entry?.control.abort();say('');};
+  const fail=text=>{now=null;say(text,true);};
+  async function share(entry,direct) {
+    if(entry.sharing)return;
+    entry.sharing=true;
+    try{await win.navigator.share({files:[entry.file]});if(now===entry)stop();}
+    catch(error){
+      if(now!==entry)return;
+      if(error?.name==='AbortError')stop();     // The owner closed the sheet.
+      // iOS opens the sheet only shortly after a tap, and reading the file can take longer.
+      else if(error?.name==='NotAllowedError' && !direct)say(`${entry.name} is ready. Tap it again to open it.`);
+      else fail(`${entry.name} could not be opened. Try again.`);
+    }finally{entry.sharing=false;}
+  }
+  return {stop,async open(path,name) {
+    if(now?.path===path){if(now.file)await share(now,true);return;}
+    stop();
+    const entry=now={path,name,control:new win.AbortController(),file:null,sharing:false};
+    say(`Getting ${name}…`);
+    try{
+      const data=await read(path,entry.control.signal);if(now!==entry)return;
+      const file=new win.File([data],name,{type:data.type || 'application/octet-stream'});
+      if(!win.navigator.share || !win.navigator.canShare?.({files:[file]})){fail(`This device cannot open files from this app. Open Hermes in Safari to download ${name}.`);return;}
+      entry.file=file;
+    }catch(error){
+      if(now!==entry)return;
+      if(error?.status===401){now=null;ended();}else fail(error?.message || `${name} could not be opened. Try again.`);
+      return;
+    }
+    await share(entry,false);
+  }};
+}
+
+// One file: in the box with a remove button, in a message as a download or a button that opens it, or by name only.
+export function fileChip({h,icon},{name,size,expired=false},{href='',open=null,remove=null}={}) {
   name=typeof name==='string' && name?name:'File';
   const [start,end]=nameParts(name),about=expired?'Expired':fileSize(size),spoken=[name,about].filter(Boolean).join(', ');
   const shown=[icon('file'),h('span',{class:'file-text','aria-hidden':'true'},h('span',{class:'file-name',title:name},h('span',{},start),h('span',{},end)),
     about?h('span',{class:'file-size'},about):null)];
+  if(open)return h('button',{type:'button',class:'file-chip','aria-label':`Open ${spoken}`,onclick:()=>void open(name)},...shown);
   return href?h('a',{class:'file-chip',href,download:name,'aria-label':`Download ${spoken}`},...shown)
     :h('div',{class:'file-chip'},...shown,h('span',{class:'sr-only'},spoken),remove);
 }
