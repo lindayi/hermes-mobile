@@ -32,7 +32,7 @@ export function observeViewport(root) {
   const messages=root.querySelector('.messages'),scrollTop=messages?.scrollTop;
   const follow=messages && (reading?.node===messages && (reading.width!==messages.clientWidth || reading.height!==messages.clientHeight)
    ? reading.follow : messages.scrollHeight-messages.clientHeight-scrollTop<100);
-  const shell=root.querySelector('.app-shell'),composer=editable?focused.closest('.composer'):null;
+  const shell=root.querySelector('.app-shell[data-wide]>.conversation') || root.querySelector('.app-shell'),composer=editable?focused.closest('.composer'):null;
   const composerBox=composer?.getBoundingClientRect(),shellBox=shell?.getBoundingClientRect();
   const revealComposer=composer && shell && (shell.scrollHeight-shell.clientHeight<2 ||
    (composerBox.top>=shellBox.top-1 && composerBox.bottom<=shellBox.bottom+1));
