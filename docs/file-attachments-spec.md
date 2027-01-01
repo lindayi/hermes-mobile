@@ -103,9 +103,12 @@ The text of the owner, then one block:
   one transaction. The bytes are read before that, from the item's own attachments.
 - If Hermes started nothing, the item returns with its text and its attachments.
 - Removing an item, removing an attachment in an edit, and deleting the chat release
-  the attachments that no longer belong to anything.
-- If photos cannot be used when the item starts (no vision model, or photos turned off),
-  the queue pauses for that item with a plain reason. It is never sent without them.
+  the attachments that no longer belong to anything. The next cleanup deletes the files.
+- If photos cannot be used when the item starts (Hermes does not offer them, or photos are
+  turned off), the queue pauses for that item with a plain reason. It is never sent without
+  them. Whether the chosen model can see photos is known only inside the run. Such a run
+  fails with a plain reason, as with Send, and the queue pauses after it.
+- The 30 days of a queued attachment begin when its run starts.
 - A row shows its attachments. The editor can add and remove them. An item needs text or
   at least one attachment.
 - The unconfirmed-request rules stay. The stored attempt includes the attachment IDs, and
@@ -116,7 +119,8 @@ The text of the owner, then one block:
 Older code must never send such an item without its attachments. So the text of an item
 with attachments is stored in a new table, together with the list, and `input` in the old
 table is empty. Older code refuses an empty input and pauses the queue. Nothing is lost.
-Older code ignores the state `queued` and does not delete those files. After a rollback a
+Older code ignores the state `queued` and does not delete those files. Words that the owner
+types for such an item in older code win later, and the attachments stay. After a rollback a
 sent file message can show its block, or show twice. This changes display only.
 
 ## Acceptance

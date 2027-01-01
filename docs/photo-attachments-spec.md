@@ -383,14 +383,14 @@ activation success.
 | `backend/native_run_controls.py` | `d8af6f7687c7d75b0c148b0572f7f4c13c1ac9bedc295e59719a7a3ee43f5058` |
 | `backend/model_controls.py` | `fee5b5b6130e73d5fdce0a79362c09f5ace7621e8b426b5fb1b574cd3cd2bbef` |
 | `deploy/native_controls_release.py` | `c71522cb5edff8836d0e91e4b587da89f8e57891c8ba37fb2f176c687ff31750` |
-| `backend/app.py` | `5b7bb4a5d893c037250082a1c8e7c55d853d9bbd870edeed931d6f4de07173ef` |
-| `backend/attachments.py` | `7b912f2bee46f360c502952a1562b508fa7d97502483cd1319871cf9161bf261` |
+| `backend/app.py` | `29e12590ca6f0ca6ec7583d2ebe41bfc2ae7224273660285c8162764e3c25ec0` |
+| `backend/attachments.py` | `5ffea7b1d3085deffc39d7081ed006c63df232558fadfddc190ac0e302653c09` |
 | `backend/attached_files.py` | `809e37672942aed3054f0ccce0c93740cf48664c0afdf2e7a6776a900a025dd2` |
-| `backend/hermes_client.py` | `644c94743a7b5ad729149b14ca42c38fcbb379eab1ec734135723f62ecd8f564` |
+| `backend/hermes_client.py` | `160bf981d13c235db8e3a77d828127e87a4465fafb943f22d9fc8d8859e75fe7` |
 | `backend/task_reminder_presentation.py` | `cac2b18d2ac05487889ea82fd296928f1ee765a5cbc823dac85c89aaff8e962f` |
 | `backend/native_catalog.py` | `7312c75e48e60a06cf307e0cf74d247e2a954acf394df9709c05cd21adedada4` |
-| `backend/orchestration.py` | `3c50de16b21d79315d2237693526c323808fe42c345c6e44af986642afdd37e3` |
-| `backend/runs.py` | `2813e67bb20528c7b9857570176caa63a3982af448c3bfd0063c86cfbf1f7f28` |
+| `backend/orchestration.py` | `919409433a34df834fd086a0f7ae7dbb3ac4e63e450d3683e725e6dcb65586fc` |
+| `backend/runs.py` | `761f7e6d552cb490fe0cd584024b2b54831cfd710c31243512fd5743062a2d6a` |
 | `requirements.lock` | `ae9402d803d936191d63d62c8d0f577df1303777d7fd9f03eca6191f41804e04` |
 
 Focused regressions must demonstrate RED before implementation and GREEN after
