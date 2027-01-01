@@ -22,6 +22,19 @@ jobs:
           python-version: '3.14'
       - name: Build public assets exactly once
         run: python -B -m deploy.release_artifact build --bundle "$RUNNER_TEMP/release.tar"
+      - name: Record the exact content that this run tests
+        id: content
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$tree" > "$RUNNER_TEMP/tested-tree"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tested-tree-${{ steps.content.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-${{ github.run_id }}
@@ -53,7 +66,30 @@ jobs:
           printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" dir . --redact --no-banner
+  reuse:
+    # A merge normally has the same files as the pull request that was just tested.
+    # Rule: deploy/tested_run.py. The server applies the same rule again before a release.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      tested_run: ${{ steps.find.outputs.tested_run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Find the run that already tested this content
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m deploy.tested_run
   js:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.tested_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -65,12 +101,14 @@ jobs:
           browser: 'true'
       - run: python -B scripts/ci_tests.py js
   python:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.tested_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -78,7 +116,7 @@ jobs:
       - uses: ./.github/actions/test-environment
         with:
           browser: 'true'
-      - run: python -B scripts/ci_tests.py --shard ${{ matrix.shard }} --shards 2 python
+      - run: python -B scripts/ci_tests.py --shard ${{ matrix.shard }} --shards 3 python
       - name: Bounded synthetic failure logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -88,8 +126,14 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
   native:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.tested_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -110,9 +154,10 @@ jobs:
           printf 'HERMES_TEST_PYTHON=%s\n' "$(command -v python)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-test-environment
       - name: Run native-runtime tests in the managed workspace
-        run: '"$HERMES_TEST_PYTHON" -B scripts/ci_tests.py native'
+        run: '"$HERMES_TEST_PYTHON" -B scripts/ci_tests.py --shard ${{ matrix.shard }} --shards 3 native'
   browser:
-    needs: build
+    needs: [build, reuse]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.reuse.outputs.tested_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -148,20 +193,26 @@ jobs:
           if-no-files-found: ignore
   source-ci:
     if: ${{ always() }}
-    needs: [build, checks, js, python, browser, native]
+    needs: [build, checks, reuse, js, python, browser, native]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every hosted suite to succeed
+      - name: Require every hosted suite to succeed, here or for the same content
         env:
           RESULTS: ${{ toJSON(needs) }}
+          PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           python3 - <<'PY'
           import json, os, sys
           results = json.loads(os.environ['RESULTS'])
-          failed = {name: value['result'] for name, value in results.items() if value['result'] != 'success'}
           print(json.dumps(results, indent=2))
-          sys.exit(bool(failed) or set(results) != {'build','checks','js','python','browser','native'})
+          push = os.environ['PUSH'] == 'true'
+          tested = results.get('reuse', {}).get('outputs', {}).get('tested_run', '')
+          # Suites may be skipped only on main, and only together with a tested run.
+          suites = 'skipped' if push and tested else 'success'
+          expected = {'build': 'success', 'checks': 'success', 'reuse': 'success' if push else 'skipped',
+                      **dict.fromkeys(('js', 'python', 'browser', 'native'), suites)}
+          sys.exit({name: value['result'] for name, value in results.items()} != expected)
           PY
   integration-tests:
     if: ${{ always() }}
@@ -175,7 +226,8 @@ jobs:
         run: test "${SOURCE_CI_RESULT:-}" = success
   attest:
     # PRs and manual runs can test bundles but can never sign a production release.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'lindayi/hermes-mobile' }}
+    # Without !cancelled(), GitHub also skips this job when the suites were skipped.
+    if: ${{ !cancelled() && needs.source-ci.result == 'success' && needs.integration-tests.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'lindayi/hermes-mobile' }}
     needs: [source-ci, integration-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

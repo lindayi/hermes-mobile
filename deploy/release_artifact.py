@@ -20,6 +20,7 @@ import tempfile
 import zipfile
 
 from deploy.assets import checked_path, public_tree, _asset_name
+from deploy.tested_run import GATE_JOBS, SUITE_JOBS, SUITES, find_tested_run
 
 MAX_BUNDLE = 64 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
@@ -139,9 +140,10 @@ REPOSITORY_ID = 1399942965
 WORKFLOW = '.github/workflows/ci.yml'
 WORKFLOW_ID = 372155405
 REF = 'refs/heads/main'
-EXPECTED_JOBS = frozenset({'build', 'checks', 'js', 'python (0)', 'python (1)',
-                          'browser (0)', 'browser (1)', 'browser (2)', 'browser (3)',
-                          'native', 'source-ci', 'integration-tests', 'attest'})
+ALWAYS = dict.fromkeys({'build', 'checks', 'reuse', *GATE_JOBS, 'attest'}, 'success')
+EVERY_SUITE_RAN = {**ALWAYS, **dict.fromkeys(SUITE_JOBS, 'success')}
+# GitHub reports a skipped matrix as one job without a shard number.
+EVERY_SUITE_REUSED = {**ALWAYS, **dict.fromkeys(SUITES, 'skipped')}
 
 @dataclass(frozen=True)
 class VerifiedBundle:
@@ -218,16 +220,19 @@ def _run_record(run_id, sha, *, run):
 def _check_jobs(run_id, attempt, sha, *, run):
     # Latest result per job: failed-only reruns legitimately reuse earlier attempts.
     jobs = _listed(f'actions/runs/{run_id}/jobs', 'jobs', run=run)
-    if (len(jobs) != len(EXPECTED_JOBS) or {job.get('name') for job in jobs} != EXPECTED_JOBS
-            or len({job.get('id') for job in jobs}) != len(jobs)):
+    results = {job.get('name'): job.get('conclusion') for job in jobs}
+    if (len(results) != len(jobs) or len({job.get('id') for job in jobs}) != len(jobs)
+            or results not in (EVERY_SUITE_RAN, EVERY_SUITE_REUSED)):
         raise ValueError('Source CI complete job set mismatch')
     for job in jobs:
-        expected = {'run_id': run_id, 'head_sha': sha,
-                    'status': 'completed', 'conclusion': 'success'}
+        expected = {'run_id': run_id, 'head_sha': sha, 'status': 'completed'}
         if any(job.get(key) != value for key, value in expected.items()):
             raise ValueError('Source CI job did not succeed')
         if type(job.get('run_attempt')) is not int or not 1 <= job['run_attempt'] <= attempt:
             raise ValueError('Source CI job attempt is invalid')
+    if results == EVERY_SUITE_REUSED:
+        # Prove it here from GitHub; the workflow's own answer is not evidence.
+        find_tested_run(sha, lambda endpoint: _api(endpoint, run=run))
 
 
 def _attestation(bundle, sha, run_id, attempt, *, run):
