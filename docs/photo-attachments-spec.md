@@ -4,6 +4,9 @@
 
 Baseline: `a5dbc52d835d85658567c57330a3b29bfdc6b124`.
 
+Files of any other type are in `file-attachments-spec.md`, which uses the same
+storage, quotas and retention. This document covers photos.
+
 This feature adds JPEG, PNG, and WebP photo attachments to new and existing
 Sessions. It preserves text-only runs, model selection, clarification controls,
 parallel Sessions, and the existing native run admission/idempotency boundary.
@@ -33,7 +36,8 @@ The server streams request chunks to private staging and enforces the 10 MiB
 input limit before image decoding. Decoding is based on actual image content,
 not filename or client MIME. Accept only single-frame JPEG, PNG, and WebP;
 reject malformed/truncated images, SVG/active content, excessive pixels, and
-unsupported HEIC/HEIF with clear guidance to choose JPEG, PNG, or WebP. Normalize
+HEIC/HEIF on this route. The browser makes a JPEG of a HEIC/HEIF picture if it can
+read it, and sends it as a file if it cannot. Normalize
 EXIF orientation, strip metadata including location, never upscale, constrain
 the long edge to 2048 pixels, and re-encode a legible image no larger than
 2 MiB. Decode work is bounded by a fixed pixel ceiling and frame count, with one
@@ -48,8 +52,8 @@ symlinks and with owner-only permissions. Authenticated reads require the exact
 user/profile/Session binding, use opaque IDs, and return only stored normalized
 images with `nosniff`, safe content type, and `no-store`.
 
-The configurable defaults are 128 MiB per user and 512 MiB globally, counting
-normalized files, staging data, and in-flight reservations. A reservation is
+The configurable defaults are 512 MiB per user and 2 GiB globally for photos and
+files together, counting normalized files, staging data, and in-flight reservations. A reservation is
 made under the storage database's writer lock before accepting bytes and covers
 the maximum simultaneous staging plus normalized footprint. Upload admission
 also requires at least 1 GiB of free space by default. Configured byte quotas must
@@ -63,8 +67,8 @@ space. Disk-full, low-space, quota, decode, and interrupted-body failures return
 bounded actionable errors and release or expire their reservation safely.
 Metadata has a separate atomic per-user and global row admission limit. Every
 row counts, including receiving rows, expired tombstones, and linked history.
-The defaults derive from the byte quotas at one row per 4 KiB: 32,768 per user
-and 131,072 globally. Configure `attachment_user_metadata_rows` and
+The defaults derive from the byte quotas at one row per 4 KiB: 131,072 per user
+and 524,288 globally. Configure `attachment_user_metadata_rows` and
 `attachment_global_metadata_rows` to positive integer limits; omission derives
 them from the configured quotas. Owner, profile, and Session identifiers are
 limited to 512 UTF-8 bytes each; upload keys are limited to 128 ASCII characters.
@@ -170,7 +174,7 @@ after navigation. Accepted-run photos are not released. Individual asynchronous
 removal resolves the selected item by identity, not by its earlier list index.
 
 The photo picker control uses a monochrome outline image icon instead of visible
-text. It keeps the accessible name “Add photos,” its format and size tooltip,
+text. Its accessible name is “Add photos or files.” It keeps its tooltip,
 the existing 44-pixel touch target, and keyboard activation of the same file
 chooser.
 
@@ -333,8 +337,7 @@ photos, and real model calls are never test fixtures.
 
 ## Review-thread recovery boundaries
 
-The photo picker advertises only JPEG, PNG, and WebP; unsupported HEIC/HEIF
-still receives explicit guidance if supplied outside the picker filter. A native
+The picker has no type filter, because it also takes files. A native
 HTTP 413 is described as a run-request rejection, not as evidence that a
 text-only request contained photos.
 
@@ -380,13 +383,14 @@ activation success.
 | `backend/native_run_controls.py` | `d8af6f7687c7d75b0c148b0572f7f4c13c1ac9bedc295e59719a7a3ee43f5058` |
 | `backend/model_controls.py` | `fee5b5b6130e73d5fdce0a79362c09f5ace7621e8b426b5fb1b574cd3cd2bbef` |
 | `deploy/native_controls_release.py` | `c71522cb5edff8836d0e91e4b587da89f8e57891c8ba37fb2f176c687ff31750` |
-| `backend/app.py` | `61ece82105971fad63e971ceb56a836f67637707182c5b2f1e8c1c996de2847d` |
-| `backend/attachments.py` | `56ccacea9b5f6365b58306f5287f6b2ecc522f3db2f033c6ede4d23693a644e0` |
-| `backend/hermes_client.py` | `d669f59f7bf3fb2cc5cc671081937fb7328f9b53d50995f966333ae413823116` |
-| `backend/task_reminder_presentation.py` | `fa68480f43a29d1543e55b1e514263d8fdc7f25593264ca5a61ac021b021e1c6` |
-| `backend/native_catalog.py` | `986c43c3b13885605053330adc52a7f7b25ac9608e81bd1e67839fd3f3cb9e49` |
-| `backend/orchestration.py` | `f0bb271c685c6ef7070e3079cbf25a62e3e38c9d3f3512fb04cb8e56fa898598` |
-| `backend/runs.py` | `3f4ae4fa3ec533f358b8c0c9de012dbf369c1899f69cee9a28045fe1eadb7113` |
+| `backend/app.py` | `5b7bb4a5d893c037250082a1c8e7c55d853d9bbd870edeed931d6f4de07173ef` |
+| `backend/attachments.py` | `7b912f2bee46f360c502952a1562b508fa7d97502483cd1319871cf9161bf261` |
+| `backend/attached_files.py` | `809e37672942aed3054f0ccce0c93740cf48664c0afdf2e7a6776a900a025dd2` |
+| `backend/hermes_client.py` | `644c94743a7b5ad729149b14ca42c38fcbb379eab1ec734135723f62ecd8f564` |
+| `backend/task_reminder_presentation.py` | `cac2b18d2ac05487889ea82fd296928f1ee765a5cbc823dac85c89aaff8e962f` |
+| `backend/native_catalog.py` | `7312c75e48e60a06cf307e0cf74d247e2a954acf394df9709c05cd21adedada4` |
+| `backend/orchestration.py` | `3c50de16b21d79315d2237693526c323808fe42c345c6e44af986642afdd37e3` |
+| `backend/runs.py` | `2813e67bb20528c7b9857570176caa63a3982af448c3bfd0063c86cfbf1f7f28` |
 | `requirements.lock` | `ae9402d803d936191d63d62c8d0f577df1303777d7fd9f03eca6191f41804e04` |
 
 Focused regressions must demonstrate RED before implementation and GREEN after
@@ -396,6 +400,6 @@ uploads, cleanup and pin races, exact ownership, idempotent upload/run retries,
 the assembled route-to-native payload, and bounded native history. Browser
 tests exercise real file inputs, cancel/remove/retry, image-only and
 text-plus-multiple-photo messages, accessibility status, reopened and expired
-attachments, and unsupported HEIC/HEIF guidance. Physical iPhone/iPad Safari
+attachments, and HEIC/HEIF pictures. Physical iPhone/iPad Safari
 camera/library behavior and a real configured-model vision response remain
 manual post-deployment checks and must not be claimed from mock tests.

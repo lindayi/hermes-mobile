@@ -338,8 +338,9 @@ class BackgroundDeliveryService:
 
     @staticmethod
     def _native_origin(user, run, anchor, db, native, structures, budget):
-        from .native_catalog import (_completed_turn, _first_turn_row, _ordinary_user,
+        from .native_catalog import (_completed_turn, _first_turn_row, _ordinary_user, matches_user,
                                      _native_rewrites, compression_ids, runtime_notice_ids)
+        from .runs import RunJournal
         sid = anchor['session_id']
         # Shared admission boundaries cannot identify which owned run persisted.
         if db.execute('''SELECT 1 FROM run_history_anchors a JOIN runs r ON r.id=a.run_id
@@ -357,6 +358,10 @@ class BackgroundDeliveryService:
         turn = db.execute('SELECT input,output FROM runs WHERE id=?', (run['id'],)).fetchone()
         if not isinstance(turn['output'], str):
             return None
+        sent = RunJournal.sent_files(db, [run['id']]).get(run['id'])
+        if sent:
+            budget.reserve([len(sent['block'].encode('utf-8'))])
+            turn = dict(turn, _sent=sent)
         # Steering needs no body. Tool events project only the three identity
         # spellings understood by _completed_turn, never arguments or summaries.
         if db.execute("SELECT 1 FROM events WHERE run_id=? AND name='steering' LIMIT 1",
@@ -451,7 +456,7 @@ class BackgroundDeliveryService:
             rows.append(row)
             if first is None:
                 first = _first_turn_row(iter([row]), processes)
-                if first is not None and (first['role'] != 'user' or first['content'] != turn['input']):
+                if first is not None and not matches_user(first, turn):
                     return None
         if _completed_turn(iter(rows), turn, tool_events, processes):
             return rewrites.get(first['id'], first['id'])

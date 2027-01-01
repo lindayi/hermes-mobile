@@ -64,8 +64,8 @@ test('compact photo picker uses the real file input and releases failed-send upl
  return route.fulfill({status:201,json:{id,status:'pending'}});
  });
  await page.route('**/hermes/app-api/runs',route=>route.fulfill({status:413,json:{detail:'Synthetic definite rejection'}}));
- const picker=page.getByRole('button',{name:'Add photos',exact:true});
- await inside(page,'[aria-label="Add photos"]:not(input)',0,844);
+ const picker=page.getByRole('button',{name:'Add photos or files',exact:true});
+ await inside(page,'[aria-label="Add photos or files"]:not(input)',0,844);
  const chooser=page.waitForEvent('filechooser');await picker.click();
  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
  await (await chooser).setFiles({name:'synthetic.png',mimeType:'image/png',buffer:bytes});
@@ -76,7 +76,7 @@ test('compact photo picker uses the real file input and releases failed-send upl
  const cancel=page.waitForEvent('filechooser');await picker.click();await (await cancel).setFiles([]);
  assert.equal(await page.locator('.photo-preview').count(),1,'cancel does not clear selection');
  await page.getByRole('button',{name:'Send message',exact:true}).click();
- await page.getByText(/Photo or message was not sent\. Your text and selected photos are retained/).waitFor();
+ await page.getByText(/Message was not sent\. Your text and attachments are retained/).waitFor();
  assert.deepEqual(uploaded,[bytes]);
  assert.equal(await page.locator('.photo-preview').count(),1);
  await mkdir(artifactURL(),{recursive:true});
@@ -99,7 +99,7 @@ test('ambiguous photo-send failure preserves the original request and selected I
   runs.push(route.request().postDataJSON());
   return route.fulfill({status:503,json:{detail:'Synthetic ambiguous outcome'}});
  });
- const picker=page.getByRole('button',{name:'Add photos',exact:true});
+ const picker=page.getByRole('button',{name:'Add photos or files',exact:true});
  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=','base64');
  const text=page.getByRole('textbox',{name:'Message Hermes',exact:true});
  await text.fill('Keep this exact request');
@@ -107,7 +107,7 @@ test('ambiguous photo-send failure preserves the original request and selected I
  await (await firstChooser).setFiles({name:'original.png',mimeType:'image/png',buffer:bytes});
  await page.getByRole('button',{name:'Send message',exact:true}).click();
  await page.getByText(/The send outcome is uncertain/).waitFor();
- assert.match(await page.locator('.photo-status').textContent(),/submitted photos are retained/);
+ assert.match(await page.locator('.photo-status').textContent(),/attachments are retained/);
  const firstPayload=runs[0];
  assert.equal(firstPayload.input,'Keep this exact request');
  assert.deepEqual(firstPayload.attachments,[id]);
@@ -116,7 +116,7 @@ test('ambiguous photo-send failure preserves the original request and selected I
  const secondChooser=page.waitForEvent('filechooser');await picker.click();
  await (await secondChooser).setFiles({name:'new.png',mimeType:'image/png',buffer:bytes});
  await page.getByRole('button',{name:'Send message',exact:true}).click();
- await page.getByText(/Retry the original text and photo selection unchanged/).waitFor();
+ await page.getByText(/Retry the original text and attachments unchanged/).waitFor();
  assert.equal(runs.length,1,'a changed selection cannot replay an uncertain attempt');
  await page.getByRole('button',{name:'Remove photo 2'}).click();
  await page.getByRole('button',{name:'Send message',exact:true}).click();
@@ -131,7 +131,7 @@ test('ambiguous photo-send failure preserves the original request and selected I
 });
 test('selected photo previews decode under the deployed Apache content security policy',{timeout:20000},async t=>{
  const page=await browserFixture(t,{csp:'apache'});
- const picker=page.getByRole('button',{name:'Add photos',exact:true});
+ const picker=page.getByRole('button',{name:'Add photos or files',exact:true});
  const chooser=page.waitForEvent('filechooser');await picker.click();
  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
  await (await chooser).setFiles({name:'apache-policy.png',mimeType:'image/png',buffer:bytes});
