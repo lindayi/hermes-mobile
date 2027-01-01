@@ -342,7 +342,7 @@ test('photo selection cannot be silently dropped by text-only steering',async t=
   click(doc,'Send message');
   for(let i=0;i<20&&!doc.querySelector('.composer [aria-label="Choose how to send"]');i++)await tick();
   const picker=doc.querySelector('.composer-bottom [aria-label="Add photos or files"]');
-  assert.equal(picker.disabled,true);
+  assert.equal(picker.disabled,false,'Queue takes them, Guide does not');
   const input=doc.querySelector('input[type=file]'),win=doc.defaultView;
   Object.defineProperty(input,'files',{value:[
     new win.File(['synthetic'],'late-photo.png',{type:'image/png'}),

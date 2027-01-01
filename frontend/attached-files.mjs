@@ -37,6 +37,46 @@ export async function heicPhoto(win,file) {
   finally{picture?.close?.();if(url)win.URL.revokeObjectURL(url);}
 }
 
+// What can be attached of the chosen files, and why the others cannot.
+export function usableFiles(files) {
+  const refused=[],usable=files.filter(file=>{
+    const why=isPhoto(file)?'':!file.size?'It is empty.':file.size>MAX_FILE_BYTES?'A file can be 25 MiB at most.':'';
+    if(why)refused.push(`${file.name} was not added. ${why}`);
+    return !why;
+  });
+  return {usable,refused:refused.join(' ')};
+}
+export const TOO_MANY='Choose no more than four photos and files for each message.';
+
+// Uploads what has no ID yet, one after the other. False once nobody wants them any more.
+export async function uploadAll(api,photos,{path,say,wanted}) {
+  for(const [index,photo] of photos.entries()){
+    if(photo.metadata)continue;
+    await photo.ready;if(!wanted())return false;
+    const kinds=new Set(photos.map(item=>item.kind));
+    say(`Uploading ${kinds.size>1?'attachment':photo.kind} ${index+1} of ${photos.length}…`);
+    const metadata=await api.request(path(photo.kind),{
+      method:'POST',rawBody:photo.file,headers:{'Idempotency-Key':photo.uploadKey,...(photo.kind==='file'?{'X-File-Name':headerName(photo.name)}:{})}});
+    if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('The upload response was invalid.');
+    photo.metadata=metadata;if(photo.kind==='file' && typeof metadata.name==='string')photo.name=metadata.name;
+    if(!wanted())return false;
+  }
+  return true;
+}
+
+// The chosen photos and files, each with a button that removes it.
+export function chosenFiles({h,button,icon},photos,{remove,locked=()=>false}) {
+  let pictures=0;
+  return photos.map(photo=>{
+    const file=photo.kind==='file',number=file?0:++pictures;
+    const control=button('Remove',event=>remove(photo,event.currentTarget),'quiet photo-remove',{'aria-label':file?`Remove ${photo.name}`:`Remove photo ${number}`});
+    control.disabled=locked(photo);control.dataset.locked=String(control.disabled);
+    if(file){control.replaceChildren(icon('close'));return fileChip({h,icon},photo,{remove:control});}
+    const preview=photo.previewUrl || photo.metadata?.url;
+    return h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${number}`}):h('span',{class:'caption'},'Photo selected'),control);
+  });
+}
+
 // One file: in the box with a remove button, in a message as a download, or by name only.
 export function fileChip({h,icon},{name,size,expired=false},{href='',remove=null}={}) {
   name=typeof name==='string' && name?name:'File';

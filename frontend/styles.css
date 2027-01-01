@@ -143,7 +143,10 @@
 .queue-list li{display:flex;align-items:center;min-height:45px;border-top:1px solid var(--border)}
 .queue-text{flex:1;min-width:0;padding:5px 0}.queue-text p{margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.queue-text .caption{font-size:11px;line-height:1.3}
 .queue-list button{flex:none;min-width:44px;height:44px;padding:0 6px;font-size:12px}
-.queue-editor .caption{margin:0}.queue-editor .form-actions{display:flex;justify-content:flex-end;gap:8px}
+.queue-list li:has(.queue-files){align-items:flex-start}.queue-files{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:2px 0}.queue-files img{flex:none;width:32px;height:32px;object-fit:cover;border:1px solid var(--border);border-radius:var(--r);background:var(--sand)}
+.queue-files .file-chip{min-height:32px;padding:2px 8px;gap:6px}.queue-files .file-chip>.ui-icon{width:16px;height:16px}.queue-files .file-text{display:flex;align-items:baseline;gap:6px;overflow:hidden}.queue-files .file-name{min-width:0;font-size:var(--s)}.queue-files .file-size{flex:none}
+.queue-editor .caption{margin:0}.queue-editor .caption:empty{display:none}.queue-editor .form-actions{flex:none;display:flex;justify-content:flex-end;gap:8px}.queue-editor .form-actions>:first-child{margin-right:auto}
+.queue-editor textarea{min-height:72px}.queue-editor .photo-tray{flex:0 1 auto;min-height:60px;margin:0;overflow:auto;overscroll-behavior:contain}.queue-editor .photo-tray[hidden]{display:none}
 @media(min-width:760px){.content.conversation{--reading-gutter:max(28px,calc((100% - 800px)/2));padding-bottom:16px}}
 .conversation-head{grid-area:auto;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));gap:4px;flex:none;min-width:0}
 .conversation-head button{width:44px;height:44px;padding:0;flex:none;font-size:var(--xl)}
