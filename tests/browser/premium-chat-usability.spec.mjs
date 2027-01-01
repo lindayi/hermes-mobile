@@ -162,6 +162,24 @@ test('finishing never folds steps under a reader or moves one who is elsewhere',
   }
 });
 
+test('a reader at the last steps keeps their line when earlier ones open above it, or a new one arrives',{timeout:60000},async t=>{
+  for(const change of ['finish','new step','finish near the end']){
+    const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+    await page.locator('.live-message').waitFor();
+    for(let i=0;i<12;i++)await emit('tool',{tool:'terminal',tool_call_id:String(i),status:'completed',summary:`terminal: job ${i}`,observed_at:201+i});
+    await emit('delta',{text:'Words that stream. '.repeat(60),observed_at:230});await page.waitForTimeout(100);await wheel(-150);
+    const watched=page.locator('.live-message .tool-preview').nth(11),seen=()=>watched.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.bottom>b.top && a.top<b.bottom;});
+    if(!await seen()){await watched.evaluate(node=>{const view=node.closest('.messages');view.scrollTop+=node.getBoundingClientRect().top-view.getBoundingClientRect().top-120;});await page.waitForTimeout(100);}
+    assert.equal(await seen(),true,'the reader is looking here');
+    if(change==='finish near the end'){await page.locator('.messages').evaluate(node=>{node.scrollTop=node.scrollHeight-node.clientHeight-125;});await page.waitForTimeout(100);}
+    const before=await watched.evaluate(topOf);
+    if(change!=='new step'){await emit('done',{status:'completed',output:'Done. '.repeat(300),updated_at:263});await page.locator('.turn-fold button').waitFor({state:'attached'});}
+    else await emit('tool',{tool:'terminal',tool_call_id:'next',status:'running',summary:'terminal: next job',observed_at:240});
+    await page.waitForTimeout(100);assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`${change}: moved ${await watched.evaluate(topOf)-before}`);
+    assert.deepEqual(errors,[]);await page.close();
+  }
+});
+
 test('a reader already in the answer keeps their line when the steps above fold',{timeout:60000},async t=>{
   const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
   await page.locator('.live-message').waitFor();await steps(emit,3);const text=Array.from({length:60},(_,i)=>`Line ${i} of the answer.`).join('\n\n');

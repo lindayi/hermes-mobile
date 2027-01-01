@@ -192,17 +192,26 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     for(const owner of [...trims.keys()])if(!trimmed.has(owner))untrim(owner);
     stick();
   }
-  // Holds the reader's place against the first thing on screen until released.
-  function hold() {
-    const view=messages.getBoundingClientRect(),anchor=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children]:[node]).find(node=>{
-      const box=node.getBoundingClientRect();return box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.turn-fold,.turn-kinds,.turn-failed,.steps-earlier');});
-    const top=anchor?.getBoundingClientRect().top;
-    return ()=>{if(anchor?.getClientRects().length)messages.scrollTop+=anchor.getBoundingClientRect().top-top;};
+  // Holds the reader's place until released, against the first thing on screen that
+  // still shows then. Steps can open or fold around it, so each step counts by itself.
+  // When a turn finishes, the steps on screen are what the reader follows, so they come first.
+  function hold(stepsFirst=false) {
+    const view=messages.getBoundingClientRect(),marks=[],parts=node=>node.matches('.live-message')?[...node.children].flatMap(parts):node.matches('.tool-activity')?[...node.querySelectorAll('.tool-preview')]:[node];
+    for(const node of [...messages.children].flatMap(parts)){
+      const box=node.getBoundingClientRect();
+      if(box.height && box.bottom>view.top && box.top<view.bottom && !node.matches('.message-author,.turn-fold,.turn-kinds,.turn-failed,.steps-earlier'))marks.push({node,top:box.top});
+    }
+    const rank=({node})=>node.matches('.tool-preview') || step(node)?0:1;
+    if(stepsFirst)marks.sort((a,b)=>rank(a)-rank(b));
+    return ()=>{
+      const mark=marks.find(({node})=>node.isConnected && node.getClientRects().length);
+      if(mark)messages.scrollTop+=mark.node.getBoundingClientRect().top-mark.top;
+    };
   }
   const resized=[win,win.visualViewport].filter(Boolean);
   for(const target of resized)target.addEventListener('resize',schedule);
   messages.addEventListener('scroll',schedule,{passive:true});
-  return {refresh,hold,
+  return {refresh,hold:()=>hold(true),
     // A new step of the running turn. It must not move a reader who is elsewhere.
     steps(article,following){const release=following?null:hold();trim({owner:article,nodes:[...article.children]});release?.();},
     // Turns that were open before stay open, also those that are drawn later.

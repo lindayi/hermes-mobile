@@ -4054,7 +4054,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(statusChanged)clarificationRevision++;
       const terminal=finalStates.has(current.status);
       // Finishing redraws the turn. A reader who is elsewhere keeps their place.
-      const release=terminal && !followTail()?composerAction.hold?.():null;
+      // The run line goes or comes below, which changes the height of the messages.
+      const atBottom=followTail(),release=terminal && !atBottom?composerAction.hold?.():null;
       if(terminal){
         const author=article.querySelector(':scope > .message-author'),prior=author.querySelector('time');
         const recorded=messageTime(current.updated_at);
@@ -4068,7 +4069,6 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           if(item.status==='pending')renderClarification(item);
       }
       composerAction.set(stopPending && !finalStates.has(currentStatus)?'stopping':currentStatus,stop);
-      const atBottom=followTail();
       connection?.run(current.status);
       if(current.status==='running')void approvalState?.reconcile();
       // Only a terminal output supersedes streamed text. Active snapshots may

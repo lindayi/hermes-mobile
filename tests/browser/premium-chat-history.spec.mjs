@@ -98,15 +98,15 @@ test('pictures that load late or fail above the reader move nothing',{timeout:60
 });
 
 test('a reopened chat is on screen at once and the update keeps the place, the draft and the open parts',{timeout:60000},async t=>{
-  const tool={id:900,role:'tool',name:'terminal',content:'output line',status:'completed',timestamp:1091},rows=chat(150);rows.splice(-7,0,tool);
+  const tool={id:900,role:'tool',kind:'context_compression',name:'Context compression',content:'A saved summary',status:'completed',timestamp:1091},rows=chat(150);rows.splice(-7,0,tool);
   const h=await phone(t,{rows}),{page,state,errors,open,leave,wheel,scroll,box,top}=h;
   const pause=()=>{let release;state.hold=new Promise(resolve=>{release=resolve;});return ()=>{state.hold=null;release();};};
   await leave();let release=pause();await open();const saved=page.locator('.saved-view');
   assert.equal(await saved.count(),1);assert.ok((await scroll()).left<=1);assert.equal(await page.getByText('Message number 150').isVisible(),true);
-  await wheel(-900);await box.fill('A draft');await box.focus();await page.locator('.turn-fold button').first().evaluate(node=>node.click());const place=await top('Message number 144');assert.ok((await scroll()).left>500);
+  await wheel(-900);await box.fill('A draft');await box.focus();await page.locator('.process-history').evaluate(node=>{node.open=true;});const place=await top('Message number 144');assert.ok((await scroll()).left>500);
   state.rows=[...rows,...chat(6,151)];release();await saved.waitFor({state:'detached'});await page.waitForTimeout(150);
   assert.ok(Math.abs(await top('Message number 144')-place)<=1,`moved ${await top('Message number 144')-place}`);
-  assert.equal(await page.locator('.message').count(),99,'the newest hundred rows, one of them a tool');assert.equal(await page.locator('.turn-fold button').first().getAttribute('aria-expanded'),'true','what the reader opened stays open');assert.equal(await box.inputValue(),'A draft');assert.equal(await box.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await page.locator('.message').count(),99,'the newest hundred rows, one of them a tool');assert.equal(await page.locator('.process-history').getAttribute('open'),'','what the reader opened stays open');assert.equal(await box.inputValue(),'A draft');assert.equal(await box.evaluate(node=>node===document.activeElement),true);
   // The reader had an older page on screen, and that page is not in the first reply.
   await wheel(-90000);await page.getByText('Message number 3',{exact:false}).first().waitFor({state:'attached'});
   await leave();release=pause();await open();await wheel(-90000);const old=await page.locator('.saved-view .message').first().evaluate(node=>({text:node.querySelector('.markdown').textContent,top:node.getBoundingClientRect().top}));
