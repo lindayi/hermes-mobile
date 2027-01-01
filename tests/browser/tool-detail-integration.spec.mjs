@@ -60,23 +60,20 @@ with tempfile.TemporaryDirectory() as d:
   await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);await page.getByRole('button',{name:session.title,exact:true}).click();
   await page.locator('.live-message .tool-preview[data-status=success]').waitFor({state:'attached'});
   assert.equal(await page.locator('.live-message .tool-preview').count(),1,'completion updates existing entry');
-  const summaries=await page.locator('.tool-preview').filter({has:page.locator('.tool-name',{hasText:'terminal'})}).locator('.tool-summary').allTextContents();assert.equal(summaries.length,2);for(const summary of summaries)assert.match(summary,/pytest tests\/test_auth\.py -q/,'actual saved/live backend preview preserves useful command');
-  const reads=page.locator('.tool-preview').filter({has:page.locator('.tool-name',{hasText:'read_file'})});
+  const summaries=await page.locator('.tool-preview[data-tool=terminal]').locator('.tool-summary').allTextContents();assert.equal(summaries.length,2);for(const summary of summaries)assert.match(summary,/pytest tests\/test_auth\.py -q/,'actual saved/live backend preview preserves useful command');
+  const reads=page.locator('.tool-preview[data-tool=read_file]');
   assert.match((await reads.allTextContents()).join(' '),/Project uses SQLite for durable run storage/,'saved result is useful when arguments were not recorded');
   assert.match((await reads.allTextContents()).join(' '),/guide\.md.*offset 20.*limit 5/,'actual catalogue preserves rich read range');
   const live=page.locator('.live-message .tool-activity');
-  assert.match(await live.locator('.activity-preview').textContent(),/^terminal: .*pytest tests\/test_auth\.py -q.*1\.25s/,'collapsed preview includes identity, same useful context and recorded duration');
-  assert.match(await live.locator('.tool-status-label').textContent(),/Succeeded.*1\.25s/);
-  assert.equal(await page.locator('.tool-activity[open]').count(),0,'folded by default');
-  for(const card of await page.locator('.tool-activity:not([hidden])').all())await card.locator(':scope > summary').click();
-  for(const preview of await page.locator('.tool-summary').all())assert.equal(await preview.isVisible(),true);
+  assert.match(await live.locator('.tool-line').textContent(),/^Ran .*pytest tests\/test_auth\.py -q$/,'the live step has the same useful words');
+ for(const name of ['.turn-fold button','.turn-kinds button','.steps-earlier'])for(const button of await page.locator(`${name}:visible`).all())if(await button.getAttribute('aria-expanded')!=='true' && await button.textContent()!=='Hide the steps')await button.click();
+ for(const preview of await page.locator('.tool-summary').all())assert.equal(await preview.isVisible(),true);
   assert.doesNotMatch(await page.locator('body').innerText(),/PRIVATE_REASONING|PRIVATE_API|Provider.*unknown|context.*unavailable/i);
   for(const width of [320,390,844]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);}
   await page.setViewportSize({width:390,height:844});await mkdir(artifactURL(),{recursive:true});await page.screenshot({path:fileURLToPath(artifactURL('tool-details-mobile.png'))});
   if(process.env.HERMES_LAYOUT_PROOF_DIR){
    await mkdir(process.env.HERMES_LAYOUT_PROOF_DIR,{recursive:true,mode:0o700});
    await copyFile(fileURLToPath(artifactURL('tool-details-mobile.png')),process.env.HERMES_LAYOUT_PROOF_DIR+'/tool-details-mobile.png');
-   for(const card of await page.locator('.tool-activity:not([hidden])').all())await card.locator(':scope > summary').click();
    await page.screenshot({path:process.env.HERMES_LAYOUT_PROOF_DIR+'/tool-details-folded-mobile.png'});
   }
   assert.equal(withoutValidatedPresence(requests).some(r=>r.method==='POST'),false);assert.deepEqual(errors,[]);

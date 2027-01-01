@@ -97,9 +97,9 @@ test('generated first refresh resolves every retained tail boundary in both rece
    await h.refresh();await page.locator('[data-background-id="bg125"]').waitFor({state:'attached'});
    assert.deepEqual(await order(),['PUBLIC A','bg115','PUBLIC B','bg125','FINAL F'],`first refresh: ${mode}, ${times}`);
    assert.deepEqual(await page.evaluate(()=>[savedFinal===document.querySelector('.message-body,.assistant-message:not(.live-message)'),savedFinalText.isConnected,getSelection().toString()]),[true,true,'FINAL F']);
-   await page.evaluate(()=>{window.savedProgress=document.querySelector('.activity-summary');savedProgress.open=false;window.savedReceipt=document.querySelector('[data-background-id="bg115"]');savedReceipt.open=true;});
+   await page.evaluate(()=>{window.savedProgress=document.querySelector('.activity-summary');window.savedReceipt=document.querySelector('[data-background-id="bg115"]');savedReceipt.open=true;});
    await h.refresh();assert.deepEqual(await order(),['PUBLIC A','bg115','PUBLIC B','bg125','FINAL F']);
-   assert.deepEqual(await page.evaluate(()=>[savedProgress===document.querySelector('.activity-summary'),savedProgress.open,savedReceipt===document.querySelector('[data-background-id="bg115"]'),savedReceipt.open]),[true,false,true,true]);
+   assert.deepEqual(await page.evaluate(()=>[savedProgress===document.querySelector('.activity-summary'),savedReceipt===document.querySelector('[data-background-id="bg115"]'),savedReceipt.open]),[true,true,true]);
    assert.doesNotMatch(await page.locator('.messages').textContent(),/DRAFT C/);
   }
   assert.deepEqual(h.errors,[]);assert.deepEqual(withoutValidatedPresence(state.calls).filter(c=>c.method!=='GET'),[]);
@@ -116,7 +116,7 @@ test('generated consecutive SSE deltas retain selected streaming text through la
   const deltas=[{id:11,name:'delta',observed_at:110,data:{text:'SELECTED EARLIER '}},{id:12,name:'delta',observed_at:120,data:{text:'LATER'}}];
   for(const event of deltas)state.emit(event.name,{...event.data,observed_at:event.observed_at},event.id);
   await page.waitForFunction(()=>document.querySelector('.live-message .message-body')?.textContent==='SELECTED EARLIER LATER');
-  assert.equal(await page.locator('.activity-summary').count(),10,'no card per streaming token');
+  assert.equal(await page.locator('.activity-summary').count(),10,'no note per streaming token');
   const top=await page.evaluate(()=>{const body=document.querySelector('.live-message .message-body');window.selectedStreamText=body.firstChild;getSelection().setBaseAndExtent(selectedStreamText,0,selectedStreamText,8);const m=document.querySelector('.messages');m.scrollTop=m.scrollHeight;return getSelection().getRangeAt(0).getBoundingClientRect().top;});
   state.items=[{...receipt('delta-boundary'),origin_run_id:'r1',origin_session_id:'s1',event_at:115}];await h.refresh();const card=page.locator('[data-background-id="delta-boundary"]');await card.waitFor({state:'attached'});
   assert.equal(await page.evaluate(()=>getSelection().toString()),'SELECTED','polling must preserve selection in the original streamed text');
@@ -125,10 +125,10 @@ test('generated consecutive SSE deltas retain selected streaming text through la
   assert.deepEqual(await card.evaluate(el=>[el.previousElementSibling.querySelector('.markdown').textContent,el.nextElementSibling.querySelector('.markdown').textContent]),['SELECTED EARLIER ','LATER']);
   await h.refresh();assert.equal(await page.evaluate(()=>getSelection().toString()),'SELECTED');
   state.emit('tool',{name:'last_tool',tool_call_id:'t',status:'running',observed_at:130},13);
-  await page.locator('.tool-name').filter({hasText:'last_tool'}).waitFor({state:'attached'});
+  await page.locator('.tool-preview[data-tool=last_tool]').waitFor({state:'attached'});
   state.snapshot.tool_replay={run_id:'r1',cursor:13,events:[...prior,...deltas,{id:13,name:'tool',observed_at:130,data:{name:'last_tool',tool_call_id:'t',status:'running'}}]};
   await page.reload();await h.open();await card.waitFor({state:'attached'});
-  assert.deepEqual(await card.evaluate(el=>[el.previousElementSibling.querySelector('.markdown').textContent,el.nextElementSibling.querySelector('.markdown').textContent,el.nextElementSibling.nextElementSibling.querySelector('.tool-name').textContent]),['SELECTED EARLIER ','LATER','last_tool']);
+  assert.deepEqual(await card.evaluate(el=>[el.previousElementSibling.querySelector('.markdown').textContent,el.nextElementSibling.querySelector('.markdown').textContent,el.nextElementSibling.nextElementSibling.querySelector('.tool-preview').dataset.tool]),['SELECTED EARLIER ','LATER','last_tool']);
   assert.equal(await page.locator('.activity-summary').count(),12);
   assert.deepEqual(h.errors,[]);assert.deepEqual(withoutValidatedPresence(state.calls).filter(c=>c.method!=='GET'),[]);
  }finally{await h.close();}
@@ -177,7 +177,7 @@ test('generated live background chronology preserves nested reader anchors and s
    await page.evaluate(()=>{window.liveReader=document.querySelectorAll('.live-message .activity-summary')[8];const m=document.querySelector('.messages');m.scrollTop+=liveReader.getBoundingClientRect().top-m.getBoundingClientRect().top+13;window.savedLive=document.querySelector('.live-message');window.savedGroup=savedLive.querySelector('.tool-activity');});
    const top=await page.evaluate(()=>liveReader.getBoundingClientRect().top);
    state.items=[{...receipt('within-live'),origin_run_id:'r1',origin_session_id:'s1',event_at:115}];await h.refresh();const card=page.locator('[data-background-id="within-live"]');await card.waitFor({state:'attached'});
-   assert.deepEqual(await card.evaluate(el=>[el.parentElement===savedLive,el.previousElementSibling===savedGroup,el.nextElementSibling.querySelector('.tool-name').textContent]),[true,true,'second_tool']);
+   assert.deepEqual(await card.evaluate(el=>[el.parentElement===savedLive,el.previousElementSibling===savedGroup,el.nextElementSibling.querySelector('.tool-preview').dataset.tool]),[true,true,'second_tool']);
    const after=await page.evaluate(()=>({top:liveReader.getBoundingClientRect().top,scroll:document.querySelector('.messages').scrollTop,viewport:document.querySelector('.messages').getBoundingClientRect().top}));
    assert.ok(Math.abs(after.top-top)<1,`nested live reader anchor survives a late group split: ${JSON.stringify({before:top,...after})}`);
    await card.evaluate(el=>{window.savedReport=el;el.open=true;const text=el.querySelector('.markdown strong').firstChild;getSelection().setBaseAndExtent(text,0,text,text.length);});

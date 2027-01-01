@@ -23,7 +23,7 @@ export function openTurns(view) {
   });
 }
 
-export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=null) {
+export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=null,icon=null) {
   const doc=messages.ownerDocument,win=doc.defaultView,folds=new Map(),failures=new Map(),runs=new WeakMap(),trims=new Map();
   let frame=0,disposed=false,wanted=[];
   // Each turn is opened once. After that the reader decides.
@@ -100,9 +100,9 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
   };
   const schedule=()=>{if(!disposed && !frame && [...folds.values()].some(fold=>fold.open))frame=win.requestAnimationFrame?.(stick) || 0;};
   function create(turn) {
-    const name=doc.createElement('span'),button=doc.createElement('button'),bar=doc.createElement('div'),kinds=doc.createElement('div'),words=doc.createElement('p'),each=doc.createElement('button'),fold={bar,button,name,kinds,words,each,steps:[],open:false,every:false,shown:false};
+    const name=doc.createElement('span'),button=doc.createElement('button'),bar=doc.createElement('div'),kinds=doc.createElement('div'),words=doc.createElement('ul'),each=doc.createElement('button'),fold={bar,button,name,kinds,words,each,steps:[],open:false,every:false,shown:false};
     kinds.className='turn-kinds';kinds.hidden=true;each.type='button';kinds.append(words,each);
-    button.type='button';button.append(disclosure(),name);bar.className='turn-fold';bar.append(button);
+    button.type='button';button.append(name,disclosure());bar.className='turn-fold';bar.append(button);
     const press=(from,change)=>from.addEventListener('click',()=>{
       if(!current())return;
       const top=from.getBoundingClientRect().top;change();show(fold);stick();
@@ -132,7 +132,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     let part=trims.get(owner);
     if(!part){
       const button=doc.createElement('button'),name=doc.createElement('span');
-      button.type='button';button.className='steps-earlier';button.append(disclosure(),name);
+      button.type='button';button.className='steps-earlier';button.append(name,disclosure());
       part={button,name,open:false};trims.set(owner,part);
       button.addEventListener('click',()=>{
         if(!current())return;
@@ -149,9 +149,9 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     for(const {owner,run,nodes,live} of found){
       if(run.status!=='failed')continue;
       failed.add(owner);
-      let line=failures.get(owner);if(!line){line=doc.createElement('div');line.className='turn-failed';line.append(doc.createElement('p'));failures.set(owner,line);}
-      const reason=typeof run.error==='string'?run.error.trim():'',words=reason?`This request failed. ${reason}`:'This request failed.';
-      if(line.firstChild.textContent!==words)line.firstChild.textContent=words;
+      let line=failures.get(owner);if(!line){line=doc.createElement('div');line.className='turn-failed';line.append(doc.createElement('p'));line.firstChild.append(doc.createElement('strong'),doc.createElement('span'));line.querySelector('strong').textContent='This request failed.';failures.set(owner,line);}
+      const reason=typeof run.error==='string'?run.error.trim():'',words=line.querySelector('span');
+      if(words.textContent.trim()!==reason)words.textContent=reason && ` ${reason}`;
       if(tryAgain && run.input?.trim() && !line.querySelector('button')){
         const again=doc.createElement('button');again.type='button';again.className='secondary';again.textContent='Try again';
         again.addEventListener('click',()=>{if(current())tryAgain(run.input);});line.append(again);
@@ -175,8 +175,15 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
       if(!turn.live && !fold.bar.isConnected)done.steps[0].before(fold.bar,fold.kinds);
       clear(fold.steps.filter(node=>!done.steps.includes(node)));fold.steps=done.steps;
       const next=label(turn,done);if(fold.name.textContent!==next)fold.name.textContent=next;
-      const kinds=stepKinds(rowsOf(done.steps).map(row=>({name:row.dataset.tool || '',status:row.dataset.status}))).join(' · ');
-      if(fold.words.textContent!==kinds)fold.words.textContent=kinds;
+      const kinds=stepKinds(rowsOf(done.steps).map(row=>({name:row.dataset.tool || '',status:row.dataset.status})));
+      if(fold.counts!==kinds.join()){
+        fold.counts=kinds.join();
+        fold.words.replaceChildren(...kinds.map(text=>{
+          const line=doc.createElement('li'),words=doc.createElement('span');words.textContent=text;
+          if(icon)line.append(icon(text.includes('did not work')?'skip':'check'));
+          line.append(words);return line;
+        }));
+      }
       show(fold);
     }
     for(const [owner,fold] of folds)if(!kept.has(owner)){

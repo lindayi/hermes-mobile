@@ -173,7 +173,7 @@ results, approvals and the reading place keep their rules.
    count for each kind of step, then "Show each step" opens one plain list with the
    notes in order. No part of it scrolls by itself.
 6. A failed turn folds its steps in the same way. "This request failed" and the reason
-   stay outside, in red. Try again puts the request in the message box and never sends.
+   stay outside, and only the first part is red. Try again puts the request in the message box and never sends.
    It does not replace text that is already there.
 7. Live and reopened turns look the same. Steps and notes that arrive do not move a
    reader who scrolled up.

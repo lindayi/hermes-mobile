@@ -119,8 +119,8 @@
 .content.conversation>.composer{flex:none}
 /* One line stands for a finished turn's steps. It sticks only while they are open and on screen. */
 .turn-fold{background:var(--bg);margin:0 0 8px}
-.turn-fold>button{display:flex;align-items:center;gap:7px;width:100%;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--s);text-align:left}
-.turn-fold>button[aria-expanded=true] .disclosure-icon{transform:rotate(90deg)}
+.turn-fold>button{display:flex;align-items:center;gap:4px;width:100%;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--m);font-weight:400;text-align:left}
+.turn-fold>button[aria-expanded=true] .disclosure-icon{transform:rotate(180deg)}
 .turn-fold[data-stuck]{position:sticky;top:0;z-index:2;background:none;pointer-events:none}
 .turn-fold[data-stuck]>button{width:auto;max-width:46%;padding:0 12px 0 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:auto;border:1px solid var(--border);border-radius:var(--round);background:var(--surface);box-shadow:0 2px 10px #0003}
 [data-step-open],[data-step-open]>summary{scroll-margin-top:44px}
@@ -361,10 +361,10 @@ button{font-size:var(--m)}
 .tool-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
 .tool-summary{font-style:normal;color:var(--text)}
 .activity-summary{margin:12px 0;color:var(--text)}.activity-summary .markdown{font-size:var(--m)}.activity-summary .markdown>:first-child{margin-top:0}.activity-summary .markdown>:last-child{margin-bottom:0}
-.steps-earlier,.turn-kinds>button{display:flex;align-items:center;gap:7px;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--m);font-weight:400;text-align:left}
-.steps-earlier[aria-expanded=true] .disclosure-icon{transform:rotate(90deg)}
-.turn-kinds{margin:0 0 8px;font-size:var(--m);color:var(--muted)}.turn-kinds>p{margin:0}.turn-kinds>button{color:var(--text);text-decoration:underline;text-underline-offset:3px}
-.turn-failed{display:grid;gap:12px;justify-items:start;margin:8px 0 12px;font-size:var(--m);overflow-wrap:anywhere}.turn-failed>p{margin:0;color:var(--danger);font-weight:600}
+.steps-earlier,.turn-kinds>button{display:flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--m);font-weight:400;text-align:left}
+.steps-earlier[aria-expanded=true] .disclosure-icon{transform:rotate(180deg)}
+.turn-kinds{margin:0 0 8px;font-size:var(--m);color:var(--muted)}.turn-kinds>ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}.turn-kinds li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;line-height:1.4}.turn-kinds li .ui-icon{width:16px;height:1.4em}.turn-kinds>button{font-weight:600}
+.turn-failed{display:grid;gap:12px;justify-items:start;margin:8px 0 12px;font-size:var(--m);overflow-wrap:anywhere}.turn-failed>p{margin:0}.turn-failed strong{color:var(--danger);font-weight:600}
 /* What runs now stays above the message box while the messages scroll. */
 .run-line{flex:none;display:flex;align-items:center;gap:8px;min-height:44px;margin:0 max(var(--reading-gutter),env(safe-area-inset-right)) 6px max(var(--reading-gutter),env(safe-area-inset-left));font-size:var(--m);color:var(--muted)}
 .run-line[hidden],.run-line>[hidden]{display:none}.run-step{flex:0 1 auto;min-width:0;color:var(--text);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.run-time{flex:none;font-variant-numeric:tabular-nums}

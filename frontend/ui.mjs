@@ -1378,9 +1378,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100
       && !win.getSelection()?.toString() && (!initialRestorePending || !initialScrollAway);
     stopDisclosureReachability=observeDisclosureReachability(messages,current);
-    const folds=observeTurnFolds(messages,disclosure,current,input=>{
+    const folds=observeTurnFolds(messages,()=>h('span',{'aria-hidden':'true',class:'disclosure-icon'},icon('chevron')),current,input=>{
       if(restoreText(input,true))textarea.focus();else inform('The message box already has text. Clear it first, then press Try again.');
-    });
+    },icon);
     const resultIds=new Set(),saved=trackSaved(messages);
     let reflowBackground=()=>({changed:false,tail:false});
     const reminderIds=new Set();

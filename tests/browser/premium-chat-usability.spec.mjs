@@ -132,11 +132,11 @@ test('a finished turn folds into one line that opens, stays reachable and closes
   await emit('done',{status:'completed',output:'The **answer** is ready.',updated_at:263});
   const line=page.getByRole('button',{name:/^Worked for 1m 3s/});await line.waitFor();await page.waitForTimeout(100);
   assert.equal(await line.getAttribute('aria-expanded'),'false');assert.ok((await line.boundingBox()).height>=44);
-  assert.equal(await page.locator('.live-message .activity-summary:visible,.live-message .tool-activity:visible,.live-activity-heading:visible').count(),0);
+  assert.equal(await page.locator('.live-message .activity-summary:visible,.live-message .tool-activity:visible,.run-line:visible').count(),0);
   const order=await page.evaluate(()=>['.turn-fold button','.live-message .message-body'].map(selector=>document.querySelector(selector).getBoundingClientRect().top));
   assert.ok(order[0]<order[1]);assert.ok((await scroll()).left<=1,'a reader at the bottom sees the answer');await proof('fold.png');
   const before=await line.evaluate(topOf);await line.click();assert.equal(await line.getAttribute('aria-expanded'),'true');
-  assert.equal(Math.round(await line.evaluate(topOf)),Math.round(before),'the line stays under the finger');assert.equal(await page.locator('.live-message .activity-summary:visible').count(),6);
+  assert.equal(Math.round(await line.evaluate(topOf)),Math.round(before),'the line stays under the finger');const each=page.locator('.turn-kinds button');await each.click();assert.equal(await page.locator('.live-message .activity-summary:visible').count(),6);
   await proof('fold-open.png');await wheel(700);
   const view=await page.locator('.messages').evaluate(topOf);assert.ok(Math.abs(await line.evaluate(topOf)-view)<=1,'the open line stays reachable among its steps');
   assert.equal(await line.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));}),true);assert.equal(await page.locator('.jump-latest').getAttribute('aria-label'),'Jump to latest','opened steps are not new messages');await proof('fold-stuck.png');
@@ -149,10 +149,10 @@ test('finishing never folds steps under a reader or moves one who is elsewhere',
   for(const place of ['steps','above']){
     const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
     await page.locator('.live-message').waitFor();await steps(emit);await page.waitForTimeout(100);
-    await wheel(place==='steps'?-400:-3000);
+    await wheel(place==='steps'?-150:-3000);
     // Which earlier message is in view depends on how tall the ones around it are.
     const seen=await page.locator('.user-message').evaluateAll(nodes=>nodes.findIndex(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.top>=b.top && a.bottom<=b.bottom;}));
-    const watched=place==='steps'?page.locator('.live-message .activity-summary').nth(3):page.locator('.user-message').nth(seen);
+    const watched=place==='steps'?page.locator('.live-message .activity-summary').last():page.locator('.user-message').nth(seen);
     if(place==='above')assert.ok(seen>=0,'an earlier message is in view');
     assert.equal(await watched.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.bottom>b.top && a.top<b.bottom;}),true,'the reader is looking here');
     const before=await watched.evaluate(topOf);await emit('done',{status:'completed',output:'Done. '.repeat(200),updated_at:263});

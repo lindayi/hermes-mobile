@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 const {chromium}=createRequire('/usr/local/lib/hermes-agent/package.json')('playwright');
 const dir=process.env.HERMES_FRONTEND_DIR?process.env.HERMES_FRONTEND_DIR.replace(/\/$/,'')+'/':fileURLToPath(new URL('../../frontend/',import.meta.url));
-test('compact controls fit 320/390 light/dark and Stop is separate in the Activity header',{timeout:60000},async()=>{
+test('compact controls fit 320/390 light/dark and Stop is separate on the run line',{timeout:60000},async()=>{
  const server=createServer(async(req,res)=>{try{const rel=new URL(req.url,'http://fixture').pathname.replace(/^\/hermes\//,'')||'index.html';if(rel.includes('..'))throw Error();const data=await readFile(dir+rel);res.writeHead(200,{'Content-Type':({html:'text/html',mjs:'text/javascript',js:'text/javascript',css:'text/css',svg:'image/svg+xml'})[rel.split('.').pop()]||'application/octet-stream'});res.end(data);}catch{res.writeHead(404).end();}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const browser=await chromium.launch({executablePath:process.env.HERMES_BROWSER||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
@@ -36,7 +36,7 @@ test('compact controls fit 320/390 light/dark and Stop is separate in the Activi
   await fit();await shot('inbox');
   await page.getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:'Compact control fixture',exact:true}).click();const send=page.getByRole('button',{name:'Send message',exact:true});await send.waitFor();
   // The empty box is one row, so compare positions with text in it.
-  const input=page.getByRole('textbox',{name:'Message Hermes'});await input.fill('Fixture submission');const before=await send.boundingBox();await send.click();const stop=page.getByRole('button',{name:'Stop run',exact:true});await stop.waitFor();const after=await stop.boundingBox();assert.ok(after.y+after.height<before.y,'Stop is separate from model/send footer');assert.equal(await page.locator('.live-activity-heading [aria-label="Stop run"]').count(),1);assert.equal(await stop.textContent(),'Stop');
+  const input=page.getByRole('textbox',{name:'Message Hermes'});await input.fill('Fixture submission');const before=await send.boundingBox();await send.click();const stop=page.getByRole('button',{name:'Stop run',exact:true});await stop.waitFor();const after=await stop.boundingBox();assert.ok(after.y+after.height<before.y,'Stop is separate from model/send footer');assert.equal(await page.locator('.run-line [aria-label="Stop run"]').count(),1);assert.equal(await stop.textContent(),'Stop');
   await input.fill('Unsent next draft');await fit();await shot('stop');await stop.click();await page.waitForFunction(()=>document.querySelector('[aria-label="Stop run"]')?.disabled);assert.equal(await input.inputValue(),'Unsent next draft');const operations=withoutValidatedPresence(posts);assert.deepEqual(operations.map(x=>x.p),['/runs','/runs/r/stop']);assert.deepEqual(operations[1].body,{});
   await page.evaluate(()=>window.fixtureStreams[0].emit('done',{status:'cancelled'}));await send.waitFor();assert.equal(await send.isEnabled(),true);assert.equal(await stop.count(),0);assert.equal(await input.inputValue(),'Unsent next draft');assert.deepEqual(await send.boundingBox(),before);assert.deepEqual(errors,[]);await page.close();
  }}finally{await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}

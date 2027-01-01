@@ -82,7 +82,7 @@ test('a finished turn opens to its kinds of steps, then to each step, live and r
     const h=await open(saved?{items,run:null}:running());try{
       if(!saved){await h.emit('delta',{text:'A note',observed_at:101});await h.emit('tool',step(2,'patch: a.css'));await h.emit('tool',step(4,'terminal: ls'));await h.emit('done',{status:'completed',output:'The answer',updated_at:163});}
       assert.deepEqual(h.rows(),[]);h.press('Worked for 1m 3s · 2 steps');
-      assert.deepEqual(h.rows(),[]);assert.match(words(h.doc.querySelector('.turn-kinds:not([hidden])')),/Ran 1 command · Changed 1 file/);
+      assert.deepEqual(h.rows(),[]);assert.match(words(h.doc.querySelector('.turn-kinds:not([hidden])')),/Ran 1 command ?Changed 1 file/);
       h.press('Show each step');assert.deepEqual(h.rows(),['Edited a.css','Ran ls']);assert.match(words(h.messages),/A note/);
       h.press('Hide the steps');assert.deepEqual(h.rows(),[]);
     }finally{h.end();}
