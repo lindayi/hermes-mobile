@@ -772,6 +772,14 @@ class AttachmentStore:
             metadata_expires_at=? WHERE id=? AND state='queued' ''',
             [(time.time() + LINKED_RETENTION, attachment_id) for attachment_id in attachment_ids])
 
+    @classmethod
+    def requeue(cls, db, run_id, item_id):
+        """Hermes started nothing, so this message waits again, with all that its run had."""
+        ids = cls.run_attachment_ids(db, run_id) if cls.has_queue(db) else []
+        for attachment_id in ids:
+            db.execute("UPDATE attachments SET state='queued',queue_item=?,run_id=NULL WHERE id=?", (item_id, attachment_id))
+        return ids
+
     @staticmethod
     def waiting(db, item_ids):
         """What the list of messages shows about their attachments, in one read."""

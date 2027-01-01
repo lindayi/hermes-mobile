@@ -36,6 +36,15 @@ PAUSED = {
     'deleting': 'Paused because this chat is being deleted.',
     'kept': 'Paused because deleting this chat was tried and refused.',
 }
+# Why an item with attachments cannot go. Its stored pause is 'refused', because older code
+# fails on a code that it does not know. The exact reason is beside the item.
+WHY_REFUSED = {
+    'attachments_off': 'Paused because photos and files are turned off. Remove them from the next message, or resume when they are on again.',
+    'no_photos': 'Paused because Hermes cannot take photos now. Remove them from the next message, or resume when it can.',
+    'attachment_gone': 'Paused because an attachment of the next message is no longer available. Edit or remove that message.',
+    'too_large': 'Paused because the next message is too large with its photos. Edit or remove that message.',
+    'older_app': 'Paused because an older version of this app cannot send attachments. Resume sends the message.',
+}
 NOT_FIRST = 'Paused for a message that is no longer first. Resume starts the first one.'
 WAITING = {
     'capacity': 'Waiting because 4 chats are already running.',
@@ -278,9 +287,13 @@ class MessageQueue:
         look = self._look(c, queue)
         code = look['hold'] or (look['blocked'] if look['blocked'] in ('stopping', 'unresolved') else None)
         if code:
-            moved = code in ITEM_HOLDS and items[0]['id'] != look['hold_ref']
-            view['paused'] = dict(code=code, reason=NOT_FIRST if moved else PAUSED[code],
-                                  item_id=look['hold_ref'] if code in ITEM_HOLDS else None)
+            held = look['hold_ref'] if code in ITEM_HOLDS else None
+            own = next((row for row in rows if row['id'] == held and row['attachments']), None)
+            if code == 'refused' and own is not None:
+                why = own['reason'] or 'older_app'  # This code always stores one with its pause.
+                code = why if why in WHY_REFUSED else code
+            view['paused'] = dict(code=code, item_id=held, reason=(
+                NOT_FIRST if held and items[0]['id'] != held else WHY_REFUSED.get(code) or PAUSED[code]))
         elif look['blocked'] is None and (code := self._waiting.get(queue['id'])):  # The worker can remove it any time.
             view['waiting'] = dict(code=code, reason=WAITING[code])
         return view
@@ -519,9 +532,11 @@ class MessageQueue:
                 self._waiting[queue['id']] = delay
                 return None
             c.execute("UPDATE message_queue_items SET state='sending',updated_at=? WHERE id=?", (time.time(), chosen['id']))
+            c.execute('UPDATE message_queue_contents SET reason=NULL WHERE item_id=?', (chosen['id'],))
             self._touch(c, queue['id'])
             self._sending.add(chosen['id'])
-            return dict(id=chosen['id'], queue_id=queue['id'], session_id=chosen['session_id'], input=chosen['input'],
+            return dict(id=chosen['id'], queue_id=queue['id'], session_id=chosen['session_id'],
+                        input=_text(chosen), attachments=_attachments(chosen),
                         selection=_loads(chosen['selection']), default_model=_loads(chosen['default_model']),
                         run_key=self._key(chosen['id']))
 
@@ -560,10 +575,14 @@ class MessageQueue:
     @staticmethod
     def mark_sent(c, item_id, run_id):
         """Caller holds the writer lock that also inserts, or has just found, the run."""
+        own = c.execute('SELECT attachments FROM message_queue_contents WHERE item_id=?', (item_id,)).fetchone()
+        if own and _loads(own['attachments']) != AttachmentStore.run_attachment_ids(c, run_id):
+            return False    # Never without its attachments.
         row = c.execute("""UPDATE message_queue_items SET state='sent',input='',run_id=?,updated_at=?
             WHERE id=? AND state='sending' RETURNING queue_id""", (run_id, time.time(), item_id)).fetchone()
         if row is None:
             return False
+        MessageQueue._forget(c, [item_id])
         MessageQueue._touch(c, row['queue_id'])
         return True
 
@@ -576,7 +595,7 @@ class MessageQueue:
     def sent(self, item):
         self._waiting.pop(item['queue_id'], None)
 
-    def put_back(self, item, *, waiting=None, hold=None):
+    def put_back(self, item, *, waiting=None, hold=None, reason=None):
         """Nothing was admitted: keep the item, then wait or pause with a reason."""
         with closing(self.journal.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
@@ -585,13 +604,13 @@ class MessageQueue:
                 return
             self._touch(c, item['queue_id'])
             if hold:
-                self._pause(c, item['queue_id'], item['id'], hold)
+                self._pause(c, item['queue_id'], item['id'], hold, reason)
         if waiting:
             self._waiting[item['queue_id']] = waiting
         else:
             self._waiting.pop(item['queue_id'], None)
 
-    def _pause(self, c, queue_id, item_id, hold):
+    def _pause(self, c, queue_id, item_id, hold, reason=None):
         """The item is back in the queue. Pause for it, unless another one goes first now."""
         queue = c.execute('SELECT * FROM message_queues WHERE id=?', (queue_id,)).fetchone()
         if hold in ITEM_HOLDS:
@@ -600,6 +619,7 @@ class MessageQueue:
                 return
         if queue['hold'] is None or hold == 'stopped' and queue['hold'] in ITEM_HOLDS:
             c.execute('UPDATE message_queues SET hold=?,hold_ref=? WHERE id=?', (hold, item_id, queue_id))
+            c.execute('UPDATE message_queue_contents SET reason=? WHERE item_id=?', (reason or hold, item_id))
 
     def refused(self, run_id, hold, *, again=None):
         """Hermes said that it started nothing: the item returns, and its run never was.
@@ -616,13 +636,14 @@ class MessageQueue:
                              (run_id,)).fetchone()
             if run is None or item is None:
                 return False
-            c.execute("UPDATE message_queue_items SET state='queued',input=?,run_id=NULL,updated_at=? WHERE id=?",
-                      (run['input'], time.time(), item['id']))
+            c.execute("UPDATE message_queue_items SET state='queued',run_id=NULL,updated_at=? WHERE id=?",
+                      (time.time(), item['id']))
+            self._store(c, item['id'], run['input'], AttachmentStore.requeue(c, run_id, item['id']))
             # Another chat may have looked as far as this run. Its place stays the same.
             c.execute('''UPDATE message_queues SET seen_run=(SELECT id FROM runs WHERE profile=? AND rowid<?
                 ORDER BY rowid DESC LIMIT 1) WHERE seen_run=?''', (run['profile'], run['rowid'], run_id))
             c.execute('DELETE FROM runs WHERE id=?', (run_id,))
-            for table in ('run_selections', 'run_history_anchors', 'events', 'run_stop_intents'):
+            for table in ('run_selections', 'run_history_anchors', 'run_file_blocks', 'events', 'run_stop_intents'):
                 c.execute(f'DELETE FROM {table} WHERE run_id=?', (run_id,))
             self._touch(c, item['queue_id'])
             if run['stopped'] or again is None:

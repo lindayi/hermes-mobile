@@ -33,6 +33,10 @@ class PhotoUnavailableBeforeAdmission(IntegrationUnavailable):
     """A photo capability failure proved that no local admission occurred."""
 
 
+class PhotosNotSupported(PhotoUnavailableBeforeAdmission):
+    """As above, because Hermes answered that it takes no photos. Every other failure can pass by itself."""
+
+
 class PhotoRequestTooLarge(ValueError):
     """Both native request budgets are checked before local admission."""
 
@@ -285,7 +289,7 @@ class GatewayClient:
         photos=capabilities.get('mobile_photos') if isinstance(capabilities,dict) else None
         if photos != {'version':1,'max_images':4,'max_image_bytes':2*1024*1024,
                       'max_request_bytes':MAX_NATIVE_RUN_REQUEST_BYTES,'private_persistence':True}:
-            raise PhotoUnavailableBeforeAdmission(
+            raise PhotosNotSupported(
                 'Native photos are unavailable; activate the reviewed photo listener before resending.')
         if binding != self._photo_capability_binding(
                 session_id,text,history,attachment_ids,image_sizes,owner,model=model,provider=provider,
