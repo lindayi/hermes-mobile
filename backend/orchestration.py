@@ -413,7 +413,7 @@ class Orchestrator:
 
     def _require_attachments(self, attachment_ids):
         if attachment_ids and self.attachments is None:
-            raise IntegrationUnavailable('Private attachment storage is unavailable; nothing was saved.')
+            raise AttachmentError(503, 'Private attachment storage is unavailable; nothing was saved.')
 
     async def queue_edit(self, user, session_id, item_id, body):
         self._queue_body(body, ('input', 'revision'), ('selection', 'default_model', 'attachments'))
