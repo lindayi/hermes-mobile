@@ -9,6 +9,16 @@ from pathlib import Path
 _OWNER_SOURCE = Path('/home/lindayi/projects/hermes-mobile')
 _OWNER_RELEASES = Path('/home/lindayi/.local/share/hermes-mobile-deploy/releases')
 _CONTROL_HASHES = {
+    'backend/native_controls_service.py': '6a6284a4cd8361bc4f46db1ea80871efa7a3097d0d08096c0d3315db95018882',
+    'backend/native_run_controls.py': '07157d58c5db130bca72dae2d52427495d6bf85c4e353e0df597d4916ede7394',
+    'backend/native_api_service.py': '91e94e5b70f617b6711f4f733213034097fa6f267b261b152a181097d5b32f35',
+    'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
+    'backend/native_session_deletion.py': 'bb8b7a707ebe26ed7d34b5fc67179116608ae4d09f87d068ce8b27c1858330d1',
+    'backend/native_notifications.py': 'e14e54e598ed0a6a3032fa839e733b4c4ef5b7a3b0e75e3ae4545a9bea13b020',
+}
+
+# Exact v1.0.8 family that never asked for approval in a chat; retained for drain/rollback.
+_PRE_ASK_CONTROL_HASHES = {
     'backend/native_controls_service.py': 'be448901e5fdb3c2388ebb4119804a6a33580eb6f6ea58652f4d686460960523',
     'backend/native_run_controls.py': '07157d58c5db130bca72dae2d52427495d6bf85c4e353e0df597d4916ede7394',
     'backend/native_api_service.py': '91e94e5b70f617b6711f4f733213034097fa6f267b261b152a181097d5b32f35',
@@ -109,7 +119,7 @@ def _control_source_hashes(root):
     """Select an exact approved version, never a per-file mixture."""
     import hashlib
     try:
-        versions = (_CONTROL_HASHES, _PRE_STATUS_CONTROL_HASHES, _PRE_V108_CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES, _PRE_CLARIFICATION_CONTROL_HASHES,
+        versions = (_CONTROL_HASHES, _PRE_ASK_CONTROL_HASHES, _PRE_STATUS_CONTROL_HASHES, _PRE_V108_CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES, _PRE_CLARIFICATION_CONTROL_HASHES,
                     _PRE_ROUTING_CONTROL_HASHES,
                     _TIMEOUT_BASELINE_CONTROL_HASHES, _PREVIOUS_CONTROL_HASHES)
         for hashes in versions:
@@ -162,7 +172,7 @@ def standalone_owner_verified():
         else:
             launcher=root/'backend/native_controls_service.py'
             sources=_control_source_hashes(root)
-            if sources is None or (sources in (_CONTROL_HASHES,_PRE_STATUS_CONTROL_HASHES))!=(runtime=='v1.0.8'):
+            if sources is None or (sources in (_CONTROL_HASHES,_PRE_ASK_CONTROL_HASHES,_PRE_STATUS_CONTROL_HASHES))!=(runtime=='v1.0.8'):
                 return False
         if (proc/'cmdline').read_bytes().split(b'\0')[:-1]!=[b'/usr/local/lib/hermes-agent/venv/bin/python',str(launcher).encode()]:
             return False

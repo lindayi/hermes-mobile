@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory(prefix='hermes-native-startup-') as d:
     sys.path.insert(0,str(root))
     from backend import native_controls_service as service
     service.OWNER_HOME=home
+    # Manual mode, so no model reviews the command. Without a person to ask, it would just be approved.
+    (home/'config.yaml').write_text('approvals:\n  mode: manual\n  unattended_mode: approve\n  timeout: 30\n')
     key='isolated-native-http-key'
     config=home/'config.json';config.write_text(json.dumps({'upstream_token':key,'state_dir':str(home/'app-state')}));config.chmod(0o600)
     with socket.socket() as sock:
@@ -135,6 +137,42 @@ with tempfile.TemporaryDirectory(prefix='hermes-native-startup-') as d:
                 async with client.post(url+'/v1/runs',json={'input': 'Synthetic anonymous request'}) as response:
                     assert response.status==401
                 assert not captured
+                # A risky command must wait for the person in the chat. Only the decision is made, nothing runs.
+                decision={}
+                class RiskyAgent:
+                    def run_conversation(self, user_message, conversation_history, task_id):
+                        from approval.gate import check_all_command_guards
+                        decision.update(check_all_command_guards('rm -rf '+str(home/'synthetic-folder'),'local'))
+                        return {'final_response':'synthetic-no-model'}
+                adapter._create_agent=lambda **kwargs: RiskyAgent()
+                async with client.post(url+'/v1/runs',headers=headers,json={'session_id':'approval-native-synthetic','input':'Synthetic'}) as response:
+                    assert response.status==202
+                    run_id=(await response.json())['run_id']
+                async def run_state(*wanted):
+                    for _ in range(100):
+                        async with client.get(url+'/v1/runs/'+run_id,headers=headers) as response:
+                            state=await response.json()
+                        if state.get('status') in wanted:
+                            return state
+                        await asyncio.sleep(.05)
+                    return state
+                state=await run_state('waiting_for_approval','completed','failed')
+                assert state['status']=='waiting_for_approval', ('not asked', state['status'], decision.get('approved'))
+                assert not decision
+                request_id=state['pending_approvals'][0]['request_id']
+                # The event that the app turns into the approval box.
+                async with client.get(url+f'/v1/runs/{run_id}/events',headers=headers) as response:
+                    assert response.status==200
+                    async for line in response.content:
+                        if line.startswith(b'data:') and json.loads(line[5:]).get('event')=='approval.request':
+                            shown=json.loads(line[5:]);break
+                assert (shown['run_id'],shown['request_id'])==(run_id,request_id)
+                assert shown['command'].startswith('rm -rf ') and shown['description']
+                assert {'once','deny'}<=set(shown['choices'])
+                async with client.post(url+f'/v1/runs/{run_id}/approval',headers=headers,json={'request_id':request_id,'choice':'deny'}) as response:
+                    assert response.status==200
+                assert (await run_state('completed','failed'))['status']=='completed'
+                assert decision['approved'] is False
             os.kill(os.getpid(),signal.SIGTERM)
             await asyncio.wait_for(task,10)
             assert status.read_bytes()==gateway_status
