@@ -983,7 +983,7 @@ def create_app(settings=None, *, gateway_client=None):
             value=await request.json() if body else None
             result=change(runtime,value)
             return await result if asyncio.iscoroutine(result) else result
-        except RunConflict:
+        except (RunConflict,AttachmentError):
             raise
         except ValueError as exc:
             raise HTTPException(422,str(exc) if 'unavailable' in str(exc) else 'Invalid queue request') from exc

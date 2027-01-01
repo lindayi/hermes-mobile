@@ -15,7 +15,7 @@ from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 from .attached_files import sent_text
 from .hermes_client import (IntegrationUnavailable, NativeBusy, NativeModelRejected, NativeRunNotFound, NativeRunRejected,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
-from .attachments import AttachmentError
+from .attachments import ATTACHMENT_ID, MAX_IMAGES_PER_RUN, AttachmentError
 from .photo_policy import ATTACHMENTS_DISABLED, PhotoPolicyError, PhotosDisabled
 
 
@@ -144,6 +144,14 @@ class Orchestrator:
             raise ValueError('Invalid model selection')
         return dict(selection)
 
+    @staticmethod
+    def _attachment_list(value):
+        if (not isinstance(value, list) or len(value) > MAX_IMAGES_PER_RUN
+                or any(not isinstance(entry, str) or not ATTACHMENT_ID.fullmatch(entry) for entry in value)
+                or len(set(value)) != len(value)):
+            raise ValueError('Invalid attachment references')
+        return value
+
     async def _check_selection(self, user, session_id, selection):
         if selection is None:
             return
@@ -191,13 +199,7 @@ class Orchestrator:
             raise ValueError('Invalid run request')
         if queue_item is None and body['idempotency_key'].startswith(QUEUE_KEY):
             raise ValueError('Invalid run request')     # Only the queue starts its own messages.
-        attachment_ids = body.get('attachments', [])
-        if (not isinstance(attachment_ids, list) or len(attachment_ids) > 4
-                or any(not isinstance(value, str) or len(value) != 32
-                       or any(char not in '0123456789abcdef' for char in value)
-                       for value in attachment_ids)
-                or len(set(attachment_ids)) != len(attachment_ids)):
-            raise ValueError('Invalid attachment references')
+        attachment_ids = self._attachment_list(body.get('attachments', []))
         selection=self._selection(body.get('selection'))
         if self._closed:
             raise IntegrationUnavailable('Orchestrator is closed')
@@ -372,6 +374,7 @@ class Orchestrator:
                 raise ValueError('Invalid queue request')
         if 'revision' in body and type(body['revision']) is not int:
             raise ValueError('Invalid queue request')
+        Orchestrator._attachment_list(body.get('attachments', []))
         default, selection = body.get('default_model'), Orchestrator._selection(body.get('selection'))
         if default is not None and (
                 not isinstance(default, dict) or set(default) != {'model', 'provider'}
@@ -385,7 +388,7 @@ class Orchestrator:
         return self.queue.view(user, session_id, key)
 
     async def queue_add(self, user, session_id, body):
-        self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model'))
+        self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model', 'attachments'))
         selection, default = self._selection(body.get('selection')), body.get('default_model')
         # A second try waits for the first, so its answer is the last word on this key.
         lock = self._queue_adds.setdefault((user['id'], body['idempotency_key']), asyncio.Lock())
@@ -394,25 +397,33 @@ class Orchestrator:
 
     async def _queue_add(self, user, session_id, body, selection, default):
         self._queue_access(user, session_id)
-        view = self.queue.repeated(user, session_id, body['input'], body['idempotency_key'], selection, default)
+        attachments = body.get('attachments', [])
+        view = self.queue.repeated(user, session_id, body['input'], body['idempotency_key'], selection, default, attachments)
         if view is not None:
             return view     # Before the checks below: they judge new messages only.
         self.gateway.require_execution()
         await self._check_selection(user, session_id, selection)
         await self._check_default(user, session_id, default)
         found = await self._read_default(user, session_id) if selection is None and default is None else None
-        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default, read_default=found)
+        self._require_attachments(attachments)
+        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default,
+                              read_default=found, attachments=attachments)
         self._queue_wake.set()
         return view
 
+    def _require_attachments(self, attachment_ids):
+        if attachment_ids and self.attachments is None:
+            raise IntegrationUnavailable('Private attachment storage is unavailable; nothing was saved.')
+
     async def queue_edit(self, user, session_id, item_id, body):
-        self._queue_body(body, ('input', 'revision'), ('selection', 'default_model'))
+        self._queue_body(body, ('input', 'revision'), ('selection', 'default_model', 'attachments'))
         selection, default = self._selection(body.get('selection')), body.get('default_model')
         self._queue_access(user, session_id)
         await self._check_selection(user, session_id, selection)
         await self._check_default(user, session_id, default)
+        self._require_attachments(body.get('attachments'))
         view = self.queue.edit(user, session_id, item_id, body['input'], body['revision'], selection, default,
-                               replace_selection='selection' in body)
+                               replace_selection='selection' in body, attachments=body.get('attachments'))
         self._queue_wake.set()
         return view
 

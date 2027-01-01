@@ -772,6 +772,16 @@ class AttachmentStore:
             metadata_expires_at=? WHERE id=? AND state='queued' ''',
             [(time.time() + LINKED_RETENTION, attachment_id) for attachment_id in attachment_ids])
 
+    @staticmethod
+    def waiting(db, item_ids):
+        """What the list of messages shows about their attachments, in one read."""
+        rows = db.execute('SELECT * FROM attachments WHERE queue_item IN (' + ','.join('?' for _ in item_ids)
+                          + ") AND state='queued'", tuple(item_ids)).fetchall()
+        shown = {row['id']: dict(_metadata(row), session_id=row['session_id']) for row in rows}
+        for entry in shown.values():
+            del entry['expires_at']     # It has none while it waits.
+        return shown
+
     def bind(self, db, user_id, profile, session_id, attachment_ids, run_id, *, queue_item=None):
         if (not isinstance(attachment_ids, list) or len(attachment_ids) > MAX_IMAGES_PER_RUN
                 or any(not isinstance(value, str) for value in attachment_ids)):

@@ -81,7 +81,8 @@ def test_conflicts_and_bad_requests_change_nothing(tmp_path):
         assert stale.status_code == 409 and 'another device' in stale.json()['detail']
         for response, status in (
                 (add(client, ' '), 422), (add(client, 'x' * 100001, key='long'), 422),
-                (add(client, 'photo', attachments=['a' * 32]), 422),
+                (add(client, 'photo', attachments=['a' * 32]), 409), (add(client, 'photo', attachments=['a']), 422),
+                (add(client, 'photo', photos=['a' * 32]), 422),
                 (client.post(QUEUE, content=b'not json'), 422), (client.post(QUEUE, json=[]), 422),
                 (client.patch(path, json={'input': 'x'}), 422),
                 (client.request('DELETE', path), 422),

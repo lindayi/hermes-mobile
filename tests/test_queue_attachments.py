@@ -17,7 +17,11 @@ from backend.runs import RunConflict, RunJournal
 from test_message_queue import Bench, QueueGateway, live
 from test_native_compression_admission import native_catalog, native_row
 from test_orchestration import USER, until
+from test_auth import BASE
+from test_file_attachments import add_file, add_photo
+from test_message_queue_routes import QUEUE, add, upstream, wait
 from test_photo_attachments import png_fixture
+from test_steering import environment
 
 
 DAY = 86400
@@ -252,3 +256,311 @@ async def test_a_queued_attachment_goes_to_the_run_of_its_item(bench):
         assert (row['state'], row['run_id'], row['queue_item']) == ('bound', 'run', None)
         assert abs(row['expires_at'] - time.time() - 30 * DAY) < 60
         assert row['metadata_expires_at'] > row['expires_at']
+
+
+# -- the list: add, edit, remove, delete ------------------------------------------
+
+def kept(bench, item_id):
+    """What is stored for one item: the column older code reads, and this code's own table."""
+    [item] = bench.rows('SELECT input,state FROM message_queue_items WHERE id=?', (item_id,))
+    own = bench.rows('SELECT input,attachments FROM message_queue_contents WHERE item_id=?', (item_id,))
+    return item['input'], *([(own[0]['input'], json.loads(own[0]['attachments']))] if own else [None])
+
+
+def compress(bench, sid='chat', tip='tip'):
+    with closing(sqlite3.connect(bench.catalog.profiles['default'] / 'state.db')) as c, c:
+        c.execute("UPDATE sessions SET end_reason='compression' WHERE id=?", (sid,))
+    native_row(bench.catalog, tip, sid)
+    bench.tips[sid] = tip
+
+
+def no_orphans(bench):
+    """Every stored file has a row, and every row that waits has an item that waits."""
+    names = {row['stored_name'] for row in bench.rows('SELECT stored_name FROM attachments')} - {None}
+    assert set(bench.stored()) == names
+    waiting = {row['id'] for row in bench.rows("SELECT id FROM message_queue_items WHERE state IN ('queued','sending')")}
+    for row in bench.rows("SELECT queue_item FROM attachments WHERE state='queued'"):
+        assert row['queue_item'] in waiting
+    assert {row['item_id'] for row in bench.rows('SELECT item_id FROM message_queue_contents')} <= waiting
+    assert bench.rows('SELECT run_id FROM run_file_blocks WHERE run_id NOT IN (SELECT id FROM runs)') == []
+    assert bench.rows("SELECT id FROM attachments WHERE state='bound' AND run_id NOT IN (SELECT id FROM runs)") == []
+
+
+@pytest.mark.asyncio
+async def test_an_item_shows_its_attachments_and_hides_its_text_from_older_code(bench):
+    file, photo = await bench.file('Report May.pdf', b'x' * 2048), await bench.photo()
+    plain = (await bench.queue('only words'))['items'][0]
+    item = (await bench.queue('look at these', attachments=[file, photo]))['items'][1]
+    assert plain['attachments'] == [] and item['input'] == 'look at these'
+    shown = [{key: entry.get(key) for key in ('id', 'kind', 'name', 'size', 'status', 'session_id')} for entry in item['attachments']]
+    assert shown == [
+        dict(id=file, kind='file', name='Report May.pdf', size=2048, status='queued', session_id='chat'),
+        dict(id=photo, kind='photo', name=None, size=bench.row(photo)['size'], status='queued', session_id='chat')]
+    assert str(bench.path.parent) not in json.dumps(item) and 'stored_name' not in json.dumps(item)
+    assert kept(bench, item['id']) == ('', ('look at these', [file, photo]))
+    assert kept(bench, plain['id']) == ('only words', None)
+    assert bench.states(file, photo) == ['queued', 'queued']
+
+
+@pytest.mark.asyncio
+async def test_the_request_key_covers_the_attachments_also_after_they_moved(bench):
+    import hashlib
+    first, second = await bench.file('a.txt'), await bench.file('b.txt')
+    accepted = await bench.queue('two', key='same', attachments=[first, second])
+    again = await bench.queue('two', key='same', attachments=[first, second])
+    assert [item['id'] for item in again['items']] == [item['id'] for item in accepted['items']]
+    for other in ([second, first], [first], []):
+        with pytest.raises(RunConflict, match='already used'):
+            await bench.queue('two', key='same', attachments=other)
+    with pytest.raises(RunConflict, match='already used'):
+        await bench.queue('two', key='same')
+    # Keys from before this feature, and from messages without attachments, still match.
+    await bench.queue('plain', key='plain')
+    [row] = bench.rows("SELECT request_digest FROM message_queue_items WHERE request_key='plain'")
+    assert row['request_digest'] == hashlib.sha256(
+        json.dumps(['default', 'chat', 'plain', None, None]).encode()).hexdigest()
+    assert len((await bench.queue('plain', key='plain', attachments=[]))['items']) == 2
+    # Nothing that happens to the item later makes its request new.
+    bench.runtime.queue_remove(USER, 'chat', accepted['items'][0]['id'], {'revision': 1})
+    bench.sweep()
+    assert [item['input'] for item in (await bench.queue('two', key='same', attachments=[first, second]))['items']] == ['plain']
+
+
+@pytest.mark.parametrize('rival', ['queue', 'send'])
+@pytest.mark.asyncio
+async def test_two_messages_that_race_for_one_attachment_have_one_winner(bench, rival):
+    shared, own = await bench.file('shared.txt'), await bench.file('own.txt')
+    async def send():
+        return await bench.runtime.submit(USER, dict(
+            session_id='chat', input='direct', idempotency_key='direct', attachments=[shared]))
+    results = await asyncio.gather(
+        bench.queue('one', key='one', attachments=[own, shared]),
+        bench.queue('two', key='two', attachments=[shared]) if rival == 'queue' else send(), return_exceptions=True)
+    [refusal] = [result for result in results if isinstance(result, Exception)]
+    assert isinstance(refusal, AttachmentError) and refusal.status == 409 and 'another message' in str(refusal)
+    # The loser left nothing behind, and its other attachment is free again.
+    messages = len(bench.rows()) + len(bench.rows('SELECT id FROM message_queue_items'))
+    assert messages == 1 and bench.states(shared)[0] in ('queued', 'bound')
+    if isinstance(results[0], Exception):
+        assert bench.states(own) == ['pending']
+    no_orphans(bench)
+    await bench.close()
+
+
+@pytest.mark.asyncio
+async def test_a_bad_list_of_attachments_changes_nothing(bench):
+    ids = [await bench.file(f'{number}.txt') for number in range(5)]
+    item = (await bench.queue('two'))['items'][0]
+    for bad in (ids, [ids[0], ids[0]], ['../etc'], [1], 'text', None, {}):
+        with pytest.raises(ValueError):
+            await bench.queue('bad', attachments=bad)
+        with pytest.raises(ValueError):
+            await bench.runtime.queue_edit(USER, 'chat', item['id'], {'input': 'two', 'revision': 1, 'attachments': bad})
+    assert bench.texts() == ['two'] and bench.states(*ids) == ['pending'] * 5
+    assert len((await bench.queue('four', attachments=ids[3::-1]))['items'][1]['attachments']) == 4
+
+
+@pytest.mark.asyncio
+async def test_a_full_queue_takes_no_attachment(bench):
+    for number in range(20):
+        await bench.queue(f'words {number}')
+    file = await bench.file()
+    with pytest.raises(RunConflict, match='full'):
+        await bench.queue('one more', attachments=[file])
+    assert bench.states(file) == ['pending']
+
+
+@pytest.mark.asyncio
+async def test_an_edit_gives_the_complete_new_list(bench):
+    async def edit(revision, text='words', **change):
+        view = await bench.runtime.queue_edit(USER, 'chat', item, {'input': text, 'revision': revision, **change})
+        return [entry['id'] for entry in view['items'][0]['attachments']], view['items'][0]['revision'], view['items'][0]['input']
+    a, b, c, d = [await bench.file(name + '.txt', name.encode() * 100) for name in 'abcd']
+    item = (await bench.queue('words', attachments=[a, b]))['items'][0]['id']
+    # Without a list they stay, and the old column stays empty.
+    assert await edit(1, 'new words') == ([a, b], 2, 'new words')
+    assert kept(bench, item) == ('', ('new words', [a, b]))
+    assert await edit(2, attachments=[c, b, d]) == ([c, b, d], 3, 'words')
+    # A repeat after a lost reply has what it asked for. Another device must look first.
+    assert await edit(2, attachments=[c, b, d]) == ([c, b, d], 3, 'words')
+    with pytest.raises(RunConflict, match='another device'):
+        await edit(2, attachments=[b])
+    used = bench.used()
+    bench.sweep()
+    assert bench.states(a) == ['expired'] and bench.used() == used - 100
+    assert bench.states(b, c, d) == ['queued'] * 3 and len(bench.stored()) == 3
+    assert await edit(3, attachments=[b, c]) == ([b, c], 4, 'words'), 'only the order and one less'
+    # A refused list changes nothing at all.
+    with pytest.raises(AttachmentError):
+        await edit(4, 'other', attachments=[a])
+    assert kept(bench, item) == ('', ('words', [b, c])) and bench.states(b, c) == ['queued', 'queued']
+    # Without any it is an ordinary message, also for older code, and it can get some again.
+    assert await edit(4, attachments=[]) == ([], 5, 'words')
+    assert kept(bench, item) == ('words', None)
+    e = await bench.photo()
+    assert await edit(5, attachments=[e]) == ([e], 6, 'words')
+    assert kept(bench, item) == ('', ('words', [e]))
+    bench.sweep()
+    assert len(bench.stored()) == 1
+    no_orphans(bench)
+
+
+@pytest.mark.asyncio
+async def test_a_compressed_chat_takes_attachments_under_both_of_its_ids(bench):
+    before = await bench.file('before.txt')
+    item = (await bench.queue('two', attachments=[before]))['items'][0]['id']
+    late = await bench.file('late.txt')
+    compress(bench)
+    native_row(bench.catalog, 'fork', 'chat', config={'_branched_from': 'chat'})
+    after, forked = await bench.file('after.txt', sid='tip'), await bench.file('forked.txt', sid='fork')
+    view = await bench.runtime.queue_edit(USER, 'tip', item, {'input': 'two', 'revision': 1, 'attachments': [after, before]})
+    assert [(entry['id'], entry['session_id']) for entry in view['items'][0]['attachments']] == [(after, 'tip'), (before, 'chat')]
+    assert len((await bench.queue('three', sid='tip', attachments=[late]))['items']) == 2
+    with pytest.raises(AttachmentError):
+        await bench.runtime.queue_edit(USER, 'tip', item, {'input': 'two', 'revision': 2, 'attachments': [forked]})
+    assert bench.states(after, before, late, forked) == ['queued'] * 3 + ['pending']
+    # Each can be read under the session that its entry names.
+    for entry in view['items'][0]['attachments']:
+        os.close(bench.store.open_file(USER, entry['session_id'], entry['id'])[0])
+
+
+@pytest.mark.parametrize('way', ['remove', 'delete', 'older code deleted', 'older code removed', 'older code pruned'])
+@pytest.mark.asyncio
+async def test_attachments_of_a_message_that_is_gone_free_their_space(bench, way):
+    from backend.session_deletion import SessionDeletion
+    file, photo = await bench.file(data=b'x' * 9000), await bench.photo()
+    other = await bench.file('other.txt', b'stays', sid='other')
+    item = (await bench.queue('two', attachments=[file, photo]))['items'][0]['id']
+    await bench.queue('elsewhere', sid='other', attachments=[other])
+    if way == 'remove':
+        assert bench.runtime.queue_remove(USER, 'chat', item, {'revision': 1})['items'] == []
+        assert bench.runtime.queue_remove(USER, 'chat', item, {'revision': 1})['items'] == []
+    elif way == 'delete':
+        claim = bench.runtime.claim_deletion(USER, 'chat')
+        SessionDeletion(bench.runtime.journal)._outcome(USER, claim['operation_id'], 'deleted', ['chat'])
+    else:
+        with closing(sqlite3.connect(bench.path)) as c, c:
+            if way == 'older code deleted':
+                c.execute("INSERT INTO session_deletions VALUES('owner','default','chat','op','deleted',1)")
+            if way == 'older code removed':
+                c.execute("UPDATE message_queue_items SET state='removed',input='' WHERE id=?", (item,))
+            if way == 'older code pruned':
+                c.execute('DELETE FROM message_queue_items WHERE id=?', (item,))
+        bench.runtime = bench.boot()
+    assert len(bench.stored()) == 3, 'files go in the cleanup, never inside a transaction that can fail'
+    bench.sweep()
+    assert bench.states(file, photo, other) == ['expired', 'expired', 'queued']
+    assert bench.stored() == [other + '.txt'] and bench.used() == len(b'stays')
+    assert [item['input'] for item in bench.view('other')['items']] == ['elsewhere']
+    no_orphans(bench)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_deletion_keeps_the_attachments(bench):
+    from backend.session_deletion import SessionDeletion
+    file = await bench.file()
+    await bench.queue('two', attachments=[file])
+    claim = bench.runtime.claim_deletion(USER, 'chat')
+    SessionDeletion(bench.runtime.journal)._outcome(USER, claim['operation_id'], 'refused')
+    bench.sweep()
+    assert bench.view()['items'][0]['attachments'][0]['status'] == 'queued' and len(bench.stored()) == 1
+
+
+@pytest.mark.asyncio
+async def test_text_typed_in_older_code_wins_and_the_attachments_stay(bench):
+    file = await bench.file()
+    item = (await bench.queue('first words', attachments=[file]))['items'][0]['id']
+    with closing(sqlite3.connect(bench.path)) as c, c:
+        c.execute("UPDATE message_queue_items SET input='typed meanwhile',revision=revision+1 WHERE id=?", (item,))
+    bench.runtime = bench.boot()
+    [shown] = bench.view()['items']
+    assert (shown['input'], shown['revision'], [entry['id'] for entry in shown['attachments']]) == ('typed meanwhile', 2, [file])
+    assert kept(bench, item) == ('', ('typed meanwhile', [file])), 'and older code is stopped again'
+
+
+@pytest.mark.asyncio
+async def test_a_long_list_reads_all_attachments_at_once(bench):
+    queries = []
+    for number in range(8):
+        await bench.queue(f'words {number}', attachments=[await bench.file(f'{number}-{part}.txt') for part in range(3)])
+    connect = bench.runtime.journal.connect
+    def traced():
+        c = connect()
+        c.set_trace_callback(queries.append)
+        return c
+    bench.runtime.journal.connect = traced
+    view = bench.view()
+    assert [[entry['name'] for entry in item['attachments']] for item in view['items']] == [
+        [f'{number}-{part}.txt' for part in range(3)] for number in range(8)]
+    reads = [sql for sql in queries if 'attachments' in sql and sql.startswith('SELECT')]
+    assert len([sql for sql in reads if 'FROM attachments' in sql]) == 1, reads
+    with closing(connect()) as c:
+        plan = [row['detail'] for sql in reads if 'FROM attachments' in sql for row in c.execute('EXPLAIN QUERY PLAN ' + sql)]
+    assert any('attachments_queue_item' in step for step in plan), plan
+
+
+def test_a_database_without_an_attachment_store_still_has_its_queue(tmp_path, native_catalog):
+    native_row(native_catalog, 'chat')
+    plain = Bench(tmp_path, native_catalog)
+    item = plain.runtime.queue.add(USER, 'chat', 'two', 'key')['items'][0]
+    assert item['attachments'] == []
+    plain.runtime.queue.remove(USER, 'chat', item['id'], 1)
+    plain.boot()
+
+
+# -- routes -----------------------------------------------------------------------
+
+def test_attachments_are_queued_read_and_changed_through_the_routes(tmp_path):
+    with environment(tmp_path, upstream([])) as (app, client, _, _, _):
+        file, photo = add_file(client, 'notes.txt', b'plain notes').json(), add_photo(client).json()
+        answer = add(client, 'look', attachments=[photo['id'], file['id']])
+        assert answer.status_code == 201, answer.text
+        [item] = answer.json()['items']
+        assert [(entry['id'], entry['kind'], entry['status']) for entry in item['attachments']] == [
+            (photo['id'], 'photo', 'queued'), (file['id'], 'file', 'queued')]
+        assert client.get(QUEUE).json()['items'] == [item]
+        # The owner can look at both while they wait, and removes them only with the message.
+        assert client.get(file['url']).content == b'plain notes'
+        assert client.get(photo['url']).headers['content-type'] == 'image/png'
+        for entry in (file, photo):
+            refused = client.delete(entry['url'])
+            assert refused.status_code == 409 and 'queued message' in refused.json()['detail']
+            assert client.get(entry['url']).status_code == 200
+        path = QUEUE + '/' + item['id']
+        edited = client.patch(path, json={'input': 'look again', 'revision': 1, 'attachments': [file['id']]})
+        assert edited.status_code == 200
+        assert [entry['id'] for entry in edited.json()['items'][0]['attachments']] == [file['id']]
+        assert client.get(photo['url']).status_code == 410
+        assert client.request('DELETE', path, json={'revision': 2}).json()['items'] == []
+        assert client.get(file['url']).status_code == 410
+        for _ in range(3):
+            app.state.attachments.cleanup(limit=256, rescan=True)
+        assert list(app.state.attachments.files.iterdir()) == list(app.state.attachments.objects.iterdir()) == []
+
+
+def test_the_routes_refuse_attachments_plainly(tmp_path):
+    with environment(tmp_path, upstream([])) as (app, client, _, _, _):
+        files = [add_file(client, f'{number}.txt').json()['id'] for number in range(5)]
+        foreign = add_file(client, 'foreign.txt').json()['id']
+        with app.state.attachments.connection() as db:
+            db.execute("UPDATE attachments SET user_id='someone' WHERE id=?", (foreign,))
+            db.commit()
+        item = add(client, 'one', attachments=files[:1]).json()['items'][0]
+        path = QUEUE + '/' + item['id']
+        for response, status, words in (
+                (add(client, 'five', attachments=files), 422, 'Invalid'),
+                (add(client, 'twice', attachments=[files[1]] * 2), 422, 'Invalid'),
+                (add(client, 'unknown', attachments=['a' * 32]), 409, 'no longer available'),
+                (add(client, 'foreign', attachments=[foreign]), 409, 'no longer available'),
+                (add(client, 'taken', attachments=files[:2]), 409, 'another message'),
+                (client.patch(path, json={'input': 'one', 'revision': 1, 'attachments': files}), 422, 'Invalid'),
+                (client.patch(path, json={'input': 'one', 'revision': 1, 'attachments': [foreign]}), 409, 'no longer available'),
+                (client.post(BASE + '/runs', json={'session_id': 'wa-1', 'input': 'x', 'idempotency_key': 'k',
+                                                   'attachments': files[:1]}), 409, 'another message')):
+            assert response.status_code == status and words in response.json()['detail'], response.text
+        assert client.get(QUEUE).json()['items'] == [item]
+        headers = dict(client.headers)
+        client.headers.pop('X-CSRF-Token')
+        assert add(client, 'no token', attachments=files[1:2]).status_code == 403
+        client.headers.update(headers)
+        assert add(client, 'two', attachments=files[1:2]).status_code == 201

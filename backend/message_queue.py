@@ -1,10 +1,14 @@
-"""Server-owned queue of text messages for one chat. Never a run outcome.
+"""Server-owned queue of messages for one chat. Never a run outcome.
 
 An item starts through Orchestrator.submit with one stable idempotency key. Its
 move to ``sent`` commits in the same transaction as its run, in the step that
 sends the request to Hermes. An item without a run was therefore never sent, and
 an item with one is never sent again. Older code ignores these tables; no column
 or table it uses changes. Text leaves this table once it is a run or is removed.
+
+An item with attachments has its text and its list only in message_queue_contents.
+Its old input column stays empty, and older code pauses at an empty input. So older
+code can never send such a message without its attachments.
 """
 from contextlib import closing
 import hashlib
@@ -12,6 +16,7 @@ import json
 import time
 import uuid
 
+from .attachments import AttachmentStore
 from .runs import RunConflict, RunDeferred
 
 LIMIT = 20
@@ -41,6 +46,8 @@ WAITING = {
 }
 # These belong to one item. Changing or removing that item clears them.
 ITEM_HOLDS = ('model', 'default', 'refused')
+ITEMS = '''SELECT i.*,o.input AS own_input,o.attachments,o.reason FROM message_queue_items i
+    LEFT JOIN message_queue_contents o ON o.item_id=i.id'''
 
 
 def _dumps(value):
@@ -49,6 +56,14 @@ def _dumps(value):
 
 def _loads(value):
     return json.loads(value) if value else None
+
+
+def _text(item):
+    return item['input'] if item['attachments'] is None else item['own_input']
+
+
+def _attachments(item):
+    return _loads(item['attachments']) or []
 
 
 class MessageQueue:
@@ -73,6 +88,8 @@ class MessageQueue:
                 created_at REAL NOT NULL, updated_at REAL NOT NULL,
                 UNIQUE(user_id,request_key))''')
             c.execute('CREATE INDEX IF NOT EXISTS message_queue_order ON message_queue_items(queue_id,state,position)')
+            c.execute('''CREATE TABLE IF NOT EXISTS message_queue_contents(
+                item_id TEXT PRIMARY KEY, input TEXT NOT NULL, attachments TEXT NOT NULL, reason TEXT)''')
             # Older code records a deletion without knowing about queues.
             self._delete(c, [row['id'] for row in c.execute('''SELECT id FROM message_queues q WHERE EXISTS(
                 SELECT 1 FROM session_deletions d WHERE d.user_id=q.user_id AND d.profile=q.profile
@@ -82,6 +99,41 @@ class MessageQueue:
             c.execute('''UPDATE message_queues SET hold='kept',hold_ref=NULL,revision=revision+1 WHERE hold='deleting' AND EXISTS(
                 SELECT 1 FROM session_deletion_operations o WHERE o.user_id=message_queues.user_id
                 AND o.profile=message_queues.profile AND o.operation_id=message_queues.hold_ref AND o.state='refused')''')
+            self._after_older_code(c)
+
+    @staticmethod
+    def _after_older_code(c):
+        """Older code changes only its own table. Words typed there are newer than these."""
+        waiting = "SELECT id FROM message_queue_items WHERE state IN ('queued','sending')"
+        c.execute(f'''UPDATE message_queue_contents SET input=(SELECT input FROM message_queue_items WHERE id=item_id)
+            WHERE item_id IN ({waiting} AND input!='')''')
+        c.execute("UPDATE message_queue_items SET input='' WHERE input!='' AND id IN (SELECT item_id FROM message_queue_contents)")
+        gone = f'SELECT item_id FROM message_queue_contents WHERE item_id NOT IN ({waiting})'
+        if AttachmentStore.has_queue(c):
+            gone += f" UNION SELECT queue_item FROM attachments WHERE state='queued' AND queue_item NOT IN ({waiting})"
+        MessageQueue._forget(c, [row[0] for row in c.execute(gone)])
+
+    # -- text and attachments of one item -----------------------------------
+
+    @staticmethod
+    def _store(c, item_id, text, attachments):
+        c.execute('UPDATE message_queue_items SET input=? WHERE id=?', ('' if attachments else text, item_id))
+        if attachments:
+            c.execute('''INSERT INTO message_queue_contents(item_id,input,attachments) VALUES(?,?,?)
+                ON CONFLICT(item_id) DO UPDATE SET input=excluded.input,attachments=excluded.attachments''',
+                (item_id, text, json.dumps(attachments)))
+        else:
+            c.execute('DELETE FROM message_queue_contents WHERE item_id=?', (item_id,))
+
+    @staticmethod
+    def _forget(c, item_ids):
+        """These no longer wait. Attachments that no run took belong to nothing now."""
+        if not MessageQueue.installed(c, 'message_queue_contents'):
+            return
+        c.executemany('DELETE FROM message_queue_contents WHERE item_id=?', [(value,) for value in item_ids])
+        if AttachmentStore.has_queue(c):
+            AttachmentStore.release_queued(c, [row[0] for item_id in item_ids for row in c.execute(
+                'SELECT id FROM attachments WHERE queue_item=?', (item_id,)).fetchall()])
 
     # -- identity ---------------------------------------------------------
 
@@ -124,14 +176,13 @@ class MessageQueue:
 
     @staticmethod
     def _items(c, queue_id):
-        return c.execute("SELECT * FROM message_queue_items WHERE queue_id=? AND state IN ('queued','sending') "
-                         'ORDER BY position', (queue_id,)).fetchall()
+        return c.execute(ITEMS + " WHERE i.queue_id=? AND i.state IN ('queued','sending') ORDER BY i.position",
+                         (queue_id,)).fetchall()
 
     def _item(self, c, user, session_id, item_id):
         self.journal._require_session(c, user['id'], user['profile'], session_id)
         queue = self._find(c, user, session_id)
-        item = c.execute('SELECT * FROM message_queue_items WHERE id=? AND user_id=?',
-                         (item_id, user['id'])).fetchone()
+        item = c.execute(ITEMS + ' WHERE i.id=? AND i.user_id=?', (item_id, user['id'])).fetchone()
         if queue is None or item is None or item['queue_id'] != queue['id']:
             raise KeyError(item_id)
         return queue, item
@@ -212,10 +263,14 @@ class MessageQueue:
     def _view(self, c, user, session_id, queue):
         if queue is None:
             return dict(items=[], revision=0, limit=LIMIT, paused=None, waiting=None, sent=None)
-        items = [dict({key: item[key] for key in ('id', 'input', 'revision', 'state', 'created_at')},
-                      idempotency_key=item['request_key'],
+        rows = self._items(c, queue['id'])
+        with_attachments = [row['id'] for row in rows if row['attachments']]
+        known = AttachmentStore.waiting(c, with_attachments) if with_attachments else {}
+        items = [dict({key: item[key] for key in ('id', 'revision', 'state', 'created_at')},
+                      input=_text(item), idempotency_key=item['request_key'],
+                      attachments=[known.get(value, {'id': value, 'status': 'expired'}) for value in _attachments(item)],
                       selection=_loads(item['selection']), default_model=_loads(item['default_model']))
-                 for item in self._items(c, queue['id'])]
+                 for item in rows]
         view = dict(items=items, revision=queue['revision'], limit=LIMIT, paused=None, waiting=None,
                     sent=self._last_sent(c, queue))
         if not items:
@@ -247,11 +302,13 @@ class MessageQueue:
     # -- changes from a device ----------------------------------------------
 
     @staticmethod
-    def _digest(user, session_id, text, selection, default_model):
+    def _digest(user, session_id, text, selection, default_model, attachments=()):
         parts = [user['profile'], session_id, text, _dumps(selection), _dumps(default_model)]
+        if attachments:     # Without them it is the digest that older code stored.
+            parts.append(list(attachments))
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
-    def repeated(self, user, session_id, text, key, selection=None, default_model=None):
+    def repeated(self, user, session_id, text, key, selection=None, default_model=None, attachments=()):
         """The list, if this request was already accepted. The reply may have been lost."""
         with closing(self.journal.connect()) as c:
             c.execute('BEGIN')
@@ -260,14 +317,14 @@ class MessageQueue:
                                  (user['id'], key)).fetchone()
             if existing is None:
                 return None
-            if existing['request_digest'] != self._digest(user, session_id, text, selection, default_model):
+            if existing['request_digest'] != self._digest(user, session_id, text, selection, default_model, attachments):
                 raise RunConflict('Idempotency key already used for another queued message')
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
-    def add(self, user, session_id, text, key, selection=None, default_model=None, *, read_default=None):
+    def add(self, user, session_id, text, key, selection=None, default_model=None, *, read_default=None, attachments=()):
         """read_default is the default the server found for a request that names no model."""
         saved, default = _dumps(selection), _dumps(default_model or read_default)
-        digest = self._digest(user, session_id, text, selection, default_model)
+        digest = self._digest(user, session_id, text, selection, default_model, attachments)
         now = time.time()
         with closing(self.journal.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
@@ -296,9 +353,13 @@ class MessageQueue:
                             seen_run=self._seen_before_latest(c, user['profile'], session_id))
             position = c.execute('SELECT COALESCE(MAX(position),-1)+1 FROM message_queue_items WHERE queue_id=?',
                                  (queue['id'],)).fetchone()[0]
+            item_id = uuid.uuid4().hex
             c.execute('INSERT INTO message_queue_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                      (uuid.uuid4().hex, queue['id'], user['id'], session_id, key, digest, text, saved, default,
+                      (item_id, queue['id'], user['id'], session_id, key, digest, '', saved, default,
                        position, 1, 'queued', None, now, now))
+            self._store(c, item_id, text, attachments)
+            if attachments:
+                AttachmentStore.queue(c, user, item_id, attachments, self._same_chat(c, user['profile'], session_id))
             self._touch(c, queue['id'])
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
@@ -323,22 +384,29 @@ class MessageQueue:
             raise RunConflict('This message was changed on another device. Check it and try again.')
 
     def edit(self, user, session_id, item_id, text, revision, selection=None, default_model=None, *,
-             replace_selection=False):
+             replace_selection=False, attachments=None):
+        """attachments is the complete new list. None leaves them as they are."""
         with closing(self.journal.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
             queue, item = self._item(c, user, session_id, item_id)
             self._require_waiting(item)
             saved, default = item['selection'], item['default_model']
+            before = _attachments(item)
+            after = before if attachments is None else list(attachments)
             if replace_selection:
                 saved, default = _dumps(selection), _dumps(default_model)
             # Saving a model for the item that the queue is paused for accepts it, also the same one again.
             accepted = replace_selection and queue['hold'] in ITEM_HOLDS and queue['hold_ref'] == item_id
-            if accepted or (item['input'], item['selection'], item['default_model']) != (text, saved, default):
+            if accepted or (_text(item), item['selection'], item['default_model'], before) != (text, saved, default, after):
                 self._require_revision(item, revision)
                 if not saved and not default and (item['selection'] or item['default_model']):
                     raise RunConflict('This message needs a model. Choose one, then save it again.')
-                c.execute('''UPDATE message_queue_items SET input=?,selection=?,default_model=?,
-                    revision=revision+1,updated_at=? WHERE id=?''', (text, saved, default, time.time(), item_id))
+                c.execute('''UPDATE message_queue_items SET selection=?,default_model=?,
+                    revision=revision+1,updated_at=? WHERE id=?''', (saved, default, time.time(), item_id))
+                if after != before:
+                    AttachmentStore.release_queued(c, [value for value in before if value not in after])
+                    AttachmentStore.queue(c, user, item_id, after, self._same_chat(c, user['profile'], session_id))
+                self._store(c, item_id, text, after)
                 self._item_changed(c, queue, item_id)
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
@@ -356,6 +424,7 @@ class MessageQueue:
                 self._require_revision(item, revision)
                 c.execute("UPDATE message_queue_items SET state='removed',input='',updated_at=? WHERE id=?",
                           (time.time(), item_id))
+                self._forget(c, [item_id])
                 self._item_changed(c, queue, item_id)
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
@@ -573,8 +642,8 @@ class MessageQueue:
     # -- deletion, inside the caller's transaction ------------------------------
 
     @staticmethod
-    def installed(c):
-        return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_queues'").fetchone())
+    def installed(c, table='message_queues'):
+        return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
 
     @staticmethod
     def hold_for_deletion(c, user_id, profile, session_id, aliases, roots, operation_id):
@@ -615,5 +684,7 @@ class MessageQueue:
 
     @staticmethod
     def _delete(c, ids):
+        MessageQueue._forget(c, [row[0] for value in ids for row in c.execute(
+            'SELECT id FROM message_queue_items WHERE queue_id=?', (value,)).fetchall()])
         c.executemany('DELETE FROM message_queue_items WHERE queue_id=?', [(value,) for value in ids])
         c.executemany('DELETE FROM message_queues WHERE id=?', [(value,) for value in ids])
