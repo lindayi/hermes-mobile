@@ -444,6 +444,11 @@ def prepare_runtime(repository_root, environ):
             ),
         )
         validate_baselines(target, records, patched_only=True)
+        # The tests must not write bytecode, and many of them start this runtime. Without
+        # this step each start compiles every module again. Some vendored files do not
+        # compile on purpose, so the exit code says nothing about the runtime.
+        subprocess.run([str(native_python), '-m', 'compileall', '-q', '-j', '0', str(target)],
+                       env=env, check=False, stdout=subprocess.DEVNULL, timeout=300)
         publish_sqlite_library(environ, runner_temp, sqlite_library)
         print(f'Installed public Hermes revision {REVISION}')
         print(f'upstream pyproject.toml sha256={spec["upstream_sha256"]["pyproject.toml"]}')

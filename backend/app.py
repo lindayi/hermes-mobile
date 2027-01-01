@@ -173,6 +173,7 @@ class SessionInput(BaseModel):
 
 
 MODEL_OWNER_HOME = Path('/home/lindayi/.hermes')
+WORKER_INTERVAL = 15  # Seconds between two passes of the background worker.
 
 
 class RunInput(BaseModel):
@@ -590,7 +591,7 @@ def create_app(settings=None, *, gateway_client=None):
                 except Exception:
                     app.state.attachment_cleanup_error=True
                 try:
-                    await asyncio.wait_for(stop.wait(),timeout=15)
+                    await asyncio.wait_for(stop.wait(),timeout=WORKER_INTERVAL)
                 except asyncio.TimeoutError:
                     pass
         worker=asyncio.create_task(drain_push())

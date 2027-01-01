@@ -723,7 +723,10 @@ def test_resolved_and_unowned_approval_validation_fails_closed(tmp_path):
         assert not validator(*identity)
 
 
-def test_existing_worker_retries_pending_intents_without_browser(tmp_path):
+def test_existing_worker_retries_pending_intents_without_browser(tmp_path, monkeypatch):
+    import backend.app
+    assert backend.app.WORKER_INTERVAL == 15
+    monkeypatch.setattr(backend.app, 'WORKER_INTERVAL', .2)
     with environment(tmp_path) as (app,client,user,rid,_):
         runtime=app.state.orchestrator
         original=runtime.approval_notifier
