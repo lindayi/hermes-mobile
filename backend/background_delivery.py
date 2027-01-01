@@ -355,7 +355,9 @@ class BackgroundDeliveryService:
         sizes = db.execute('SELECT length(CAST(input AS BLOB)),length(CAST(output AS BLOB)) '
                            'FROM runs WHERE id=?', (run['id'],)).fetchone()
         budget.reserve(sizes)
-        turn = db.execute('SELECT input,output FROM runs WHERE id=?', (run['id'],)).fetchone()
+        journal_columns = {row[1] for row in db.execute('PRAGMA table_info(runs)')}
+        turn = db.execute('SELECT input,output' + (',created_at' if 'created_at' in journal_columns else '')
+                          + ' FROM runs WHERE id=?', (run['id'],)).fetchone()
         if not isinstance(turn['output'], str):
             return None
         sent = RunJournal.sent_files(db, [run['id']]).get(run['id'])
@@ -406,7 +408,6 @@ class BackgroundDeliveryService:
         processes, rewrites, compressions = structures[sid]
         if compressions:
             from .task_reminder_presentation import reminder_projections
-            journal_columns = {row[1] for row in db.execute('PRAGMA table_info(runs)')}
             times = (dict(db.execute('SELECT created_at,updated_at FROM runs WHERE id=?', (run['id'],)).fetchone())
                      if {'created_at', 'updated_at'} <= journal_columns else {})
             admission = dict(run=dict(turn, id=run['id'], status=run['status'], **times),
@@ -422,8 +423,9 @@ class BackgroundDeliveryService:
         # read snapshot. Tool bodies and function arguments never enter Python.
         call_size = 'length(CAST(tool_call_id AS BLOB))' if 'tool_call_id' in columns else '0'
         call_field = ',tool_call_id' if 'tool_call_id' in columns else ''
+        stamp = 'timestamp' if 'timestamp' in columns else 'NULL'
         rows, first = [], None
-        for meta in native.execute('''SELECT id,
+        for meta in native.execute('SELECT id,' + stamp + ''' AS timestamp,
                 CASE WHEN role IN ('user','assistant','tool','system') THEN role ELSE '' END AS role,
                 CASE WHEN role IN ('user','assistant') THEN length(CAST(content AS BLOB)) END AS body_size,
                 CASE WHEN role='assistant' THEN length(CAST(tool_calls AS BLOB)) END AS calls_size,
@@ -433,7 +435,7 @@ class BackgroundDeliveryService:
             budget.reserve([meta['body_size'], meta['calls_size'], meta['id_size']])
             if meta['id'] in processes:
                 continue
-            row = dict(id=meta['id'], role=meta['role'], content=None, tool_calls=None)
+            row = dict(id=meta['id'], role=meta['role'], content=None, tool_calls=None, timestamp=meta['timestamp'])
             if meta['role'] in ('user', 'assistant'):
                 row['content'] = native.execute('SELECT id,content FROM messages WHERE session_id=? AND id=?',
                                                (sid, meta['id'])).fetchone()['content']
@@ -455,7 +457,7 @@ class BackgroundDeliveryService:
                                                    (sid, meta['id'])).fetchone()[0]
             rows.append(row)
             if first is None:
-                first = _first_turn_row(iter([row]), processes)
+                first = _first_turn_row(iter([row]), processes, turn)
                 if first is not None and not matches_user(first, turn):
                     return None
         if _completed_turn(iter(rows), turn, tool_events, processes):

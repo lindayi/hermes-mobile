@@ -143,7 +143,7 @@ def reminder_projections(connection, session_id, columns, snapshot, compressions
             if first is not None and _ordinary_user(row, processes):
                 break
             if first is None:
-                first = _first_turn_row(iter([row]), processes)
+                first = _first_turn_row(iter([row]), processes, run)
                 if first is None:
                     continue
                 # A message with files is saved with the text about them.

@@ -164,10 +164,22 @@ def _ordinary_user(row, processes=()):
             and not _non_turn_user(row['content']))
 
 
-def _first_turn_row(rows, processes=()):
-    """Only explicit non-turn rows may precede an admitted user."""
+def _saved_again(row, run):
+    """An old answer or tool row that compression saved again after this run was admitted.
+
+    It gets a new ID and keeps its old time. A user row is never skipped for its time.
+    """
+    if run is None or row['role'] not in ('assistant', 'tool'):
+        return False
+    at, since = (source[name] if name in source.keys() else None
+                 for source, name in ((row, 'timestamp'), (run, 'created_at')))
+    return isinstance(at, (int, float)) and isinstance(since, (int, float)) and at < since
+
+
+def _first_turn_row(rows, processes=(), run=None):
+    """Only explicit non-turn rows, and older rows saved again, may precede an admitted user."""
     return next((row for row in rows if row['role'] != 'system'
-                 and row['id'] not in processes
+                 and row['id'] not in processes and not _saved_again(row, run)
                  and not (row['role'] == 'user' and _non_turn_user(row['content']))), None)
 
 
@@ -186,7 +198,7 @@ def _completed_turn(rows, run, tool_events=(), processes=(), reminders=()):
         if not isinstance(call_id, str) or not call_id:
             return None
         expected.add(call_id)
-    first = _first_turn_row(rows, processes)
+    first = _first_turn_row(rows, processes, run)
     if not matches_user(first, run, reminders):
         return None
     last, results = first, set()
@@ -357,11 +369,11 @@ def _rewritten_turn_ids(connection, session_id, anchor, run, rewrites, processes
     origins = {}
     for old, new in rewrites.items():
         origins[new] = min(old, origins.get(new, old))
-    query = ('SELECT id,role,content FROM messages WHERE session_id=? AND id>?'
+    query = ('SELECT id,role,content,timestamp FROM messages WHERE session_id=? AND id>?'
              ' AND (active=1 OR compacted=1) ORDER BY id')
     admitted = None
     for boundary in anchors:
-        first = _first_turn_row(iter(connection.execute(query, (session_id, boundary))), processes)
+        first = _first_turn_row(iter(connection.execute(query, (session_id, boundary))), processes, run)
         if matches_user(first, run, reminders):
             admitted = first['id']
             break
@@ -649,10 +661,10 @@ class NativeCatalog:
                 matched = complete = False
                 if (start and end and start['canonical_session_id'] == session_id
                         and end['canonical_session_id'] == session_id):
-                    query = ('SELECT id,role,content,tool_calls FROM messages WHERE session_id=? AND id>? AND id<=?'
+                    query = ('SELECT id,role,content,tool_calls,timestamp FROM messages WHERE session_id=? AND id>? AND id<=?'
                              + visibility + ' ORDER BY id')
                     args = (session_id, boundary, end['message_id'])
-                    first = _first_turn_row(iter(c.execute(query, args)), processes)
+                    first = _first_turn_row(iter(c.execute(query, args)), processes, old)
                     matched = matches_user(first, old, reminders)
                     complete = matched and isinstance(old['output'], str) and _completed_turn(iter(c.execute(query, args)), old, processes=processes, reminders=reminders)
                 if matched:
@@ -695,11 +707,11 @@ class NativeCatalog:
                 if (run['status'] == 'completed' and isinstance(run['output'], str)
                         and anchor['canonical_session_id'] == session_id):
                     call_field = ',tool_call_id' if 'tool_call_id' in columns else ''
-                    query = ('SELECT id,role,content,tool_calls' + call_field
+                    query = ('SELECT id,role,content,tool_calls,timestamp' + call_field
                              + ' FROM messages WHERE session_id=? AND id>?'
                              + visibility + ' ORDER BY id')
                     args = (session_id, anchor['message_id'])
-                    first = _first_turn_row(iter(c.execute(query, args)), processes)
+                    first = _first_turn_row(iter(c.execute(query, args)), processes, run)
                     complete = (not has_guidance and not has_public_text
                                 and matches_user(first, run, reminders)
                                 and _completed_turn(iter(c.execute(query, args)), run,
@@ -720,9 +732,9 @@ class NativeCatalog:
                 elif overlay:
                     # Only the first anchored turn belongs to the overlay. A
                     # later external user starts a distinct native turn.
-                    tail = c.execute('SELECT id,role,content FROM messages WHERE session_id=? AND id>?'
+                    tail = c.execute('SELECT id,role,content,timestamp FROM messages WHERE session_id=? AND id>?'
                                      + visibility + ' ORDER BY id', (session_id, anchor['message_id']))
-                    first = _first_turn_row(iter(tail), processes)
+                    first = _first_turn_row(iter(tail), processes, run)
                     matched = (matches_user(first, run, reminders)
                                and anchor['canonical_session_id'] == session_id)
                     if matched:
