@@ -55,7 +55,8 @@ async function open(t,{width=390,theme='light'}={}) {
   return {page,ask,enter,
     pick:files=>page.locator('.photo-input').setInputFiles(files.map(([name,buffer,mimeType='application/octet-stream'])=>({name,buffer:Buffer.from(buffer),mimeType}))),
     async send(text){if(text)await page.getByRole('textbox',{name:'Message Hermes',exact:true}).fill(text);await page.getByRole('button',{name:'Send message',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.photo-status').hidden && !document.querySelector('.send-state'));},
-    async reopen(){await page.getByRole('button',{name:'Back to chats'}).click();await enter();await page.locator('.messages .user-message').first().waitFor();}};
+    // Beside the list there is no way back, so a wide screen loads the page again.
+    async reopen(){if(width<900)await page.getByRole('button',{name:'Back to chats'}).click();else{await page.reload();await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);}await enter();await page.locator('.messages .user-message').first().waitFor();}};
 }
 
 // What the owner can see and press, measured in the page.

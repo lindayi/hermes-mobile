@@ -753,10 +753,17 @@ def photo_client(tmp_path, *, gateway_client=None, raise_server_exceptions=True,
     app = create_app(Settings(state_dir=tmp_path / 'app', profiles={'default': home},
                               bootstrap_secret=BOOTSTRAP, **settings_options),
                      gateway_client=gateway_client)
+    app.state.attachment_cleanup_error = None
     with TestClient(app, base_url=ORIGIN,
                     raise_server_exceptions=raise_server_exceptions) as client:
         client.headers['Origin'] = ORIGIN
         enroll(client)
+        # The worker cleans up once at the start and then pauses for 15 seconds. Wait for
+        # the first time, so that it does not take the files or handles that a test counts.
+        deadline = time.monotonic() + 10
+        while app.state.attachment_cleanup_error is None and time.monotonic() < deadline:
+            time.sleep(.005)
+        assert app.state.attachment_cleanup_error is False
         yield app, client
 
 
