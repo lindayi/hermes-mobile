@@ -49,12 +49,12 @@ test('background receipt splits a native tool group at the event boundary withou
  const snapshot={items:[{id:1,role:'user',content:'Request',timestamp:100},{id:2,role:'tool',name:'first_tool',content:'First done',timestamp:110},{id:3,role:'tool',name:'second_tool',content:'Second done',timestamp:120},{id:4,role:'assistant',content:'Final answer',timestamp:130}],run:null};
  const h=await setup(p=>p.endsWith('/background')?{items}:undefined,snapshot);
  try{
-  await h.open();const group=h.doc.querySelector('.tool-activity'),rows=[...group.querySelectorAll('.tool-preview')];group.open=true;
+  await h.open();const group=h.doc.querySelector('.tool-activity'),rows=[...group.querySelectorAll('.tool-preview')];
   items=[item('split',{origin_session_id:'s1',origin_message_id:1,event_at:115})];await h.event('focus');
-  const card=h.doc.querySelector('[data-background-id]');assert.equal(card.previousElementSibling,group);assert.equal(card.nextElementSibling?.querySelector('.tool-name')?.textContent,'second_tool','later tools belong after the receipt, not in the earlier folded group');
-  assert.deepEqual([...h.doc.querySelectorAll('.tool-preview')],rows);assert.equal(group.open,true);assert.equal(card.nextElementSibling.open,true);assert.equal(group.querySelectorAll('.tool-preview').length,1);
+  const card=h.doc.querySelector('[data-background-id]');assert.equal(card.previousElementSibling,group);assert.equal(card.nextElementSibling?.querySelector('.tool-preview')?.dataset.tool,'second_tool','later tools belong after the receipt, not in the earlier group');
+  assert.deepEqual([...h.doc.querySelectorAll('.tool-preview')],rows);assert.equal(group.querySelectorAll('.tool-preview').length,1);
   card.open=true;await h.event('focus');assert.equal(h.doc.querySelectorAll('.tool-activity').length,2);assert.equal(h.doc.querySelector('[data-background-id]'),card);assert.equal(card.open,true);
-  click(h.doc,'Sessions');await tick();await h.open();assert.equal(h.doc.querySelector('[data-background-id]').nextElementSibling?.querySelector('.tool-name')?.textContent,'second_tool');
+  click(h.doc,'Sessions');await tick();await h.open();assert.equal(h.doc.querySelector('[data-background-id]').nextElementSibling?.querySelector('.tool-preview')?.dataset.tool,'second_tool');
  }finally{h.close();}
 });
 
@@ -321,14 +321,14 @@ for(const mode of ['online','replay','materialized'])test(`consecutive delta bou
  const h=await setup(p=>p.endsWith('/background')?{items}:undefined,snapshot);
  try{
   await h.open();if(mode==='online')for(const e of events)h.streams[0].emit(e.name,{...e.data,observed_at:e.observed_at},String(e.id));
-  assert.equal(h.doc.querySelectorAll('.activity-summary').length,1,'consecutive deltas remain one disclosure without a boundary');
-  const first=h.doc.querySelector('.activity-summary');first.open=false;
+  assert.equal(h.doc.querySelectorAll('.activity-summary').length,1,'consecutive deltas remain one note without a boundary');
+  const first=h.doc.querySelector('.activity-summary');
   items=[item('delta-boundary',{origin_run_id:'r1',origin_session_id:'s1',event_at:115})];await h.event('focus');
   const card=h.doc.querySelector('[data-background-id]');
   assert.equal(card.previousElementSibling.querySelector('.markdown').textContent,'EARLIER ');
   assert.equal(card.nextElementSibling.querySelector('.markdown').textContent,'LATER');
-  assert.equal(card.nextElementSibling.nextElementSibling.querySelector('.tool-name').textContent,'last_tool');
-  assert.equal(card.previousElementSibling,first);assert.equal(first.open,false);assert.equal(card.nextElementSibling.open,false);
+  assert.equal(card.nextElementSibling.nextElementSibling.querySelector('.tool-preview').dataset.tool,'last_tool');
+  assert.equal(card.previousElementSibling,first);
   await h.event('focus');assert.equal(h.doc.querySelectorAll('.activity-summary').length,2);
   if(mode==='online'){snapshot.tool_replay={run_id:'r1',cursor:3,events};}
   click(h.doc,'Sessions');await tick();await h.open();
@@ -344,12 +344,12 @@ test('background receipt remains inside live run between timed replay and newer 
  const snapshot={items:[],run:{id:'r1',session_id:'s1',status:'running',input:'Active question',created_at:100},tool_replay:{run_id:'r1',cursor:2,events:[{id:1,name:'tool',observed_at:110,data:{name:'first_tool',tool_call_id:'t1',status:'running'}},{id:2,name:'commentary',observed_at:120,data:{id:'c1',text:'Later progress'}}]}};
  const h=await setup(p=>p.endsWith('/background')?{items}:undefined,snapshot);
  try{
-  await h.open();const stream=h.streams[0],live=h.doc.querySelector('.live-message'),first=live.querySelector('.tool-activity');first.open=true;
+  await h.open();const stream=h.streams[0],live=h.doc.querySelector('.live-message'),first=live.querySelector('.tool-activity');
   items=[item('live',{origin_run_id:'r1',origin_session_id:'s1',event_at:115})];await h.event('focus');
   const card=h.doc.querySelector('[data-background-id]');assert.equal(card.parentElement,live,'receipt must interleave inside the live run');assert.equal(card.previousElementSibling,first);assert.match(card.nextElementSibling.textContent,/Later progress/);
   card.open=true;stream.emit('tool',{name:'second_tool',tool_call_id:'t2',status:'running',observed_at:130},'3');stream.emit('tool',{name:'second_tool',tool_call_id:'t2',status:'running',observed_at:130},'3');
   stream.emit('tool',{name:'first_tool',tool_call_id:'t1',status:'completed',observed_at:140},'4');
-  assert.equal(live.querySelectorAll('.tool-preview').length,2);assert.equal(card.previousElementSibling,first,'completion keeps start position');assert.equal(first.open,true);assert.equal(card.open,true);assert.match(card.nextElementSibling.textContent,/Later progress/);assert.ok([...live.children].indexOf(live.querySelectorAll('.tool-activity')[1])>[...live.children].indexOf(card));
+  assert.equal(live.querySelectorAll('.tool-preview').length,2);assert.equal(card.previousElementSibling,first,'completion keeps start position');assert.equal(card.open,true);assert.match(card.nextElementSibling.textContent,/Later progress/);assert.ok([...live.children].indexOf(live.querySelectorAll('.tool-activity')[1])>[...live.children].indexOf(card));
   await h.event('focus');assert.equal(h.doc.querySelector('[data-background-id]'),card);assert.equal(card.parentElement,live);assert.equal(card.open,true);
   click(h.doc,'Sessions');await tick();await h.open();assert.equal(h.doc.querySelector('[data-background-id]').parentElement,h.doc.querySelector('.live-message'));assert.match(h.doc.querySelector('[data-background-id]').nextElementSibling.textContent,/Later progress/);
  }finally{h.close();}
@@ -359,13 +359,13 @@ test('background live boundary splits grouped replay tools and keeps pending com
  let items=[];const snapshot={items:[],run:{id:'r1',session_id:'s1',status:'running',input:'Active question',created_at:100},tool_replay:{run_id:'r1',cursor:2,events:[{id:1,name:'tool',observed_at:110,data:{name:'first_tool',tool_call_id:'t1',status:'running'}},{id:2,name:'tool',observed_at:120,data:{name:'second_tool',tool_call_id:'t2',status:'running'}}]}};
  const h=await setup(p=>p.endsWith('/background')?{items}:undefined,snapshot);
  try{
-  await h.open();const live=h.doc.querySelector('.live-message'),stream=h.streams[0],first=live.querySelector('.tool-activity');first.open=true;
+  await h.open();const live=h.doc.querySelector('.live-message'),stream=h.streams[0],first=live.querySelector('.tool-activity');
   items=[item('between-tools',{origin_run_id:'r1',origin_session_id:'s1',event_at:115})];await h.event('focus');const card=h.doc.querySelector('[data-background-id]');
-  assert.equal(card.parentElement,live);assert.equal(card.previousElementSibling,first);assert.equal(card.nextElementSibling?.querySelector('.tool-name')?.textContent,'second_tool');
+  assert.equal(card.parentElement,live);assert.equal(card.previousElementSibling,first);assert.equal(card.nextElementSibling?.querySelector('.tool-preview')?.dataset.tool,'second_tool');
   stream.emit('tool',{name:'second_tool',tool_call_id:'t2',status:'completed',observed_at:125},'3');stream.emit('tool',{name:'third_tool',tool_call_id:'t3',status:'running',observed_at:130},'4');
-  assert.deepEqual([...live.querySelectorAll('.tool-name')].map(n=>n.textContent),['first_tool','second_tool','third_tool']);assert.equal(first.querySelectorAll('.tool-preview').length,1);assert.equal(card.nextElementSibling.querySelector('.tool-preview').dataset.status,'completed');
+  assert.deepEqual([...live.querySelectorAll('.tool-preview')].map(n=>n.dataset.tool),['first_tool','second_tool','third_tool']);assert.equal(first.querySelectorAll('.tool-preview').length,1);assert.equal(card.nextElementSibling.querySelector('.tool-preview').dataset.status,'completed');
   items.push(item('after-tools',{origin_run_id:'r1',origin_session_id:'s1',event_at:135}));await h.event('focus');const last=h.doc.querySelector('[data-background-id="after-tools"]');stream.emit('tool',{name:'fourth_tool',tool_call_id:'t4',status:'running',observed_at:140},'5');
-  assert.equal(last.nextElementSibling?.querySelector('.tool-name')?.textContent,'fourth_tool','new tools do not grow the pre-receipt group');assert.equal(first.open,true);assert.equal(h.doc.querySelector('.notice').hidden,true);
+  assert.equal(last.nextElementSibling?.querySelector('.tool-preview')?.dataset.tool,'fourth_tool','new tools do not grow the pre-receipt group');assert.equal(h.doc.querySelector('.notice').hidden,true);
  }finally{h.close();}
 });
 

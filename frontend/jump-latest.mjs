@@ -38,9 +38,9 @@ export function observeLatest(messages,button,icon,current=()=>true) {
   };
   function showApproval(card) {
     const view=messages.getBoundingClientRect(),box=card.getBoundingClientRect();
-    // Keep clear of the sticky Activity bar above and of this button below.
-    const bar=card.parentElement.querySelector(':scope > .live-activity-heading')?.offsetHeight || 0,top=view.top+bar,space=view.height-bar-button.offsetHeight-16;
-    messages.scrollTop+=box.height>space?box.top-top:box.top+box.height/2-top-space/2;
+    // Keep clear of this button below.
+    const space=view.height-button.offsetHeight-16;
+    messages.scrollTop+=box.height>space?box.top-view.top:box.top+box.height/2-view.top-space/2;
   }
   const press=()=>{
     const card=approval?.isConnected && approval.dataset.needed==='true'?approval:null,focused=doc.activeElement;

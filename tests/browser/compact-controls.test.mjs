@@ -21,8 +21,8 @@ async function setup({status=null,last=false,request}={}){
  return {items:[]};}},win);
  return {doc,win,calls,streams,app,async open(){control(doc,'Fixture').click();await tick();},close(){app.destroy();win.close();}};
 }
-for(const status of ['queued','running','waiting_for_approval'])test(`${status}: Stop stays in Activity and never posts the draft`,async()=>{
- const h=await setup({status});try{await h.open();const b=control(h.doc,'Stop run');assert.equal(b.parentElement,h.doc.querySelector('.live-activity-heading'));assert.equal(b.closest('details'),null);assert.equal(b.textContent.trim(),'Stop');assert.equal(h.doc.querySelector('.composer [aria-label="Stop run"]'),null);assert.equal(control(h.doc,'Send message'),undefined);
+for(const status of ['queued','running','waiting_for_approval'])test(`${status}: Stop stays on the run line and never posts the draft`,async()=>{
+ const h=await setup({status});try{await h.open();const b=control(h.doc,'Stop run');assert.equal(b.parentElement,h.doc.querySelector('.run-line'));assert.equal(b.closest('details'),null);assert.equal(b.textContent.trim(),'Stop');assert.equal(h.doc.querySelector('.composer [aria-label="Stop run"]'),null);assert.equal(control(h.doc,'Send message'),undefined);
  const input=h.doc.querySelector('textarea');input.value='Never dispatch this draft';input.dispatchEvent(new h.win.Event('input'));b.click();b.click();h.doc.querySelector('.composer').dispatchEvent(new h.win.Event('submit',{cancelable:true}));await tick();
  assert.deepEqual(h.calls.filter(c=>c.o.method==='POST'),[{p:'/runs/r/stop',o:{method:'POST',body:{}}}]);assert.equal(input.value,'Never dispatch this draft');assert.equal(b.disabled,true);assert.equal(b.getAttribute('aria-label'),'Stop run');
  h.streams[0].emit('done',{status:'cancelled'});const send=control(h.doc,'Send message');assert.ok(send);assert.equal(send.disabled,false);assert.equal(control(h.doc,'Stop run'),undefined);assert.equal(input.value,'Never dispatch this draft');

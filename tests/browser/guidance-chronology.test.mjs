@@ -35,7 +35,7 @@ async function setup(source){
 
 const order=doc=>[...doc.querySelector('.live-message').children]
  .filter(node=>node.matches('.tool-activity,[data-guidance-key]'))
- .map(node=>node.dataset.guidanceKey?'GUIDANCE':[...node.querySelectorAll('.tool-name')].map(name=>name.textContent).join(','))
+ .map(node=>node.dataset.guidanceKey?'GUIDANCE':[...node.querySelectorAll('.tool-preview')].map(row=>row.dataset.tool).join(','))
  .filter(Boolean);
 
 for(const source of ['POST','controls'])for(const event of ['steering','steer']){

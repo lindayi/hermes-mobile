@@ -81,7 +81,7 @@ test('late stop acknowledgement cannot regress completed status or warn another 
  const stop=deferred();const h=await harness({request:path=>path.endsWith('/stop') ? stop.promise : undefined});try{
   await h.open();click(h.doc,'Stop run');await tick();h.streams[0].emit('done',{status:'completed',output:'Finished'});
   stop.resolve({status:'stopping'});await tick();
-  assert.match(h.doc.querySelector('.live-message [role=status]').textContent,/completed/);
+  assert.equal(h.doc.querySelector('.run-line').hidden,true);assert.equal(h.doc.querySelector('.conversation-status').dataset.state,'idle');
   assert.doesNotMatch(h.doc.querySelector('.notice').textContent,/Stop requested/);
  }finally{h.close();}
 });

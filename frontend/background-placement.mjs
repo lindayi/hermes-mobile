@@ -9,14 +9,14 @@ export function markHistoryNode(node, message, sessionId) {
   if (Number.isFinite(message.observed_at ?? message.timestamp)) node.dataset.historyTime=String(message.observed_at ?? message.timestamp);
   if (message.role==='user' && message.kind!=='guidance') node.dataset.turnStart='true';
   // Grouping moves rows, so keep the original native boundary on each row.
-  if (node.matches?.('details.tool-activity'))
+  if (node.matches?.('.tool-activity'))
     for (const row of node.querySelector('.tool-rows').children) markHistoryNode(row,message,sessionId);
   return node;
 }
 
 export function backgroundPlacement(messages, item, history) {
-  const native=(history || [...messages.children].filter(node=>!node.dataset.backgroundId && !node.classList.contains('background-omitted') && !node.matches('.turn-fold,.turn-kinds,.turn-failed')))
-    .flatMap(node=>node.matches?.('details.tool-activity') ? [...node.querySelector('.tool-rows').children] : [node]);
+  const native=(history || [...messages.children].filter(node=>!node.dataset.backgroundId && !node.classList.contains('background-omitted') && !node.matches('.turn-fold,.turn-kinds,.turn-failed,.steps-earlier')))
+    .flatMap(node=>node.matches?.('.tool-activity') ? [...node.querySelector('.tool-rows').children] : [node]);
   const turns=native.filter(node=>node.dataset.turnStart==='true');
   const originSession=item.origin_session_id || item.session_id;
   const runTargets=typeof item.origin_run_id==='string' && item.origin_run_id ? native.filter(node=>node.dataset.historyRun===item.origin_run_id && node.dataset.historySession===originSession) : [];

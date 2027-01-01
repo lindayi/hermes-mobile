@@ -3,7 +3,7 @@
 // handlers, and everything that could decide, stop, retry or send is taken out.
 export const MAX_VIEWS=8,MAX_CHARS=300000,MAX_NODES=6000;
 const ACTIONS='.approval-card,[data-needed],.notification-target,.notification-unavailable,form,input,textarea,select';
-const PASSIVE='.message-copy,.copy-code,.model-image,.turn-fold>button,button.file-chip';
+const PASSIVE='.message-copy,.copy-code,.model-image,.turn-fold>button,.turn-kinds>button,.turn-failed>button,.steps-earlier,button.file-chip';
 
 function passive(node) {
   if(node.matches(ACTIONS))return null;

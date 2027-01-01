@@ -413,7 +413,7 @@ test('successful run reconnects by ID, streams text without resubmission and sto
   click(doc,'Live chat');await tick();
   doc.querySelector('textarea').value='Hello'; click(doc,'Send message');await tick();
   assert.equal(streams[0]?.url,'/hermes/app-api/runs/r1/events');
-  assert.equal(doc.querySelector('[aria-label="Send message"]'),null,'one active turn replaces Send');assert.equal(doc.querySelector('.live-activity-heading [aria-label="Stop run"]').disabled,false);assert.equal(doc.querySelector('.composer [aria-label="Stop run"]'),null);
+  assert.equal(doc.querySelector('[aria-label="Send message"]'),null,'one active turn replaces Send');assert.equal(doc.querySelector('.run-line [aria-label="Stop run"]').disabled,false);assert.equal(doc.querySelector('.composer [aria-label="Stop run"]'),null);
   streams[0].emit('delta',{text:'A real response'});
   assert.match(doc.body.textContent,/A real response/);
   click(doc,'Stop run');await tick();
@@ -948,15 +948,12 @@ test('live tool events update a compact preview with native success/failure inst
     return {items:[]};
   },win=>{win.EventSource=Events;});
   click(doc,'Live tools');await tick();doc.querySelector('textarea').value='Go';click(doc,'Send message');await tick();
-  const card=doc.querySelector('.live-message details.tool-activity');assert.ok(card,'live uses shared activity card');
-  assert.equal(card.hidden,true,'no empty card before tools run');
+  const card=doc.querySelector('.live-message .tool-activity');
+  assert.equal(card.hidden,true,'nothing shows before tools run');
   events.emit({event:'tool.started',tool:'terminal',summary:'Run: pytest tests'});
-  assert.equal(card.hidden,false);assert.equal(card.open,false);
-  assert.match(card.querySelector('summary').textContent,/Run: pytest tests/);
-  card.open=true;
+  assert.equal(card.hidden,false);assert.match(card.textContent,/Run: pytest tests/);
   assert.equal(doc.querySelector('.live-message .tool-preview').dataset.status,'running');
   events.emit({event:'tool.completed',tool:'terminal',error:false});
-  assert.equal(card.open,true,'completion preserves disclosure state');
   assert.match(card.querySelector('.tool-rows').textContent,/Run: pytest tests/,'completion retains started summary');
   assert.equal(doc.querySelector('.live-message .tool-preview').dataset.status,'success');
   assert.equal(doc.querySelectorAll('.live-message .tool-preview').length,1);
@@ -966,7 +963,7 @@ test('live tool events update a compact preview with native success/failure inst
   app.destroy();
 });
 
-test('public activity summaries are foldable without exposing private reasoning fields',async()=>{
+test('progress notes are plain text without exposing private reasoning fields',async()=>{
   const {doc}=await setup(async path=>{
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Activity summary'}],total:1};
@@ -977,8 +974,7 @@ test('public activity summaries are foldable without exposing private reasoning 
     ]};
   });
   click(doc,'Activity summary');await tick();
-  const card=doc.querySelector('details.activity-summary');assert.ok(card);assert.equal(card.open,true);card.open=false;assert.equal(card.open,false,'public progress remains collapsible');
-  assert.match(card.querySelector('summary').textContent,/Progress/);
+  const card=doc.querySelector('.activity-summary');assert.ok(card);assert.equal(card.querySelector('summary,time,button'),null);
   assert.match(card.querySelector('.markdown').textContent,/check the available dates/);
   assert.doesNotMatch(doc.body.textContent,/PRIVATE REASONING|PRIVATE ANALYSIS/);
   assert.equal(doc.querySelectorAll('.assistant-message').length,1);
@@ -1014,7 +1010,7 @@ test('only assistant answers have a compact Copy control, not user messages',asy
   assert.notEqual(copy.textContent,'Copy');
 });
 
-test('saved tool runs share one compact foldable activity card with useful bounded summaries',async()=>{
+test('saved tool runs share one plain list with useful bounded words',async()=>{
   const {doc}=await setup(async path=>{
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Tool cards'}],total:1};
@@ -1025,10 +1021,7 @@ test('saved tool runs share one compact foldable activity card with useful bound
     ]};
   });
   click(doc,'Tool cards');await tick();
-  const card=doc.querySelector('details.tool-activity');assert.ok(card,'history uses a card');
-  assert.equal(card.open,false);assert.equal(doc.querySelectorAll('details.tool-activity').length,1);
-  assert.match(card.querySelector('summary').textContent,/2 tools/);
-  assert.equal(card.dataset.status,'failed');
+  const card=doc.querySelector('.tool-activity');assert.equal(doc.querySelectorAll('.tool-activity').length,1);
   assert.equal(card.querySelectorAll('.tool-rows .tool-preview').length,2);
   assert.match(card.querySelector('.tool-rows').textContent,/Search: Toronto forecast/);
   assert.match(card.querySelector('.tool-rows').textContent,/Read: README.md/);
@@ -1061,27 +1054,23 @@ test('tool history has compact accessible status previews, not empty disclosures
   click(doc,'Tool chat');await tick();
   assert.equal(doc.querySelectorAll('.tool-preview').length,4);
   assert.equal(doc.querySelectorAll('.messages .assistant-message').length,0);
-  assert.equal(doc.querySelectorAll('.messages details.tool-activity').length,1);
+  assert.equal(doc.querySelectorAll('.messages .tool-activity').length,1);
   assert.doesNotMatch(doc.querySelector('.messages').textContent,/null|logs are not shown/);
   // Without a recorded command, the output is the detail of its own step.
-  assert.deepEqual([...doc.querySelectorAll('.tool-summary')].map(node=>node.textContent),['Arguments/output not recorded','RAW OUTPUT','RAW OUTPUT','RAW OUTPUT']);
-  for(const [status,symbol,label] of [['success','✓','Succeeded'],['failed','×','Failed'],['unknown','?','Status unavailable']]){
-    const item=doc.querySelector(`.tool-preview[data-status="${status}"]`);
-    assert.ok(item);assert.match(item.textContent,new RegExp(label));assert.ok(item.textContent.includes(symbol));
-  }
+  assert.deepEqual([...doc.querySelectorAll('.tool-line')].map(node=>node.textContent),['Searched the web (result not known)','Ran a command: RAW OUTPUT','Read a web page (did not work): RAW OUTPUT','calendar (result not known): RAW OUTPUT']);
 });
 
-test('native private context is hidden and tool output stays inside its collapsed card',async()=>{
+test('native private context is hidden and tool output stays inside its folded step',async()=>{
   const {doc}=await setup(async path=>{
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Safe chat'}],total:1};
-    return {items:[{role:'system',content:'SYSTEM SECRET'},{role:'assistant',channel:'analysis',content:'PRIVATE REASONING'},{role:'tool',name:'calendar',content:'RAW TOOL LOG'},{role:'assistant',channel:'commentary',content:'Checking your calendar.'},{role:'assistant',content:'Your answer.'}]};
+    return {items:[{role:'user',content:'My question'},{role:'system',content:'SYSTEM SECRET'},{role:'assistant',channel:'analysis',content:'PRIVATE REASONING'},{role:'tool',name:'calendar',content:'RAW TOOL LOG'},{role:'assistant',channel:'commentary',content:'Checking your calendar.'},{role:'assistant',content:'Your answer.'}]};
   });
   click(doc,'Safe chat');await tick();
   assert.doesNotMatch(doc.body.textContent,/SYSTEM SECRET|PRIVATE REASONING/);
-  assert.equal(doc.querySelector('.tool-activity').open,false);
+  assert.ok(doc.querySelector('.tool-activity').hasAttribute('data-step-folded'));
   for(const node of doc.querySelectorAll('.messages *'))if([...node.childNodes].some(child=>child.nodeType===3 && child.data.includes('RAW TOOL LOG')))assert.ok(node.closest('.tool-activity'));
-  assert.match(doc.body.textContent,/Progress/);assert.match(doc.body.textContent,/Your answer/);
+  assert.match(doc.body.textContent,/Checking your calendar/);assert.match(doc.body.textContent,/Your answer/);
   assert.ok(doc.querySelector('.tool-preview'));
   assert.ok(doc.querySelector('details.tool-activity .tool-rows'),'tool disclosure contains actual status rows');
   click(doc,'Session details');click(doc,'Rename session');await tick();

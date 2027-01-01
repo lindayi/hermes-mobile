@@ -86,7 +86,6 @@ test('streamed text never shows leading or trailing blank lines and keeps the on
     assert.equal(h.output().dataset.historyTime,'120','the first visible text sets the time');
     await h.emit('tool',{tool:'read_file',tool_call_id:'1',status:'completed',observed_at:160});
     assert.deepEqual(h.progress(),['First\n\nSecond  ']);assert.equal(h.output().textContent,'');
-    assert.doesNotMatch(h.doc.querySelector('.activity-preview').textContent,/^\s/);
     await h.emit('delta',{text:'\n\nNext',observed_at:170});await h.emit('tool',{tool:'terminal',tool_call_id:'2',status:'completed',observed_at:180});
     assert.deepEqual(h.progress(),['First\n\nSecond  ','Next']);
     assert.deepEqual([...h.doc.querySelectorAll('.activity-summary')].map(node=>node.dataset.historyTime),['120','170']);

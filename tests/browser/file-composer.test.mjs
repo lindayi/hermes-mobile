@@ -288,7 +288,7 @@ using('Activity does not show the path of a file that the agent opens',{history:
   {id:2,role:'assistant',content:'',timestamp:2,tool_calls:[['read_file',{path:`/state/attachments/files/${'0a1b2c3d'.repeat(4)}.pdf`}],['terminal',{command:`du -h /state/attachments/files/${'0a1b2c3d'.repeat(4)}.pdf`}]]
     .map(([name,args],index)=>({id:`c${index}`,function:{name,arguments:JSON.stringify(args)}}))},
   {id:3,role:'assistant',content:'Done',timestamp:3}]},async h=>{
-  assert.equal(h.doc.querySelectorAll('.tool-summary').length,2);
+  assert.deepEqual([...h.doc.querySelectorAll('.tool-line')].map(node=>node.textContent),['Read a file (result not known)','Ran a command (result not known)']);
   assert.doesNotMatch(h.doc.querySelector('.messages').textContent,/attachments|0a1b2c3d/);
 });
 

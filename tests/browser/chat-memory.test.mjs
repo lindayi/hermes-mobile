@@ -66,10 +66,10 @@ test('nothing in a saved view can be pressed, answered, stopped or sent',async()
   const h=await app({run:{id:'r',session_id:'s',status:'running',input:'Go',created_at:100},approvals:[approval]});try{
     await h.open();await waitFor(()=>h.$('.live-message'));await h.ready();
     await h.emit('approval',approval);await waitFor(()=>h.$('.approval-card'),'approval card');await h.emit('delta',{text:'So far `code`\n',observed_at:110});
-    assert.ok(h.button('Stop response') || h.$('.live-activity-heading button'),'the live view has Stop');
+    assert.ok(h.$('.run-line button'),'the live view has Stop');
     await h.leave();const release=h.pause(),before=h.server.requests.length;await h.open();const saved=h.saved();assert.ok(saved);
     assert.equal(saved.querySelectorAll('.approval-card,[data-needed],input,textarea,select,form').length,0);
-    assert.equal([...saved.querySelectorAll('button')].filter(node=>!node.disabled).length,0);assert.equal(saved.querySelectorAll('.live-activity-heading button').length,0);
+    assert.equal([...saved.querySelectorAll('button')].filter(node=>!node.disabled).length,0);assert.equal(h.$('.run-line button'),null,'and no Stop beside it');
     for(const node of saved.querySelectorAll('button'))node.click();
     const send=h.button('Send message');assert.equal(send.disabled,true);h.box().value='Draft';h.box().dispatchEvent(new h.win.Event('input'));send.click();h.$('form.composer').dispatchEvent(new h.win.Event('submit',{cancelable:true}));await tick();
     assert.deepEqual(h.server.requests.slice(before).filter(path=>!path.startsWith('GET ')),[],'nothing was sent');
@@ -170,19 +170,19 @@ test('what was open when the chat was left is still open after the update',async
     await h.open();await h.ready();
     const lines=()=>[...h.doc.querySelectorAll('.turn-fold>button')],cards=()=>[...h.doc.querySelectorAll('.messages .tool-activity')];
     assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['false','false']);
-    lines()[0].click();cards()[0].open=true;await h.leave();
+    lines()[0].click();h.$('.turn-kinds>button').click();await h.leave();
     const release=h.pause();await h.open();
-    assert.equal(cards()[0].open,true,'open in the saved view');assert.equal(lines()[0].getAttribute('aria-expanded'),'true');
+    assert.equal(cards()[0].hasAttribute('data-step-folded'),false,'open in the saved view');assert.equal(lines()[0].getAttribute('aria-expanded'),'true');
     release();await h.ready();
     assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['true','false'],'only the line the reader opened');
-    assert.deepEqual(cards().map(node=>node.open),[true,false]);assert.equal(cards()[0].hasAttribute('data-step-folded'),false);assert.equal(cards()[1].hasAttribute('data-step-folded'),true);
+    assert.equal(cards()[0].hasAttribute('data-step-folded'),false);assert.equal(cards()[1].hasAttribute('data-step-folded'),true);
     lines()[0].click();assert.equal(lines()[0].getAttribute('aria-expanded'),'false','and it still closes');
   }finally{h.end();}
 });
 test('what the reader closed over the saved view stays closed',async()=>{
-  const h=await app();h.server.items.s.push({id:3,role:'assistant',channel:'commentary',content:'A note on the way',timestamp:30});try{
-    await h.open();await h.ready();const note=()=>h.$('.messages .activity-summary');assert.equal(note().open,true);await h.leave();
-    const release=h.pause();await h.open();note().open=false;release();await h.ready();assert.equal(note().open,false);
+  const h=await app();h.server.items.s.push({id:3,role:'tool',kind:'context_compression',name:'Context compression',status:'completed',content:'A summary',timestamp:30});try{
+    await h.open();await h.ready();const note=()=>h.$('.messages .process-history');note().open=true;await h.leave();
+    const release=h.pause();await h.open();assert.equal(note().open,true);note().open=false;release();await h.ready();assert.equal(note().open,false);
   }finally{h.end();}
 });
 test('a saved message whose ID changed is found by its run, or by its time, role and words, and never confused with another',async()=>{
