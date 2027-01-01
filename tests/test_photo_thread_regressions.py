@@ -32,14 +32,17 @@ def test_text_only_native_413_does_not_misdiagnose_photos():
     asyncio.run(scenario())
 
 
-def test_photo_picker_accept_matches_supported_formats():
-    source = (Path(__file__).resolve().parents[1] / 'frontend/ui.mjs').read_text()
-    accept = re.search(r"class:'photo-input'.*?accept:'([^']+)'", source).group(1)
-    assert set(accept.split(',')) == {
-        'image/jpeg', 'image/png', 'image/webp', '.jpg', '.jpeg', '.png', '.webp'}
-    # Defensive validation must still reject pasted or otherwise supplied HEIC.
-    assert "'image/heic'" in source
-    assert "'image/heif'" in source
+def test_picker_takes_any_file_and_only_supported_formats_are_photos():
+    frontend = Path(__file__).resolve().parents[1] / 'frontend'
+    picker = re.search(r"h\('input',\{class:'photo-input'[^}]*\}", (frontend / 'ui.mjs').read_text()).group()
+    assert 'accept' not in picker
+    source = (frontend / 'attached-files.mjs').read_text()
+    photo = re.search(r'export const isPhoto=.*', source).group()
+    types, endings = (set(re.findall(r"'([^']+)'", part)) for part in re.findall(r'\[([^\]]+)\]', photo))
+    assert types == {'image/jpeg', 'image/png', 'image/webp'}
+    assert endings == {'jpg', 'jpeg', 'png', 'webp'}
+    # HEIC is recognized, so it is never sent to the photo route as it is.
+    assert "['heic','heif']" in re.search(r'export const isHeic=.*', source).group()
 
 
 def test_upload_lease_teardown_holds_writer_lock_until_path_removed(tmp_path, monkeypatch):
