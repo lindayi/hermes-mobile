@@ -276,7 +276,7 @@ test('photo picker icon stays accessible and removal retries only the remaining 
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const browser=await chromium.launch({executablePath:process.env.HERMES_BROWSER||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
     t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await route?.close();});
-    const page=await browser.newPage();page.setDefaultTimeout(5000);
+    const page=await browser.newPage({viewport:{width:390,height:844}});page.setDefaultTimeout(5000);
     await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
     if(scenario.startsWith('legacy')){
      await page.evaluate(attempt=>sessionStorage.setItem('hermes:photo-owner:attempt:photo-session',JSON.stringify(attempt)),legacy);
