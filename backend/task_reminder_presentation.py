@@ -143,7 +143,7 @@ def reminder_projections(connection, session_id, columns, snapshot, compressions
             if first is not None and _ordinary_user(row, processes):
                 break
             if first is None:
-                first = _first_turn_row(iter([row]), processes)
+                first = _first_turn_row(iter([row]), processes, run)
                 if first is None:
                     continue
                 # A message with files is saved with the text about them.
@@ -191,7 +191,8 @@ def reminder_projections(connection, session_id, columns, snapshot, compressions
             candidate = dict(meta, content=None)
             if candidate['role'] == 'user':
                 candidate['content'] = connection.execute('SELECT content FROM messages WHERE id=?', (candidate['id'],)).fetchone()[0]
-            if _first_turn_row(iter([candidate]), processes) is None:
+            # Before the moved boundary an old row still needs the stronger proof above.
+            if _first_turn_row(iter([candidate]), processes, run if candidate['id'] > start else None) is None:
                 continue
             admitted = rewrites.get(candidate['id'], candidate['id'])
             break

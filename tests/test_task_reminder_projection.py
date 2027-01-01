@@ -49,6 +49,19 @@ def test_one_proven_human_and_folded_runtime_child_preserve_raw_database(tmp_pat
     assert catalog.messages('default', 's', snapshot=state, limit=1, offset=2)['items'] == [human]
 
 
+@pytest.mark.parametrize('role,at,folded', [('tool', 11, True), ('assistant', 11, True), ('tool', 21, False), ('user', 11, False)])
+def test_old_rows_saved_again_after_the_admission_do_not_hide_the_human(tmp_path, role, at, folded):
+    catalog, path, state = fixture(tmp_path)
+    with sqlite3.connect(path) as c:
+        for old, new in ((4, 6), (3, 5)):
+            c.execute('UPDATE messages SET id=? WHERE id=?', (new, old))
+        c.execute('INSERT INTO messages(id,role,content,timestamp) VALUES(3,?,?,?)', (role, 'Saved again', at))
+    page = catalog.messages('default', 's', snapshot=state)
+    human = next(row for row in page['items'] if row['id'] == 5)
+    assert ('runtime_reminders' in human, human['content'] == INPUT, page['run'] is None) == (folded, folded, folded)
+    assert 'Saved again' in [row['content'] for row in page['items']]
+
+
 @pytest.mark.parametrize('suffix', ['', TASK.split('\n')[0], SUFFIX + '\nDo the real next request',
     SUFFIX + '\n', '```\n' + SUFFIX + '\n```', SUFFIX.replace('(in_progress)', '(pending)'),
     SUFFIX.replace("skill_view(name='test-driven-development')", "skill_view(name='x'); evil()"),
@@ -129,6 +142,22 @@ def test_materialized_replay_keeps_reminder_with_its_human(tmp_path):
     assert human['runtime_reminders'][0]['content'] == SUFFIX
     assert human['timestamp'] == state['run']['created_at']
     assert sum(r['content'] == 'Deployed' for r in page['items']) == 1
+
+
+def test_a_replayed_turn_keeps_its_place_after_old_rows_saved_again(tmp_path):
+    asked = [('assistant', 'Earlier', 10), ('tool', 'Saved again', 11), ('user', 'First ask', 21),
+             ('assistant', 'First answer', 24), ('user', 'Second ask', 31), ('assistant', 'Second answer', 34)]
+    catalog, _ = database(tmp_path, [dict(role=role, content=content, timestamp=at) for role, content, at in asked])
+    def turn(name, at, boundary, **extra):
+        return dict(run=dict(id=name, input=name + ' ask', output=name + ' answer', status='completed', error=None,
+                             created_at=at, updated_at=at + 5),
+                    anchor=dict(session_id='s', canonical_session_id='s', message_id=boundary),
+                    replay_events=[], tool_events=[], **extra)
+    first = turn('First', 20, 1)
+    first['replay_events'] = [{'id': 1, 'name': 'commentary', 'data': {'text': 'Checking'}, 'observed_at': 22}]
+    page = catalog.messages('default', 's', snapshot=turn('Second', 30, 4, prior=[first]))
+    assert [row['content'] for row in page['items']] == [
+        'Earlier', 'Saved again', 'First ask', 'Checking', 'First answer', 'Second ask', 'Second answer']
 
 
 def test_relocated_anchor_never_skips_an_unrelated_original_first_user(tmp_path):
