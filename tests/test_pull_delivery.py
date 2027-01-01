@@ -420,47 +420,87 @@ catch (e) { console.log(JSON.stringify({reads, writes, outputs, info, error: Str
 '''
 
 
-def run_script(job, api, *, env=None, main=None, sha=SHA):
-    import json
+# Each request runs in a new JavaScript context, so no case can see another one.
+NODE_SERVER = r'''
+const vm = require('node:vm');
+require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+  const {harness, env} = JSON.parse(line);
+  const reply = text => process.stdout.write(JSON.stringify({text}) + '\n');
+  try { vm.runInNewContext(harness, {process: {env}, console: {log: reply}}); }
+  catch (error) { process.stdout.write(JSON.stringify({failure: String(error)}) + '\n'); }
+});
+'''
+NODE_PROCESSES = {}
+
+
+def managed_node():
     import os
     import shutil
-    import subprocess
-    script = production_workflow()['jobs'][job]['steps'][0]['with']['script']
-    main = sha if main is None else main
-    api = {**api, PREFIX + '/git/ref/heads/main': {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': main}}}
-    harness = HARNESS.replace('__INPUT__', json.dumps({'api': api, 'sha': sha})).replace('__SCRIPT__', script)
-    environment = {**os.environ, 'SOURCE_RUN_ID': '10', 'APPROVAL_RUN_ID': '20', 'SOURCE_SHA': sha,
-                   'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_JOB': job, **(env or {})}
     node = os.environ.get('HERMES_TEST_NODE')
     if node is None:
         node = shutil.which('node')
     if not node:
         raise RuntimeError('Managed test runner must provide Node through HERMES_TEST_NODE or PATH')
-    result = subprocess.run([node, '-e', harness],
-                            env=environment, check=True, text=True, capture_output=True, timeout=60)
-    return json.loads(result.stdout)
+    return node
+
+
+def run_node(harness, env):
+    import json
+    import select
+    import subprocess
+    node = managed_node()
+    process = NODE_PROCESSES.get(node)
+    if process is None or process.poll() is not None:
+        process = NODE_PROCESSES[node] = subprocess.Popen(
+            [node, '-e', NODE_SERVER], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    process.stdin.write(json.dumps({'harness': harness, 'env': env}) + '\n')
+    process.stdin.flush()
+    if not select.select([process.stdout], [], [], 60)[0]:
+        process.kill()
+        raise AssertionError('The workflow script did not answer')
+    answer = json.loads(process.stdout.readline())
+    assert 'failure' not in answer, answer
+    return json.loads(answer['text'])
+
+
+@pytest.fixture(scope='module', autouse=True)
+def stop_node():
+    yield
+    for process in NODE_PROCESSES.values():
+        process.stdin.close()
+        process.wait(timeout=10)
+        process.stdout.close()
+    NODE_PROCESSES.clear()
+
+
+def run_script(job, api, *, env=None, main=None, sha=SHA):
+    import json
+    script = production_workflow()['jobs'][job]['steps'][0]['with']['script']
+    main = sha if main is None else main
+    api = {**api, PREFIX + '/git/ref/heads/main': {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': main}}}
+    harness = HARNESS.replace('__INPUT__', json.dumps({'api': api, 'sha': sha})).replace('__SCRIPT__', script)
+    environment = {'SOURCE_RUN_ID': '10', 'APPROVAL_RUN_ID': '20', 'SOURCE_SHA': sha,
+                   'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_JOB': job, **(env or {})}
+    return run_node(harness, environment)
 
 
 @pytest.mark.parametrize('explicit', [True, False])
 def test_run_script_uses_managed_node_selection(monkeypatch, explicit):
     import shutil
-    import subprocess
-    from types import SimpleNamespace
     selected = '/managed/node'
-    calls = []
-
-    def fake_run(argv, **kwargs):
-        calls.append((argv, kwargs))
-        return SimpleNamespace(stdout='{}')
-
     if explicit:
         monkeypatch.setenv('HERMES_TEST_NODE', selected)
     else:
         monkeypatch.delenv('HERMES_TEST_NODE', raising=False)
         monkeypatch.setattr(shutil, 'which', lambda name: selected if name == 'node' else None)
-    monkeypatch.setattr(subprocess, 'run', fake_run)
-    assert run_script('classify', cloud_api()) == {}
-    assert calls[0][0][0] == selected
+    assert managed_node() == selected
+
+
+def test_policy_cases_share_a_process_but_no_state():
+    script = "console.log(JSON.stringify({seen: typeof leak, env: process.env})); leak = 1;"
+    assert run_node(script, {'A': '1'}) == {'seen': 'undefined', 'env': {'A': '1'}}
+    assert run_node(script, {}) == {'seen': 'undefined', 'env': {}}
+    assert len(NODE_PROCESSES) == 1
 
 
 BOT = {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'}

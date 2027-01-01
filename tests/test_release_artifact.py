@@ -133,10 +133,13 @@ class GitHub:
             'conclusion': 'success'}
         self.jobs = [{'id': n, 'name': name, 'run_id': 51, 'run_attempt': 2,
                       'head_sha': 'a' * 40, 'status': 'completed', 'conclusion': 'success'}
-                     for n, name in enumerate(['build', 'checks', 'js', 'python (0)', 'python (1)',
+                     for n, name in enumerate(['build', 'checks', 'reuse', 'js',
+                                              'python (0)', 'python (1)', 'python (2)',
+                                              'native (0)', 'native (1)', 'native (2)',
                                               'browser (0)', 'browser (1)', 'browser (2)',
-                                              'browser (3)', 'native', 'source-ci',
+                                              'browser (3)', 'source-ci',
                                               'integration-tests', 'attest'], 100)]
+        self.tested = {}
         self.record = {'id': 61, 'name': 'release-51', 'expired': False,
             'size_in_bytes': len(self.zip), 'digest': 'sha256:' + hashlib.sha256(self.zip).hexdigest(),
             'workflow_run': {'id': 51, 'head_sha': 'a' * 40, 'head_branch': 'main',
@@ -162,6 +165,10 @@ class GitHub:
             data = [{'verificationResult': {'signature': {'certificate': self.certificate}}}]
         else:
             endpoint = command[command.index('--hostname') + 2]
+            path = endpoint.removeprefix('repos/lindayi/hermes-mobile/')
+            if path in self.tested:
+                kwargs['stdout'].write(json.dumps(self.tested[path]).encode())
+                return SimpleNamespace(returncode=0)
             if endpoint.endswith('/zip'):
                 kwargs['stdout'].write(self.zip)
                 return SimpleNamespace(returncode=0)
@@ -226,14 +233,16 @@ def test_acquire_rejects_untrusted_run(tmp_path, monkeypatch, field, value):
 
 
 @pytest.mark.parametrize('change', [
-    'missing', 'missing-native', 'duplicate', 'extra', 'skipped', 'wrong-attempt',
+    'missing', 'missing-native', 'one-shard-skipped', 'duplicate', 'extra', 'skipped', 'wrong-attempt',
     'wrong-sha', 'wrong-run', 'missing-integration', 'failed-integration',
     'cancelled-integration'
 ])
 def test_acquire_requires_every_job_in_same_attempt(tmp_path, monkeypatch, change):
     fake = GitHub(tmp_path, monkeypatch)
     if change == 'missing': fake.jobs.pop()
-    elif change == 'missing-native': fake.jobs = [job for job in fake.jobs if job['name'] != 'native']
+    elif change == 'missing-native': fake.jobs = [job for job in fake.jobs if job['name'] != 'native (1)']
+    elif change == 'one-shard-skipped':
+        next(job for job in fake.jobs if job['name'] == 'python (2)')['conclusion'] = 'skipped'
     elif change == 'missing-integration':
         fake.jobs = [job for job in fake.jobs if job['name'] != 'integration-tests']
     elif change == 'duplicate': fake.jobs[-1] = fake.jobs[0]
@@ -330,17 +339,16 @@ def test_workflow_builds_once_browser_consumes_and_main_only_attests():
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.load((root / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)
     jobs = workflow['jobs']
-    assert set(jobs['source-ci']['needs']) == {'build', 'checks', 'js', 'python', 'browser', 'native'}
-    assert jobs['browser']['needs'] == 'build'
+    assert set(jobs['source-ci']['needs']) == {'build', 'checks', 'reuse', 'js', 'python', 'browser', 'native'}
+    assert jobs['browser']['needs'] == ['build', 'reuse']
     browser = '\n'.join(s.get('run', '') for s in jobs['browser']['steps'])
     assert 'build_frontend' not in browser and 'release_artifact unpack' in browser
     assert '--assets "$RUNNER_TEMP/consumed/public"' in browser
     build = '\n'.join(s.get('run', '') for s in jobs['build']['steps'])
     assert 'release_artifact build' in build
     for job in ('build', 'browser', 'attest'):
-        steps = jobs[job]['steps']
-        transfer = next(s for s in steps if 'artifact@' in s.get('uses', ''))
-        assert transfer['with']['name'] == 'release-${{ github.run_id }}'
+        names = [s['with']['name'] for s in jobs[job]['steps'] if 'artifact@' in s.get('uses', '')]
+        assert 'release-${{ github.run_id }}' in names
     attest = jobs['attest']
     assert attest['needs'] == ['source-ci', 'integration-tests']
     assert "github.event_name == 'push'" in attest['if']
@@ -408,3 +416,40 @@ def test_failed_only_rerun_reuses_earlier_successful_jobs_and_artifact(tmp_path,
     evidence = fake.module.acquire_verified_bundle(fake.source, 51, tmp_path / 'verified', run=fake.run)
     assert evidence.run_attempt == 2
     assert any('/runs/51/jobs?' in c[c.index('--hostname') + 2] for c in fake.calls if '--hostname' in c)
+
+
+def skip_suites(fake):
+    """The same push, but the workflow skipped its suites and named a tested run."""
+    from test_tested_run import github
+    suites = ('js', 'python', 'native', 'browser')
+    fake.jobs = [job for job in fake.jobs if job['name'].split(' ')[0] not in suites]
+    fake.jobs += [{'id': n, 'name': name, 'run_id': 51, 'run_attempt': 2, 'head_sha': 'a' * 40,
+                   'status': 'completed', 'conclusion': 'skipped'} for n, name in enumerate(suites, 300)]
+    fake.tested = github()
+
+
+def test_reused_suites_are_proven_again_from_github(tmp_path, monkeypatch):
+    fake = GitHub(tmp_path, monkeypatch)
+    skip_suites(fake)
+    evidence = fake.module.acquire_verified_bundle(fake.source, 51, tmp_path / 'verified', run=fake.run)
+    assert evidence.run_id == 51
+    read = ' '.join(part for command in fake.calls for part in command)
+    assert all(path in read for path in fake.tested), 'the server must read every item itself'
+
+
+@pytest.mark.parametrize('problem', ['no proof', 'other content', 'suite skipped there too', 'suite failed here',
+                                     'suite missing here'])
+def test_skipped_suites_without_server_side_proof_block_the_release(tmp_path, monkeypatch, problem):
+    from test_tested_run import CHANGES
+    fake = GitHub(tmp_path, monkeypatch)
+    skip_suites(fake)
+    if problem == 'no proof': CHANGES['direct push'](fake.tested)
+    elif problem == 'other content': CHANGES['other content'](fake.tested)
+    elif problem == 'suite skipped there too': CHANGES['suite skipped'](fake.tested)
+    elif problem == 'suite failed here':
+        next(job for job in fake.jobs if job['name'] == 'js')['conclusion'] = 'failure'
+    elif problem == 'suite missing here': fake.jobs.pop()
+    with pytest.raises(ValueError):
+        fake.module.acquire_verified_bundle(fake.source, 51, tmp_path / 'out', run=fake.run)
+    assert not (tmp_path / 'out').exists()
+    assert not any(c[1:3] == ['attestation', 'verify'] for c in fake.calls)

@@ -25,6 +25,30 @@ def _load_manifest(source, filename, python):
     return manifest
 
 
+def _durations(source):
+    """Recorded seconds per test file. They only balance shards, never select tests."""
+    path = source / '.github/test-durations.json'
+    if not path.is_file():
+        return {}
+    durations = json.loads(path.read_text(), object_pairs_hook=_unique_object)
+    if not isinstance(durations, dict) or any(
+            type(value) not in (int, float) or not 0 <= value < 3600 for value in durations.values()):
+        raise ValueError('Invalid test durations')
+    return durations
+
+
+def _balanced(files, durations, shards):
+    """Longest file first, always into the emptiest shard. Same result on every runner."""
+    known = [durations[name] for name in files if name in durations]
+    unknown = sum(known) / len(known) if known else 1  # A new file counts as an average one.
+    groups = [[0, index, []] for index in range(shards)]
+    for name in sorted(files, key=lambda name: (-durations.get(name, unknown), name)):
+        group = min(groups)
+        group[0] += durations.get(name, unknown)
+        group[2].append(name)
+    return [sorted(names) for _, _, names in groups]
+
+
 def select_tests(source, suite, *, shard=0, shards=1):
     source = Path(source).absolute()
     if suite not in {'python', 'host', 'native', 'js', 'browser'}:
@@ -51,7 +75,7 @@ def select_tests(source, suite, *, shard=0, shards=1):
     groups = {'python': portable, 'host': host_files - native_files, 'native': native_files,
               'browser': {p.relative_to(source).as_posix() for p in browser},
               'js': {p.relative_to(source).as_posix() for p in js}}
-    selected = sorted(groups[suite])[shard::shards]
+    selected = _balanced(groups[suite], _durations(source), shards)[shard]
     if not selected:
         raise ValueError('Empty CI shard')
     return selected

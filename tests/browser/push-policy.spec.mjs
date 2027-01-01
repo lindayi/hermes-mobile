@@ -1,6 +1,6 @@
 import {generatedAssets} from './generated-assets.mjs';
 import {artifactURL} from './artifacts.mjs';
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile,mkdtemp,rm,readdir,mkdir,copyFile} from 'node:fs/promises';
@@ -18,8 +18,19 @@ const responseBatch=(page,path,count)=>new Promise(resolve=>{
  };
  page.on('response',listener);
 });
+// One browser process serves every case. Each case gets its own context, so it starts
+// with empty storage, no service worker and no permissions.
+let shared;
+const sharedBrowser=async()=>{
+ if(!shared?.browser.isConnected()){
+  const tmp=shared?.tmp || await mkdtemp((process.env.TMPDIR || '/tmp')+'/b-');
+  shared={tmp,browser:await chromium.launch({executablePath:process.env.HERMES_BROWSER||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage'],env:{...process.env,TMPDIR:tmp}})};
+ }
+ return shared.browser;
+};
+after(async()=>{if(shared){await shared.browser.close();await rm(shared.tmp,{recursive:true,force:true});}});
 async function fixture(run){
- const tmp=await mkdtemp((process.env.TMPDIR || '/tmp')+'/b-');let server,browser;
+ const tmp=await mkdtemp((process.env.TMPDIR || '/tmp')+'/b-');let server,context;
  const dir=generatedAssets(tmp),calls=[],control={preferences:defaults(),getError:false,putError:false,hold:null,user:'fixture-owner',notificationTarget:null,notificationTargetErrors:0,approvals:[],sessionApprovals:null,sessionApprovalComplete:true,approvalHold:null,approvalDetail:null,approvalDetails:null,approvalDetailHold:null,approvalDetailHoldFor:null,approvalDetailHoldHit:null,approvalDetailStatus:200,decisionHold:null,decisionStatus:200,activeRun:null,runEventStreams:[],runEventSequence:0,requestReadHoldHit:null};
  try{
   const names=await readdir(dir),ui=names.find(n=>/^ui\.[a-f0-9]+\.mjs$/.test(n)),sw=names.find(n=>/^sw\.[a-f0-9]+\.js$/.test(n));
@@ -98,8 +109,8 @@ async function fixture(run){
    if(relative.includes('..'))return res.writeHead(400).end();
    try{const bytes=await readFile(dir+'/'+relative);res.writeHead(200,{'Content-Type':({html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml'})[relative.split('.').pop()]||'application/octet-stream'}).end(bytes);}catch{res.writeHead(404).end();}
   });await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  browser=await chromium.launch({executablePath:process.env.HERMES_BROWSER||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage'],env:{...process.env,TMPDIR:tmp}});
-  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true}),page=await context.newPage();page.setDefaultTimeout(2500);
+  context=await (await sharedBrowser()).newContext({viewport:{width:390,height:844},hasTouch:true});
+  const page=await context.newPage();page.setDefaultTimeout(2500);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const url=`http://127.0.0.1:${server.address().port}/hermes/`;
   // Mount the actual generated UI/API, retaining its disposal handle. No production auth or data.
@@ -115,7 +126,7 @@ async function fixture(run){
     stream.write(`id: ${id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
   }});
   assert.deepEqual(errors,[]);
- }finally{await browser?.close();server?.closeAllConnections();await new Promise(r=>server?server.close(r):r());await rm(tmp,{recursive:true,force:true});}
+ }finally{await context?.close();server?.closeAllConnections();await new Promise(r=>server?server.close(r):r());await rm(tmp,{recursive:true,force:true});}
 }
 const approvalRecord=(overrides={})=>({
  id:'approval-1',run_id:'approval-run',request_id:'request-1',session_id:'session-one',

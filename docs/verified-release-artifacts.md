@@ -22,8 +22,9 @@ full every time; host evidence is not cached or uploaded.
    own checkout with `deploy.release_artifact unpack`, and passes its `public`
    directory to the managed CI runner. Browser jobs never rebuild those assets.
 3. The fail-closed `source-ci` aggregate requires `build`, syntax/secret checks,
-   JavaScript, both Python shards, all four browser shards and the disposable
-   hosted `native` job. Failure, cancellation and skipping cannot satisfy it.
+   JavaScript, all Python, native and browser shards. Failure and cancellation
+   cannot satisfy it. Skipped suites satisfy it only on a push to main whose
+   content already passed them (see "Reuse after a merge").
    The native job covers the explicit public-runtime subset; deployment runs only
    the remaining private-host files of `.github/host-tests.json`.
 4. The always-evaluated `integration-tests` job depends on `source-ci` and succeeds
@@ -39,6 +40,28 @@ full every time; host evidence is not cached or uploaded.
 job in the run (each must be a success from an attempt no later than the run's
 current attempt), and the single per-run artifact is reused. Artifact retention is seven days;
 expired/unavailable artifacts block deployment, not trigger a rebuild.
+
+### Reuse after a merge
+
+Main normally has the same files after a merge as the pull request that was just
+tested. The `reuse` job then names that pull request run and the push skips `js`,
+`python`, `native` and `browser`. `build`, `checks`, both gates and `attest` always
+run, so the released bundle is still built and signed from the exact main commit.
+
+`deploy/tested_run.py` is the only rule. All of these must hold:
+
+- exactly one merged pull request of this repository into main has the pushed commit
+  as its merge commit;
+- the newest pull request run of the source workflow for the head of that pull
+  request succeeded, with every suite job successful;
+- that run recorded the same Git tree as the pushed commit. `build` records the tree
+  that it checked out as the artifact `tested-tree-TREE`, because GitHub tests the
+  pull request merged with main, not the head alone.
+
+If anything is missing, different or unreadable, every suite runs. The server applies
+the same rule again from live GitHub records before a release and does not use the
+answer of the workflow. A pull request never reuses a result. To force a full run on
+main, start the workflow by hand; that run is not release evidence.
 
 ## Public format and bounds
 
@@ -80,9 +103,10 @@ All members are checked before any destination files are written.
   `.github/workflows/ci.yml` / ID `372155405`, `push`, `main`, exact source SHA,
   completed success and the latest run attempt.
 - Requires the exact complete set of successful jobs (latest result per job):
-  `build`, `checks`, `js`, `python (0)`, `python (1)`, `browser (0..3)`,
-  `native`, `source-ci`, `integration-tests`, and `attest`. Job IDs must be unique;
-  missing, duplicate, extra or skipped jobs fail closed.
+  `build`, `checks`, `reuse`, `js`, `python (0..2)`, `native (0..2)`,
+  `browser (0..3)`, `source-ci`, `integration-tests`, and `attest`. Job IDs must be
+  unique; missing, duplicate or extra jobs fail closed. The only other accepted set
+  has all four suites skipped, and then the server itself must find the tested run.
 - Selects one unexpired exact-run artifact, validates its repository/SHA
   metadata, downloads by numeric artifact ID and checks GitHub's transport
   SHA-256 when supplied.

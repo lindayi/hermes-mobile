@@ -82,7 +82,7 @@ test('selected navigation and filters meet normal-text contrast in both themes',
   await page.locator('.filter-segment[data-kind=all]').click();
   await page.getByRole('button',{name:'Filter sessions',exact:true}).click();
   for(const width of [390,1280])for(const theme of ['light','dark']){
-   await page.setViewportSize({width,height:844});
+   await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
    await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
    for(const selector of ['.nav-item[aria-current=page]','.filter-segment[aria-pressed=true]','.filter-toggle[data-active=true]']){
     const target=page.locator(selector);await target.waitFor({state:'visible'});
@@ -110,7 +110,7 @@ test('generated root routes share the calm design and retain their controls', {t
  const h=await fixture(),{page,state}=h;
  try{
   for(const width of [390,1280])for(const theme of ['light','dark']){
-   await page.setViewportSize({width,height:844});
+   await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
    await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
    if(theme==='light'){
     assert.deepEqual(await page.evaluate(()=>{
