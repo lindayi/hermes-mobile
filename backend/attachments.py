@@ -38,6 +38,7 @@ _UPLOAD_IO_EXECUTOR = ThreadPoolExecutor(max_workers=UPLOAD_IO_WORKERS, thread_n
 ABANDONED_TTL = 24 * 60 * 60
 LINKED_RETENTION = 30 * 24 * 60 * 60
 GONE = 'A selected attachment is no longer available for this Session.'
+TAKEN = 'A selected attachment already belongs to another message.'
 TERMINAL_RUNS = ('completed', 'failed', 'cancelled')
 UPLOAD_KEY = re.compile(r'[A-Za-z0-9_-]{1,128}\Z')
 ATTACHMENT_ID = re.compile(r'[0-9a-f]{32}\Z')
@@ -208,6 +209,7 @@ class AttachmentStore:
                 position INTEGER,
                 kind TEXT NOT NULL DEFAULT 'photo',
                 name TEXT,
+                queue_item TEXT,
                 created_at REAL NOT NULL,
                 expires_at REAL NOT NULL,
                 metadata_expires_at REAL NOT NULL,
@@ -229,6 +231,10 @@ class AttachmentStore:
                 db.execute("ALTER TABLE attachments ADD COLUMN kind TEXT NOT NULL DEFAULT 'photo'")
             if 'name' not in columns:
                 db.execute('ALTER TABLE attachments ADD COLUMN name TEXT')
+            if 'queue_item' not in columns:
+                db.execute('ALTER TABLE attachments ADD COLUMN queue_item TEXT')
+            db.execute('CREATE INDEX IF NOT EXISTS attachments_queue_item ON attachments(queue_item) '
+                       'WHERE queue_item IS NOT NULL')
             cursor_columns = {row[1] for row in db.execute('PRAGMA table_info(attachment_cleanup_cursor)')}
             if 'remaining' not in cursor_columns:
                 db.execute('ALTER TABLE attachment_cleanup_cursor ADD COLUMN remaining INTEGER NOT NULL DEFAULT 0')
@@ -560,7 +566,7 @@ class AttachmentStore:
             if descriptor is None:
                 if row['sha256'] != digest.hexdigest():
                     raise AttachmentError(409, f'This upload key already belongs to different {kind} data.')
-                if row['state'] not in ('pending', 'bound'):
+                if row['state'] not in ('pending', 'queued', 'bound'):
                     raise AttachmentError(410, f'This {kind} upload expired; select the {kind} again.')
                 return _metadata(row)
             def transfer_descriptor():
@@ -659,11 +665,15 @@ class AttachmentStore:
     def metadata(self, user, session_id, attachment_id):
         with self.connection() as db:
             row = self._owned_row(db, user, session_id, attachment_id)
-            if (row['state'] in ('expired', 'releasing') or not row['stored_name']
-                    or (row['expires_at'] <= time.time()
-                        and (row['state'] != 'bound' or not self._run_pinned(db, row['run_id'])))):
+            if self._over(db, row):
                 raise AttachmentError(410, 'This photo has expired; its message text is still available.')
             return _metadata(row)
+
+    def _over(self, db, row):
+        """Nothing is left to read. A waiting message or an unfinished run keeps its attachments."""
+        return (row['state'] in ('expired', 'releasing') or not row['stored_name']
+                or row['expires_at'] <= time.time() and row['state'] != 'queued'
+                and (row['state'] != 'bound' or not self._run_pinned(db, row['run_id'])))
 
     @staticmethod
     def _run_pinned(db, run_id):
@@ -685,11 +695,9 @@ class AttachmentStore:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             row = self._owned_row(db, user, session_id, attachment_id, kind)
-            if (row['state'] in ('expired', 'releasing') or not row['stored_name']
-                    or (row['expires_at'] <= time.time()
-                        and (row['state'] != 'bound' or not self._run_pinned(db, row['run_id'])))):
+            if self._over(db, row):
                 raise AttachmentError(410, f'This {kind} has expired; its message text is still available.')
-            if row['state'] not in ('pending', 'bound'):
+            if row['state'] not in ('pending', 'queued', 'bound'):
                 raise AttachmentError(404, f'{kind.capitalize()} attachment not found.')
             path = self._stored_path(row)
             if path is None:
@@ -703,11 +711,8 @@ class AttachmentStore:
                 fcntl.flock(descriptor, fcntl.LOCK_SH)
                 info = os.fstat(descriptor)
                 current = self._owned_row(db, user, session_id, attachment_id, kind)
-                if (current['state'] not in ('pending', 'bound') or not current['stored_name']
-                        or current['stored_name'] != row['stored_name'] or current['size'] != row['size']
-                        or (current['expires_at'] <= time.time()
-                            and (current['state'] != 'bound'
-                                 or not self._run_pinned(db, current['run_id'])))):
+                if (current['state'] not in ('pending', 'queued', 'bound') or self._over(db, current)
+                        or current['stored_name'] != row['stored_name'] or current['size'] != row['size']):
                     raise AttachmentError(410, unavailable)
                 if (not stat.S_ISREG(info.st_mode) or info.st_size != row['size']
                         or info.st_size > limit):
@@ -722,7 +727,52 @@ class AttachmentStore:
                     pass
                 raise
 
-    def bind(self, db, user_id, profile, session_id, attachment_ids, run_id):
+    @staticmethod
+    def _refusal(row):
+        return AttachmentError(409, TAKEN if row is not None and row['state'] in ('queued', 'bound') else GONE)
+
+    @classmethod
+    def _unsent(cls, db, user_id, profile, session_id, attachment_id, queue_item=None):
+        """An attachment that can go with this message now.
+
+        A direct message takes an upload of its own session. A queued one takes only what
+        waits with it: its item was checked for the chat, also under the chat's other IDs.
+        """
+        row = db.execute('SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?',
+                         (attachment_id, user_id, profile)).fetchone()
+        if row is None or not (
+                (row['state'], row['queue_item']) == ('queued', queue_item) if queue_item is not None else
+                row['session_id'] == session_id and row['state'] == 'pending' and row['expires_at'] > time.time()):
+            raise cls._refusal(row)
+        return row
+
+    # -- attachments of a queued message, inside the caller's transaction. No file is touched here.
+
+    @staticmethod
+    def has_queue(db):
+        """False for a database that only older code, or no attachment store, has opened."""
+        return any(row[1] == 'queue_item' for row in db.execute('PRAGMA table_info(attachments)'))
+
+    @classmethod
+    def queue(cls, db, user, item_id, attachment_ids, same_chat):
+        """Give these, in this order, to one waiting message. They no longer expire."""
+        for position, attachment_id in enumerate(attachment_ids):
+            row = db.execute('SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?',
+                             (attachment_id, user['id'], user['profile'])).fetchone()
+            if row is None or (row['state'], row['queue_item']) != ('queued', item_id) and (
+                    row['state'] != 'pending' or row['expires_at'] <= time.time() or not same_chat(row['session_id'])):
+                raise cls._refusal(row)
+            db.execute("UPDATE attachments SET state='queued',queue_item=?,position=? WHERE id=?",
+                       (item_id, position, attachment_id))
+
+    @staticmethod
+    def release_queued(db, attachment_ids):
+        """They belong to nothing now. The next cleanup removes the files and frees the space."""
+        db.executemany('''UPDATE attachments SET state='releasing',queue_item=NULL,position=NULL,
+            metadata_expires_at=? WHERE id=? AND state='queued' ''',
+            [(time.time() + LINKED_RETENTION, attachment_id) for attachment_id in attachment_ids])
+
+    def bind(self, db, user_id, profile, session_id, attachment_ids, run_id, *, queue_item=None):
         if (not isinstance(attachment_ids, list) or len(attachment_ids) > MAX_IMAGES_PER_RUN
                 or any(not isinstance(value, str) for value in attachment_ids)):
             raise AttachmentError(422, 'A message can include at most four photos and files together.')
@@ -731,21 +781,20 @@ class AttachmentStore:
         if not attachment_ids:
             return []
         rows = []
-        now = time.time()
         for attachment_id in attachment_ids:
             if not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
                 raise AttachmentError(404, 'Attachment not found.')
-            row = db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
-                AND session_id=?''', (attachment_id, user_id, profile, session_id)).fetchone()
-            if (row is None or row['state'] not in ('pending', 'bound')
-                    or (row['run_id'] is not None and row['run_id'] != run_id)
-                    or (row['state'] == 'pending' and row['expires_at'] <= now)):
-                raise AttachmentError(409, GONE)
-            rows.append(row)
+            rows.append(db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
+                AND session_id=? AND state='bound' AND (run_id IS NULL OR run_id=?)''',
+                (attachment_id, user_id, profile, session_id, run_id)).fetchone() or self._unsent(
+                    db, user_id, profile, session_id, attachment_id, queue_item))
+        now = time.time()
         for position, row in enumerate(rows):
-            db.execute("UPDATE attachments SET state='bound',run_id=?,position=?,expires_at=?,metadata_expires_at=? WHERE id=?",
-                       (run_id, position, row['created_at'] + LINKED_RETENTION,
-                        row['created_at'] + 2 * LINKED_RETENTION, row['id']))
+            # A queued message may have waited for longer than the 30 days, so they start with its run.
+            start = row['created_at'] if queue_item is None else now
+            db.execute('''UPDATE attachments SET state='bound',run_id=?,queue_item=NULL,position=?,
+                expires_at=?,metadata_expires_at=? WHERE id=?''',
+                (run_id, position, start + LINKED_RETENTION, start + 2 * LINKED_RETENTION, row['id']))
         return [row['id'] for row in rows]
 
     @staticmethod
@@ -763,15 +812,12 @@ class AttachmentStore:
         return self._file_block(db.execute(
             "SELECT * FROM attachments WHERE run_id=? AND state='bound' ORDER BY position,id", (run_id,)).fetchall())
 
-    def prepare(self, user_id, profile, session_id, attachment_ids):
+    def prepare(self, user_id, profile, session_id, attachment_ids, *, queue_item=None):
         """Photo IDs of a message that is not sent yet, and the text about its files."""
-        rows, now = [], time.time()
+        rows = []
         with self.connection() as db:
             for attachment_id in attachment_ids:
-                row = db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
-                    AND session_id=?''', (attachment_id, user_id, profile, session_id)).fetchone()
-                if row is None or row['state'] != 'pending' or row['expires_at'] <= now:
-                    raise AttachmentError(409, GONE)
+                row = self._unsent(db, user_id, profile, session_id, attachment_id, queue_item)
                 if row['kind'] == 'file':
                     path = self._stored_path(row)
                     try:
@@ -783,35 +829,38 @@ class AttachmentStore:
                 rows.append(row)
         return [row['id'] for row in rows if row['kind'] != 'file'], self._file_block(rows)
 
-    def run_image_sizes(self, user_id, profile, session_id, attachment_ids):
+    def run_image_sizes(self, user_id, profile, session_id, attachment_ids, *, queue_item=None):
         sizes = []
-        now = time.time()
         with self.connection() as db:
             for attachment_id in attachment_ids:
-                row = db.execute('''SELECT id,kind,name,content_type,size,stored_name,state,expires_at
-                    FROM attachments WHERE id=? AND user_id=? AND profile=? AND session_id=? AND kind='photo' ''',
-                    (attachment_id, user_id, profile, session_id)).fetchone()
-                if (row is None or row['state'] != 'pending' or row['expires_at'] <= now
-                        or self._stored_path(row) is None
+                row = self._unsent(db, user_id, profile, session_id, attachment_id, queue_item)
+                if (row['kind'] != 'photo' or self._stored_path(row) is None
                         or type(row['size']) is not int or not 0 < row['size'] <= MAX_IMAGE_BYTES):
                     raise AttachmentError(409, GONE)
                 sizes.append((row['content_type'], row['size']))
         return sizes
 
     def run_images(self, user_id, profile, session_id, run_id, attachment_ids):
+        return self._images('''id=? AND user_id=? AND profile=? AND session_id=? AND run_id=?
+            AND state='bound' AND kind='photo' ''', (user_id, profile, session_id, run_id), attachment_ids)
+
+    def queued_images(self, user_id, profile, item_id, attachment_ids):
+        """The same, before the message has a run. What waits with the item proves that it is its own."""
+        return self._images('''id=? AND user_id=? AND profile=? AND queue_item=?
+            AND state='queued' AND kind='photo' ''', (user_id, profile, item_id), attachment_ids)
+
+    def _images(self, own, params, attachment_ids):
         images = []
         with self.connection() as db:
             for attachment_id in attachment_ids:
                 db.execute('BEGIN IMMEDIATE')
                 descriptor = None
                 try:
-                    row = db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
-                        AND session_id=? AND run_id=? AND state='bound' AND kind='photo' ''',
-                        (attachment_id, user_id, profile, session_id, run_id)).fetchone()
+                    find = lambda: db.execute(
+                        f'SELECT * FROM attachments WHERE {own}', (attachment_id, *params)).fetchone()
+                    row = find()
                     path = None if row is None else self._stored_path(row)
-                    if (path is None
-                            or (row['expires_at'] <= time.time()
-                                and not self._run_pinned(db, row['run_id']))):
+                    if path is None or self._over(db, row):
                         raise AttachmentError(410, 'A photo expired before the native run could use it.')
                     flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
                     try:
@@ -822,14 +871,9 @@ class AttachmentStore:
                     info = os.fstat(descriptor)
                     if not stat.S_ISREG(info.st_mode) or info.st_size != row['size'] or info.st_size > MAX_IMAGE_BYTES:
                         raise AttachmentError(410, 'A selected photo is no longer available.')
-                    current = db.execute('''SELECT state,stored_name,size,expires_at FROM attachments
-                        WHERE id=? AND user_id=? AND profile=? AND session_id=? AND run_id=?''',
-                        (attachment_id, user_id, profile, session_id, run_id)).fetchone()
-                    if (current is None or current['state'] != 'bound'
-                            or current['stored_name'] != row['stored_name']
-                            or current['size'] != row['size']
-                            or (current['expires_at'] <= time.time()
-                                and not self._run_pinned(db, run_id))):
+                    current = find()
+                    if (current is None or self._over(db, current)
+                            or current['stored_name'] != row['stored_name'] or current['size'] != row['size']):
                         raise AttachmentError(410, 'A selected photo is no longer available.')
                     db.commit()
                 except BaseException:
@@ -1001,6 +1045,8 @@ class AttachmentStore:
             row = self._owned_row(db, user, session_id, attachment_id, kind)
             if row['state'] == 'bound':
                 raise AttachmentError(409, f'A {kind} already sent with a message cannot be removed here.')
+            if row['state'] == 'queued':
+                raise AttachmentError(409, f'This {kind} belongs to a queued message. Edit or remove that message.')
             if row['state'] == 'pending':
                 if self._unlink_if_unread(row):
                     db.execute('''UPDATE attachments SET state='expired',size=0,reserved_bytes=0,
