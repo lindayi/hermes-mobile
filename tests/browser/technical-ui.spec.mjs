@@ -36,7 +36,7 @@ async function waitForViewportController(page,size,timeout=5000){
 
 test('technical chat tools, expanded draft, title edit grouping and resolved approval lifecycle',{timeout:45000},async t=>{
  const command='pytest tests/test_auth.py tests/test_sessions.py tests/test_tools.py tests/test_context.py tests/test_approvals.py tests/test_pagination.py tests/test_notifications.py -q';
- const saved=[{role:'assistant',content:null,tool_calls:[{function:{name:'terminal',arguments:JSON.stringify({command})},status:'success'}]},{role:'tool',kind:'delegation',name:'delegate_task',status:'success',summary:'Review the public fixture and explain recorded results without executing any additional commands or changing the application configuration.',content:'Public fixture review complete.'}];
+ const saved=[{role:'assistant',content:null,tool_calls:[{summary:'terminal: '+command,function:{name:'terminal',arguments:JSON.stringify({command})},status:'success'}]},{role:'tool',kind:'delegation',name:'delegate_task',status:'success',summary:'Review the public fixture and explain recorded results without executing any additional commands or changing the application configuration.',content:'Public fixture review complete.'}];
  const session={id:'research',title:'Research fixture',source:'cli',run_status:'running'};
  const run={id:'research-run',session_id:'research',status:'waiting_for_approval',input:'Synthetic approval fixture.',output:''};
  const approval={id:'a1',run_id:run.id,request_id:'request-a1',title:'Fixture action',action:'No real action is executed',expires_at:2000000000};

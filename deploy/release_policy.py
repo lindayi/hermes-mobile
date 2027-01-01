@@ -17,7 +17,7 @@ CANONICAL = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._
 # Exact audited presentation-only frontend files (SEC-1). Not a basename pattern:
 # ui.mjs (passkey login/recovery/account management), app.js (bootstrap and
 # service-worker registration), index.html (auth markup), api/webauthn/sw,
-# manifest, link rendering (markdown), secret redaction (tool-details), API calls
+# manifest, link rendering (markdown), tool step text (tool-details), API calls
 # (model-controls), cross-session placement, SVG and every new file stay sensitive.
 FRONTEND_ROUTINE = frozenset({
     'frontend/styles.css', 'frontend/viewport.mjs', 'frontend/session-swipe.mjs',

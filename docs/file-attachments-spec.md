@@ -141,7 +141,8 @@ Part A:
 5. Another user, profile or session, a missing CSRF token and a deleted chat are refused.
 6. A lost upload reply, a retry, a reload and a full disk or quota lose no text, and store
    and send nothing twice.
-7. Live and reopened views are equal, also after compression. No path is visible.
+7. Live and reopened views are equal, also after compression. No path is visible
+   in a message. A tool step shows its command as it ran, so a path can be there.
 8. File-only runs work when the photo capability is missing.
 9. Two photos and two files go in one message. A fifth attachment is refused.
 10. Photo behavior and its tests are unchanged, except for wording and for HEIC.

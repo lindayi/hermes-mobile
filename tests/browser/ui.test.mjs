@@ -1053,30 +1053,34 @@ test('tool history has compact accessible status previews, not empty disclosures
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Tool chat'}],total:1};
     return {items:[
       {role:'assistant',content:null,tool_calls:[{function:{name:'web_search'}}]},
-      {role:'tool',name:'terminal',status:'success',content:'RAW SECRET'},
-      {role:'tool',name:'web_extract',status:'failed',content:'RAW SECRET'},
-      {role:'tool',name:'calendar',status:'unknown',content:'RAW SECRET'}
+      {role:'tool',name:'terminal',status:'success',content:'RAW OUTPUT'},
+      {role:'tool',name:'web_extract',status:'failed',content:'RAW OUTPUT'},
+      {role:'tool',name:'calendar',status:'unknown',content:'RAW OUTPUT'}
     ]};
   });
   click(doc,'Tool chat');await tick();
   assert.equal(doc.querySelectorAll('.tool-preview').length,4);
   assert.equal(doc.querySelectorAll('.messages .assistant-message').length,0);
   assert.equal(doc.querySelectorAll('.messages details.tool-activity').length,1);
-  assert.doesNotMatch(doc.querySelector('.messages').textContent,/RAW SECRET|null|logs are not shown/);
+  assert.doesNotMatch(doc.querySelector('.messages').textContent,/null|logs are not shown/);
+  // Without a recorded command, the output is the detail of its own step.
+  assert.deepEqual([...doc.querySelectorAll('.tool-summary')].map(node=>node.textContent),['Arguments/output not recorded','RAW OUTPUT','RAW OUTPUT','RAW OUTPUT']);
   for(const [status,symbol,label] of [['success','✓','Succeeded'],['failed','×','Failed'],['unknown','?','Status unavailable']]){
     const item=doc.querySelector(`.tool-preview[data-status="${status}"]`);
     assert.ok(item);assert.match(item.textContent,new RegExp(label));assert.ok(item.textContent.includes(symbol));
   }
 });
 
-test('native private context is hidden and tool history is collapsed instead of exposing raw logs',async()=>{
+test('native private context is hidden and tool output stays inside its collapsed card',async()=>{
   const {doc}=await setup(async path=>{
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
     if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Safe chat'}],total:1};
-    return {items:[{role:'system',content:'SYSTEM SECRET'},{role:'assistant',channel:'analysis',content:'PRIVATE REASONING'},{role:'tool',name:'calendar',content:'RAW SECRET TOOL LOG'},{role:'assistant',channel:'commentary',content:'Checking your calendar.'},{role:'assistant',content:'Your answer.'}]};
+    return {items:[{role:'system',content:'SYSTEM SECRET'},{role:'assistant',channel:'analysis',content:'PRIVATE REASONING'},{role:'tool',name:'calendar',content:'RAW TOOL LOG'},{role:'assistant',channel:'commentary',content:'Checking your calendar.'},{role:'assistant',content:'Your answer.'}]};
   });
   click(doc,'Safe chat');await tick();
-  assert.doesNotMatch(doc.body.textContent,/SYSTEM SECRET|PRIVATE REASONING|RAW SECRET TOOL LOG/);
+  assert.doesNotMatch(doc.body.textContent,/SYSTEM SECRET|PRIVATE REASONING/);
+  assert.equal(doc.querySelector('.tool-activity').open,false);
+  for(const node of doc.querySelectorAll('.messages *'))if([...node.childNodes].some(child=>child.nodeType===3 && child.data.includes('RAW TOOL LOG')))assert.ok(node.closest('.tool-activity'));
   assert.match(doc.body.textContent,/Progress/);assert.match(doc.body.textContent,/Your answer/);
   assert.ok(doc.querySelector('.tool-preview'));
   assert.ok(doc.querySelector('details.tool-activity .tool-rows'),'tool disclosure contains actual status rows');
