@@ -297,7 +297,7 @@ for(const outcome of OUTCOMES)for(const time of TIMES)for(const later of LATER)f
     };
     const free=label=>{
       for(const node of h.doc.querySelectorAll('.photo-remove'))assert.equal(node.disabled,false,`${label}: ${node.getAttribute('aria-label')}`);
-      assert.equal(h.named('Send message')?.disabled,false,`${label}: Send`);assert.equal(h.named('Add photos').disabled,false,`${label}: Add photos`);assert.equal(h.box().disabled,false);
+      assert.equal(h.named('Send message')?.disabled,false,`${label}: Send`);assert.equal(h.named('Add photos or files').disabled,false,`${label}: Add photos`);assert.equal(h.box().disabled,false);
       assert.equal(h.journal(),null,`${label}: no attempt stays open`);assert.equal(h.doc.querySelector('.send-state'),null,`${label}: no mark stays`);
     };
     try{

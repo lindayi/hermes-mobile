@@ -47,7 +47,7 @@ test('focus on the model does not move the box, and a choice opens it',async()=>
 test('plus comes first, and the send button is strong only when there is something to send',async()=>{
   const h=await open();try{
     const ready=()=>h.$('.composer').hasAttribute('data-ready');assert.equal(ready(),false);h.type('Hello');assert.equal(ready(),true);h.type('  ');assert.equal(ready(),false);
-    const bottom=h.$('.composer-bottom');assert.equal(bottom.firstElementChild,h.$('.composer button[aria-label="Add photos"]'));assert.ok(bottom.lastElementChild.matches('.send'));
+    const bottom=h.$('.composer-bottom');assert.equal(bottom.firstElementChild,h.$('.composer button[aria-label="Add photos or files"]'));assert.ok(bottom.lastElementChild.matches('.send'));
   }finally{h.end();}
 });
 

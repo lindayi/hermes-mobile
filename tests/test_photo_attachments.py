@@ -753,14 +753,15 @@ def photo_client(tmp_path, *, gateway_client=None, raise_server_exceptions=True,
     app = create_app(Settings(state_dir=tmp_path / 'app', profiles={'default': home},
                               bootstrap_secret=BOOTSTRAP, **settings_options),
                      gateway_client=gateway_client)
+    app.state.attachment_cleanup_error = None
     with TestClient(app, base_url=ORIGIN,
                     raise_server_exceptions=raise_server_exceptions) as client:
         client.headers['Origin'] = ORIGIN
         enroll(client)
-        # The background worker cleans the same store once at startup. Let that pass
-        # finish, so it cannot run in the middle of a case. The next one is 15 s later.
+        # The worker cleans up once at the start and then pauses for 15 seconds. Wait for
+        # the first time, so that it does not take the files or handles that a test counts.
         deadline = time.monotonic() + 10
-        while not hasattr(app.state, 'attachment_cleanup_error') and time.monotonic() < deadline:
+        while app.state.attachment_cleanup_error is None and time.monotonic() < deadline:
             time.sleep(.005)
         assert app.state.attachment_cleanup_error is False
         yield app, client
@@ -1724,7 +1725,7 @@ def test_expired_linked_photos_keep_history_and_retry_bindings(tmp_path):
             attachment_ids=ids, attachment_store=app.state.attachments)
         assert not created and retry['id'] == run['id']
         assert retry['attachment_ids'] == ids
-        with pytest.raises(RunConflict, match='other photo attachments'):
+        with pytest.raises(RunConflict, match='other attachments'):
             app.state.journal.submit(
                 user['id'], 'default', 'wa-1', 'Keep this text', 'expired-linked-run')
 

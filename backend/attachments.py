@@ -1,4 +1,4 @@
-"""Private, bounded photo storage for authenticated mobile runs."""
+"""Private, bounded photo and file storage for authenticated mobile runs."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -19,20 +19,25 @@ import warnings
 import anyio
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .attached_files import clean_name, file_block, storage_ending
 from .photo_policy import PhotoPolicy, PhotoPolicyError, PhotosDisabled
 
 
 MAX_INPUT_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
-MAX_IMAGES_PER_RUN = 4
+MAX_IMAGES_PER_RUN = 4    # Photos and files together.
+MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 RESERVATION_BYTES = MAX_INPUT_BYTES + MAX_IMAGE_BYTES
+# A file moves from staging to its place, so it never needs room for a copy.
+RESERVATIONS = {'photo': RESERVATION_BYTES, 'file': MAX_FILE_BYTES}
 METADATA_ROW_BYTES = 4096
 UPLOAD_IO_WORKERS = 4
 _IMAGE_DECODE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix='photo-decode')
 _UPLOAD_IO_EXECUTOR = ThreadPoolExecutor(max_workers=UPLOAD_IO_WORKERS, thread_name_prefix='photo-storage')
 ABANDONED_TTL = 24 * 60 * 60
 LINKED_RETENTION = 30 * 24 * 60 * 60
+GONE = 'A selected attachment is no longer available for this Session.'
 TERMINAL_RUNS = ('completed', 'failed', 'cancelled')
 UPLOAD_KEY = re.compile(r'[A-Za-z0-9_-]{1,128}\Z')
 ATTACHMENT_ID = re.compile(r'[0-9a-f]{32}\Z')
@@ -52,8 +57,12 @@ class AttachmentError(ValueError):
 def _metadata(row):
     if row is None:
         return None
+    if row['kind'] == 'file':
+        return {key: row[key] for key in ('id', 'kind', 'name', 'size', 'created_at', 'expires_at')} | {
+            'status': row['state']}
     return {
         'id': row['id'],
+        'kind': 'photo',
         'content_type': row['content_type'],
         'width': row['width'],
         'height': row['height'],
@@ -62,6 +71,12 @@ def _metadata(row):
         'expires_at': row['expires_at'],
         'status': row['state'],
     }
+
+
+def _expired(row):
+    """A photo leaves only its ID behind. A file also keeps the name that the chat shows."""
+    return {'id': row['id'], **({'kind': 'file', 'name': row['name']} if row['kind'] == 'file' else {}),
+            'status': 'expired'}
 
 
 def _write_all(descriptor, value):
@@ -134,8 +149,8 @@ def _normalize_image(path):
 
 
 class AttachmentStore:
-    def __init__(self, database, root, *, user_quota_bytes=128 * 1024 * 1024,
-                 global_quota_bytes=512 * 1024 * 1024, min_free_bytes=1024 * 1024 * 1024,
+    def __init__(self, database, root, *, user_quota_bytes=512 * 1024 * 1024,
+                 global_quota_bytes=2 * 1024 * 1024 * 1024, min_free_bytes=1024 * 1024 * 1024,
                  user_metadata_rows=None, global_metadata_rows=None, photos_enabled=True):
         if any(type(value) is not int or not 1 <= value <= 2**63 - 1
                for value in (user_quota_bytes, global_quota_bytes)):
@@ -149,6 +164,7 @@ class AttachmentStore:
             raise ValueError('Attachment storage must be a direct private state directory')
         self.objects = self.root / 'objects'
         self.staging = self.root / 'staging'
+        self.files = self.root / 'files'
         self.user_quota_bytes = user_quota_bytes
         self.global_quota_bytes = global_quota_bytes
         self.min_free_bytes = min_free_bytes
@@ -162,13 +178,13 @@ class AttachmentStore:
         self._upload_leases = {}
         self._upload_io_slots = asyncio.Semaphore(UPLOAD_IO_WORKERS)
         self._decode_slots = asyncio.Semaphore(1)
-        self._orphan_iterators = [None, None]
+        self._orphan_iterators = [None, None, None]
         self._orphan_directory = 0
         self._orphan_reconciled = False
         self._orphan_scan_clean = True
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
-        for directory in (self.objects, self.staging):
+        for directory in (self.objects, self.staging, self.files):
             directory.mkdir(mode=0o700, exist_ok=True)
             if directory.is_symlink() or not directory.resolve().is_relative_to(self.root.resolve()):
                 raise ValueError('Attachment storage directory is unsafe')
@@ -190,6 +206,8 @@ class AttachmentStore:
                 state TEXT NOT NULL,
                 run_id TEXT,
                 position INTEGER,
+                kind TEXT NOT NULL DEFAULT 'photo',
+                name TEXT,
                 created_at REAL NOT NULL,
                 expires_at REAL NOT NULL,
                 metadata_expires_at REAL NOT NULL,
@@ -207,6 +225,10 @@ class AttachmentStore:
             columns = {row[1] for row in db.execute('PRAGMA table_info(attachments)')}
             if 'position' not in columns:
                 db.execute('ALTER TABLE attachments ADD COLUMN position INTEGER')
+            if 'kind' not in columns:
+                db.execute("ALTER TABLE attachments ADD COLUMN kind TEXT NOT NULL DEFAULT 'photo'")
+            if 'name' not in columns:
+                db.execute('ALTER TABLE attachments ADD COLUMN name TEXT')
             cursor_columns = {row[1] for row in db.execute('PRAGMA table_info(attachment_cleanup_cursor)')}
             if 'remaining' not in cursor_columns:
                 db.execute('ALTER TABLE attachment_cleanup_cursor ADD COLUMN remaining INTEGER NOT NULL DEFAULT 0')
@@ -227,17 +249,27 @@ class AttachmentStore:
         finally:
             db.close()
 
-    def _owned_row(self, db, user, session_id, attachment_id):
+    def _stored_path(self, row):
+        """The one place a stored name becomes a path. None unless it is exactly this row's own."""
+        name = row['stored_name']
+        if not isinstance(name, str) or not ATTACHMENT_ID.fullmatch(row['id']):
+            return None
+        if row['kind'] == 'file':
+            return (self.files / name if name == row['id'] + '.' + storage_ending(row['name'] or '') else None)
+        return self.objects / name if name in tuple(
+            row['id'] + '.' + suffix for _, suffix in FORMATS.values()) else None
+
+    def _owned_row(self, db, user, session_id, attachment_id, kind='photo'):
         if not ATTACHMENT_ID.fullmatch(attachment_id):
-            raise AttachmentError(404, 'Photo attachment not found.')
-        row = db.execute('''SELECT a.* FROM attachments a WHERE a.id=? AND a.user_id=?
+            raise AttachmentError(404, f'{kind.capitalize()} attachment not found.')
+        row = db.execute('''SELECT a.* FROM attachments a WHERE a.id=? AND a.user_id=? AND a.kind=?
             AND a.profile=? AND (a.session_id=? OR EXISTS (
                 SELECT 1 FROM runs r JOIN run_history_anchors h ON h.run_id=r.id
                 WHERE r.id=a.run_id AND r.user_id=a.user_id AND r.profile=a.profile
                 AND ? IN (r.session_id,h.session_id,h.canonical_session_id)))''',
-            (attachment_id, user['id'], user['profile'], session_id, session_id)).fetchone()
+            (attachment_id, user['id'], kind, user['profile'], session_id, session_id)).fetchone()
         if row is None:
-            raise AttachmentError(404, 'Photo attachment not found.')
+            raise AttachmentError(404, f'{kind.capitalize()} attachment not found.')
         return row
 
     def _usage(self, db, user_id=None):
@@ -260,7 +292,7 @@ class AttachmentStore:
         except OSError as exc:
             if descriptor is not None:
                 os.close(descriptor)
-            raise AttachmentError(503, 'Photo upload recovery is unavailable; try again later.') from exc
+            raise AttachmentError(503, 'Upload recovery is unavailable; try again later.') from exc
         return descriptor
 
     def _upload_is_live(self, attachment_id):
@@ -297,15 +329,15 @@ class AttachmentStore:
             self._unlink(self.staging / (attachment_id + '.lease'))
             db.commit()
 
-    def begin(self, user, session_id, upload_key, *, worker=False):
+    def begin(self, user, session_id, upload_key, *, worker=False, kind='photo', name=None):
         if not isinstance(upload_key, str) or not UPLOAD_KEY.fullmatch(upload_key):
-            raise AttachmentError(422, 'A valid photo upload idempotency key is required.')
+            raise AttachmentError(422, f'A valid {kind} upload idempotency key is required.')
         if any(not isinstance(value, str) or not value or len(value.encode('utf-8')) > 512
                for value in (user['id'], user['profile'], session_id)):
-            raise AttachmentError(422, 'Photo owner and session identifiers must be bounded.')
+            raise AttachmentError(422, 'Attachment owner and session identifiers must be bounded.')
         self.cleanup(limit=16)
         if not self._orphan_reconciled:
-            raise AttachmentError(503, 'Photo storage is reconciling; retry the upload shortly.')
+            raise AttachmentError(503, f'{kind.capitalize()} storage is reconciling; retry the upload shortly.')
         now = time.time()
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -313,24 +345,26 @@ class AttachmentStore:
                 AND session_id=? AND upload_key=?''',
                 (user['id'], user['profile'], session_id, upload_key)).fetchone()
             if existing:
+                if (existing['kind'], existing['name']) != (kind, name):
+                    raise AttachmentError(409, 'This upload key already belongs to a different attachment.')
                 if existing['state'] == 'receiving':
                     if not worker:
-                        raise AttachmentError(409, 'This photo upload is still being processed; try again shortly.')
+                        raise AttachmentError(409, f'This {kind} upload is still being processed; try again shortly.')
                     try:
                         free = shutil.disk_usage(self.root).free
                     except OSError as exc:
-                        raise AttachmentError(503, 'Photo storage is unavailable; try again later.') from exc
+                        raise AttachmentError(503, f'{kind.capitalize()} storage is unavailable; try again later.') from exc
                     reserved = db.execute(
                         "SELECT COALESCE(SUM(reserved_bytes),0) FROM attachments WHERE state='receiving'"
                     ).fetchone()[0]
                     if free - reserved < self.min_free_bytes:
-                        raise AttachmentError(507, 'The server is preserving required free space; photo upload is unavailable.')
+                        raise AttachmentError(507, f'The server is preserving required free space; {kind} upload is unavailable.')
                     descriptor = self._acquire_upload_lease(existing['id'])
                     if descriptor is None:
-                        raise AttachmentError(409, 'This photo upload is still being processed; try again shortly.')
-                    if not self._remove_receiving_files(existing['id']):
+                        raise AttachmentError(409, f'This {kind} upload is still being processed; try again shortly.')
+                    if not self._remove_receiving_files(existing):
                         os.close(descriptor)
-                        raise AttachmentError(503, 'Photo upload recovery is unavailable; try again later.')
+                        raise AttachmentError(503, 'Upload recovery is unavailable; try again later.')
                     db.execute('''UPDATE attachments SET sha256=NULL,content_type=NULL,width=NULL,height=NULL,
                         size=0,stored_name=NULL,created_at=?,expires_at=?,metadata_expires_at=?
                         WHERE id=? AND state='receiving' ''',
@@ -346,21 +380,21 @@ class AttachmentStore:
                     return dict(db.execute('SELECT * FROM attachments WHERE id=?',
                                            (existing['id'],)).fetchone()), True
                 if existing['state'] == 'expired':
-                    raise AttachmentError(410, 'This photo upload expired; select the photo again.')
+                    raise AttachmentError(410, f'This {kind} upload expired; select the {kind} again.')
                 return dict(existing), False
             try:
                 self.photo_policy.require_enabled(db)
             except PhotosDisabled as exc:
                 raise AttachmentError(
-                    503, 'New photo uploads are disabled; existing photos and text runs remain available.') from exc
+                    503, 'New photo and file uploads are disabled; earlier attachments and text messages still work.') from exc
             except PhotoPolicyError as exc:
                 raise AttachmentError(
-                    503, 'Photo policy is unavailable; no new photo was accepted.') from exc
+                    503, f'Photo policy is unavailable; no new {kind} was accepted.') from exc
             counts = db.execute('''SELECT COUNT(*),
                 COALESCE(SUM(CASE WHEN user_id=? THEN 1 ELSE 0 END),0) FROM attachments''',
                 (user['id'],)).fetchone()
             if counts[0] >= self.global_metadata_rows or counts[1] >= self.user_metadata_rows:
-                raise AttachmentError(413, 'Photo metadata storage is full; retry after retention cleanup.')
+                raise AttachmentError(413, 'Attachment metadata storage is full; retry after retention cleanup.')
             global_used = self._usage(db)
             user_used = self._usage(db, user['id'])
             reserved_pending = db.execute(
@@ -369,20 +403,21 @@ class AttachmentStore:
             try:
                 free = shutil.disk_usage(self.root).free
             except OSError as exc:
-                raise AttachmentError(503, 'Photo storage is unavailable; try again later.') from exc
-            if (global_used + RESERVATION_BYTES > self.global_quota_bytes
-                    or user_used + RESERVATION_BYTES > self.user_quota_bytes):
-                raise AttachmentError(413, 'Photo storage quota is full; remove unneeded photos or try later.')
-            if free - reserved_pending - RESERVATION_BYTES - METADATA_ROW_BYTES < self.min_free_bytes:
-                raise AttachmentError(507, 'The server is preserving required free space; photo upload is unavailable.')
+                raise AttachmentError(503, f'{kind.capitalize()} storage is unavailable; try again later.') from exc
+            reservation = RESERVATIONS[kind]
+            if (global_used + reservation > self.global_quota_bytes
+                    or user_used + reservation > self.user_quota_bytes):
+                raise AttachmentError(413, 'Attachment storage is full; remove what you do not need, or try later.')
+            if free - reserved_pending - reservation - METADATA_ROW_BYTES < self.min_free_bytes:
+                raise AttachmentError(507, f'The server is preserving required free space; {kind} upload is unavailable.')
             attachment_id = secrets.token_hex(16)
             descriptor = self._acquire_upload_lease(attachment_id) if worker else None
             try:
                 db.execute('''INSERT INTO attachments(id,user_id,profile,session_id,upload_key,
-                    reserved_bytes,state,created_at,expires_at,metadata_expires_at)
-                    VALUES(?,?,?,?,?,?, 'receiving',?,?,?)''',
+                    reserved_bytes,kind,name,state,created_at,expires_at,metadata_expires_at)
+                    VALUES(?,?,?,?,?,?,?,?, 'receiving',?,?,?)''',
                     (attachment_id, user['id'], user['profile'], session_id, upload_key,
-                     RESERVATION_BYTES, now, now + ABANDONED_TTL,
+                     reservation, kind, name, now, now + ABANDONED_TTL,
                      now + ABANDONED_TTL + LINKED_RETENTION))
                 db.commit()
             except BaseException:
@@ -455,11 +490,35 @@ class AttachmentStore:
                                    (attachment_id,)).fetchone()
             return _metadata(completed)
 
+    def _publish_file(self, attachment_id, user_id, stage, digest, size):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("SELECT name FROM attachments WHERE id=? AND user_id=? AND state='receiving'",
+                             (attachment_id, user_id)).fetchone()
+            if row is None:
+                raise AttachmentError(409, 'This file upload reservation is no longer active.')
+            stored_name = attachment_id + '.' + storage_ending(row['name'])
+            os.replace(stage, self.files / stored_name)
+            now = time.time()
+            db.execute('''UPDATE attachments SET sha256=?,size=?,reserved_bytes=0,stored_name=?,state='pending',
+                expires_at=?,metadata_expires_at=? WHERE id=?''',
+                (digest, size, stored_name, now + ABANDONED_TTL, now + ABANDONED_TTL + LINKED_RETENTION,
+                 attachment_id))
+            db.commit()
+            return _metadata(db.execute('SELECT * FROM attachments WHERE id=?', (attachment_id,)).fetchone())
+
     async def upload(self, user, session_id, upload_key, chunks):
+        return await self._upload(user, session_id, upload_key, chunks, 'photo', None)
+
+    async def upload_file(self, user, session_id, upload_key, name, chunks):
+        """Store the bytes as they are. Nothing here opens or judges them."""
+        return await self._upload(user, session_id, upload_key, chunks, 'file', clean_name(name))
+
+    async def _upload(self, user, session_id, upload_key, chunks, kind, name):
         reservation = {}
 
         def begin_upload():
-            reservation['result'] = self.begin(user, session_id, upload_key, worker=True)
+            reservation['result'] = self.begin(user, session_id, upload_key, worker=True, kind=kind, name=name)
             return reservation['result']
 
         try:
@@ -487,20 +546,22 @@ class AttachmentStore:
                     os.open, stage, flags, 0o600, cancel_result=os.close)
             async for chunk in chunks:
                 if not isinstance(chunk, bytes):
-                    raise AttachmentError(400, 'The photo upload body is invalid.')
+                    raise AttachmentError(400, f'The {kind} upload body is invalid.')
                 total += len(chunk)
-                if total > MAX_INPUT_BYTES:
-                    raise AttachmentError(413, 'Each original photo must be 10 MiB or smaller.')
+                if total > (MAX_FILE_BYTES if kind == 'file' else MAX_INPUT_BYTES):
+                    raise AttachmentError(413, 'Each file must be 25 MiB or smaller.' if kind == 'file'
+                                          else 'Each original photo must be 10 MiB or smaller.')
                 digest.update(chunk)
                 if descriptor is not None:
                     await self._upload_io(_write_all, descriptor, chunk)
             if not total:
-                raise AttachmentError(422, 'Choose a photo before uploading.')
+                raise AttachmentError(422, 'This file is empty. Choose another one.' if kind == 'file'
+                                      else 'Choose a photo before uploading.')
             if descriptor is None:
                 if row['sha256'] != digest.hexdigest():
-                    raise AttachmentError(409, 'This upload key already belongs to different photo data.')
+                    raise AttachmentError(409, f'This upload key already belongs to different {kind} data.')
                 if row['state'] not in ('pending', 'bound'):
-                    raise AttachmentError(410, 'This photo upload expired; select the photo again.')
+                    raise AttachmentError(410, f'This {kind} upload expired; select the {kind} again.')
                 return _metadata(row)
             def transfer_descriptor():
                 nonlocal descriptor
@@ -508,6 +569,9 @@ class AttachmentStore:
 
             await self._upload_io(
                 _sync_and_close, descriptor, on_submit=transfer_descriptor)
+            if kind == 'file':
+                return await self._upload_io(
+                    self._publish_file, attachment_id, user['id'], stage, digest.hexdigest(), total)
             normalized, content_type, width, height, suffix = await self._upload_io(
                 _normalize_image, stage, executor=_IMAGE_DECODE_EXECUTOR)
             return await self._upload_io(
@@ -520,8 +584,9 @@ class AttachmentStore:
                 if fresh:
                     await self._upload_io(self.abort, attachment_id)
             if exc.errno in (errno.ENOSPC, errno.EDQUOT):
-                raise AttachmentError(507, 'Photo storage is full; free space or try again later.') from exc
-            raise AttachmentError(503, 'Photo storage is unavailable; try again later.') from exc
+                raise AttachmentError(
+                    507, f'{kind.capitalize()} storage is full; free space or try again later.') from exc
+            raise AttachmentError(503, f'{kind.capitalize()} storage is unavailable; try again later.') from exc
         except BaseException:
             with anyio.CancelScope(shield=True):
                 if descriptor is not None:
@@ -537,19 +602,22 @@ class AttachmentStore:
     def abort(self, attachment_id):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute("SELECT stored_name FROM attachments WHERE id=? AND state='receiving'",
+            row = db.execute("SELECT * FROM attachments WHERE id=? AND state='receiving'",
                              (attachment_id,)).fetchone()
             if row is not None:
-                if self._remove_receiving_files(attachment_id):
+                if self._remove_receiving_files(row):
                     db.execute("DELETE FROM attachments WHERE id=? AND state='receiving'", (attachment_id,))
             db.commit()
 
-    def _remove_receiving_files(self, attachment_id):
+    def _remove_receiving_files(self, row):
+        attachment_id = row['id']
         if not ATTACHMENT_ID.fullmatch(attachment_id):
             return False
         paths = [self.staging / (attachment_id + '.part'),
                  self.objects / (attachment_id + '.tmp'),
                  *(self.objects / (attachment_id + '.' + suffix) for suffix in ('jpg', 'png', 'webp'))]
+        if row['kind'] == 'file':
+            paths.append(self.files / (attachment_id + '.' + storage_ending(row['name'])))
         try:
             for path in paths:
                 if not self._unlink(path):
@@ -569,11 +637,11 @@ class AttachmentStore:
         path.unlink()
         return True
 
-    def _unlink_if_unread(self, attachment_id, name):
-        if name not in (attachment_id + '.jpg', attachment_id + '.png',
-                        attachment_id + '.webp'):
-            raise AttachmentError(410, 'This photo is unavailable; its message text is still available.')
-        path = self.objects / name
+    def _unlink_if_unread(self, row):
+        path = self._stored_path(row)
+        if path is None:
+            raise AttachmentError(
+                410, f"This {row['kind']} is unavailable; its message text is still available.")
         try:
             descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
         except FileNotFoundError:
@@ -605,40 +673,47 @@ class AttachmentStore:
         return row is None or row['status'] not in TERMINAL_RUNS
 
     def open_image(self, user, session_id, attachment_id):
+        descriptor, row = self._open(user, session_id, attachment_id, 'photo', MAX_IMAGE_BYTES)
+        return descriptor, row['content_type'], row['size']
+
+    def open_file(self, user, session_id, attachment_id):
+        descriptor, row = self._open(user, session_id, attachment_id, 'file', MAX_FILE_BYTES)
+        return descriptor, row['name'], row['size']
+
+    def _open(self, user, session_id, attachment_id, kind, limit):
+        unavailable = f'This {kind} is unavailable; its message text is still available.'
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = self._owned_row(db, user, session_id, attachment_id)
+            row = self._owned_row(db, user, session_id, attachment_id, kind)
             if (row['state'] in ('expired', 'releasing') or not row['stored_name']
                     or (row['expires_at'] <= time.time()
                         and (row['state'] != 'bound' or not self._run_pinned(db, row['run_id'])))):
-                raise AttachmentError(410, 'This photo has expired; its message text is still available.')
+                raise AttachmentError(410, f'This {kind} has expired; its message text is still available.')
             if row['state'] not in ('pending', 'bound'):
-                raise AttachmentError(404, 'Photo attachment not found.')
-            name = row['stored_name']
-            if (not isinstance(name, str) or name not in
-                    (attachment_id + '.jpg', attachment_id + '.png', attachment_id + '.webp')):
-                raise AttachmentError(404, 'Photo attachment not found.')
-            path = self.objects / name
+                raise AttachmentError(404, f'{kind.capitalize()} attachment not found.')
+            path = self._stored_path(row)
+            if path is None:
+                raise AttachmentError(404, f'{kind.capitalize()} attachment not found.')
             flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
             try:
                 descriptor = os.open(path, flags)
             except OSError as exc:
-                raise AttachmentError(410, 'This photo is unavailable; its message text is still available.') from exc
+                raise AttachmentError(410, unavailable) from exc
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_SH)
                 info = os.fstat(descriptor)
-                current = self._owned_row(db, user, session_id, attachment_id)
+                current = self._owned_row(db, user, session_id, attachment_id, kind)
                 if (current['state'] not in ('pending', 'bound') or not current['stored_name']
-                        or current['stored_name'] != name or current['size'] != row['size']
+                        or current['stored_name'] != row['stored_name'] or current['size'] != row['size']
                         or (current['expires_at'] <= time.time()
                             and (current['state'] != 'bound'
                                  or not self._run_pinned(db, current['run_id'])))):
-                    raise AttachmentError(410, 'This photo is unavailable; its message text is still available.')
+                    raise AttachmentError(410, unavailable)
                 if (not stat.S_ISREG(info.st_mode) or info.st_size != row['size']
-                        or info.st_size > MAX_IMAGE_BYTES):
-                    raise AttachmentError(410, 'This photo is unavailable; its message text is still available.')
+                        or info.st_size > limit):
+                    raise AttachmentError(410, unavailable)
                 db.commit()
-                return descriptor, row['content_type'], row['size']
+                return descriptor, row
             except BaseException:
                 db.rollback()
                 try:
@@ -650,22 +725,22 @@ class AttachmentStore:
     def bind(self, db, user_id, profile, session_id, attachment_ids, run_id):
         if (not isinstance(attachment_ids, list) or len(attachment_ids) > MAX_IMAGES_PER_RUN
                 or any(not isinstance(value, str) for value in attachment_ids)):
-            raise AttachmentError(422, 'A message can include at most four photos.')
+            raise AttachmentError(422, 'A message can include at most four photos and files together.')
         if len(attachment_ids) != len(set(attachment_ids)):
-            raise AttachmentError(422, 'The same photo cannot be attached twice.')
+            raise AttachmentError(422, 'The same attachment cannot be added twice.')
         if not attachment_ids:
             return []
         rows = []
         now = time.time()
         for attachment_id in attachment_ids:
             if not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
-                raise AttachmentError(404, 'Photo attachment not found.')
+                raise AttachmentError(404, 'Attachment not found.')
             row = db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
                 AND session_id=?''', (attachment_id, user_id, profile, session_id)).fetchone()
             if (row is None or row['state'] not in ('pending', 'bound')
                     or (row['run_id'] is not None and row['run_id'] != run_id)
                     or (row['state'] == 'pending' and row['expires_at'] <= now)):
-                raise AttachmentError(409, 'A selected photo is no longer available for this Session.')
+                raise AttachmentError(409, GONE)
             rows.append(row)
         for position, row in enumerate(rows):
             db.execute("UPDATE attachments SET state='bound',run_id=?,position=?,expires_at=?,metadata_expires_at=? WHERE id=?",
@@ -679,19 +754,47 @@ class AttachmentStore:
             "SELECT id FROM attachments WHERE run_id=? AND state='bound' ORDER BY position,id",
             (run_id,))]
 
+    def _file_block(self, rows):
+        return file_block([(row['name'], row['size'], self.files.resolve() / row['stored_name'])
+                           for row in rows if row['kind'] == 'file'])
+
+    def run_file_block(self, db, run_id):
+        """The text about the files of this run, from the rows that are bound to it."""
+        return self._file_block(db.execute(
+            "SELECT * FROM attachments WHERE run_id=? AND state='bound' ORDER BY position,id", (run_id,)).fetchall())
+
+    def prepare(self, user_id, profile, session_id, attachment_ids):
+        """Photo IDs of a message that is not sent yet, and the text about its files."""
+        rows, now = [], time.time()
+        with self.connection() as db:
+            for attachment_id in attachment_ids:
+                row = db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
+                    AND session_id=?''', (attachment_id, user_id, profile, session_id)).fetchone()
+                if row is None or row['state'] != 'pending' or row['expires_at'] <= now:
+                    raise AttachmentError(409, GONE)
+                if row['kind'] == 'file':
+                    path = self._stored_path(row)
+                    try:
+                        info = path and path.lstat()
+                    except OSError:
+                        info = None
+                    if not info or not stat.S_ISREG(info.st_mode) or info.st_size != row['size']:
+                        raise AttachmentError(409, GONE)
+                rows.append(row)
+        return [row['id'] for row in rows if row['kind'] != 'file'], self._file_block(rows)
+
     def run_image_sizes(self, user_id, profile, session_id, attachment_ids):
         sizes = []
         now = time.time()
         with self.connection() as db:
             for attachment_id in attachment_ids:
-                row = db.execute('''SELECT content_type,size,stored_name,state,expires_at
-                    FROM attachments WHERE id=? AND user_id=? AND profile=? AND session_id=?''',
+                row = db.execute('''SELECT id,kind,name,content_type,size,stored_name,state,expires_at
+                    FROM attachments WHERE id=? AND user_id=? AND profile=? AND session_id=? AND kind='photo' ''',
                     (attachment_id, user_id, profile, session_id)).fetchone()
                 if (row is None or row['state'] != 'pending' or row['expires_at'] <= now
-                        or row['stored_name'] not in
-                        (attachment_id + '.jpg', attachment_id + '.png', attachment_id + '.webp')
+                        or self._stored_path(row) is None
                         or type(row['size']) is not int or not 0 < row['size'] <= MAX_IMAGE_BYTES):
-                    raise AttachmentError(409, 'A selected photo is no longer available for this Session.')
+                    raise AttachmentError(409, GONE)
                 sizes.append((row['content_type'], row['size']))
         return sizes
 
@@ -703,14 +806,13 @@ class AttachmentStore:
                 descriptor = None
                 try:
                     row = db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
-                        AND session_id=? AND run_id=? AND state='bound' ''',
+                        AND session_id=? AND run_id=? AND state='bound' AND kind='photo' ''',
                         (attachment_id, user_id, profile, session_id, run_id)).fetchone()
-                    if (row is None or row['stored_name'] not in
-                            (attachment_id + '.jpg', attachment_id + '.png', attachment_id + '.webp')
+                    path = None if row is None else self._stored_path(row)
+                    if (path is None
                             or (row['expires_at'] <= time.time()
                                 and not self._run_pinned(db, row['run_id']))):
                         raise AttachmentError(410, 'A photo expired before the native run could use it.')
-                    path = self.objects / row['stored_name']
                     flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
                     try:
                         descriptor = os.open(path, flags)
@@ -787,7 +889,7 @@ class AttachmentStore:
                     if lease is None:
                         continue
                     try:
-                        if not self._remove_receiving_files(row['id']):
+                        if not self._remove_receiving_files(row):
                             continue
                         db.execute('DELETE FROM attachments WHERE id=?', (row['id'],))
                         removed += 1
@@ -795,14 +897,13 @@ class AttachmentStore:
                         os.close(lease)
                     continue
                 if row['stored_name']:
-                    if row['stored_name'] not in (
-                            row['id'] + '.jpg', row['id'] + '.png', row['id'] + '.webp'):
+                    if self._stored_path(row) is None:
                         continue
                     try:
-                        removed_image = self._unlink_if_unread(row['id'], row['stored_name'])
+                        unread = self._unlink_if_unread(row)
                     except OSError:
                         continue
-                    if not removed_image:
+                    if not unread:
                         db.execute("UPDATE attachments SET state='releasing' WHERE id=?",
                                    (row['id'],))
                         continue
@@ -815,8 +916,8 @@ class AttachmentStore:
                         stored_name=NULL WHERE id=?''', (row['id'],))
                 removed += 1
             db.commit()
-        if rescan and self._orphan_directory >= 2:
-            self._orphan_iterators = [None, None]
+        if rescan and self._orphan_directory >= 3:
+            self._orphan_iterators = [None, None, None]
             self._orphan_directory = 0
             self._orphan_scan_clean = True
         self._cleanup_orphans(max(1, min(int(limit), 256)))
@@ -826,7 +927,7 @@ class AttachmentStore:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             scanned = 0
-            directories = (self.objects, self.staging)
+            directories = (self.objects, self.staging, self.files)
             while scanned < limit and self._orphan_directory < len(directories):
                 index = self._orphan_directory
                 iterator = self._orphan_iterators[index]
@@ -839,9 +940,10 @@ class AttachmentStore:
                     self._orphan_directory += 1
                     continue
                 scanned += 1
-                if index == 0 and path.name.endswith(('.jpg', '.png', '.webp')):
-                    known = db.execute('SELECT 1 FROM attachments WHERE stored_name=? LIMIT 1',
-                                       (path.name,)).fetchone()
+                if index == 2 or index == 0 and path.name.endswith(('.jpg', '.png', '.webp')):
+                    # A file can have any ending, also .tmp or .part. Only its row vouches for it.
+                    known = db.execute('SELECT 1 FROM attachments WHERE stored_name=? AND kind=? LIMIT 1',
+                                       (path.name, 'file' if index else 'photo')).fetchone()
                 elif path.name.endswith(('.tmp', '.lease', '.part')):
                     attachment_id, suffix = path.name.rsplit('.', 1)
                     known = (db.execute("SELECT 1 FROM attachments WHERE id=? AND state='receiving' LIMIT 1",
@@ -886,25 +988,21 @@ class AttachmentStore:
                     if (row['state'] in ('expired', 'releasing')
                             or (row['expires_at'] <= now
                                 and (row['state'] != 'bound' or not pinned))):
-                        result[row['id']] = {'id': row['id'], 'status': 'expired'}
+                        result[row['id']] = _expired(row)
                     else:
                         result[row['id']] = _metadata(row)
         for attachment_id in ids:
             result.setdefault(attachment_id, {'id': attachment_id, 'status': 'expired'})
         return result
 
-    def release(self, user, session_id, attachment_id):
+    def release(self, user, session_id, attachment_id, kind='photo'):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = self._owned_row(db, user, session_id, attachment_id)
+            row = self._owned_row(db, user, session_id, attachment_id, kind)
             if row['state'] == 'bound':
-                raise AttachmentError(409, 'A photo already sent with a message cannot be removed here.')
+                raise AttachmentError(409, f'A {kind} already sent with a message cannot be removed here.')
             if row['state'] == 'pending':
-                if not row['stored_name'] or row['stored_name'] not in (
-                        attachment_id + '.jpg', attachment_id + '.png',
-                        attachment_id + '.webp'):
-                    raise AttachmentError(410, 'This photo is unavailable; its message text is still available.')
-                if self._unlink_if_unread(attachment_id, row['stored_name']):
+                if self._unlink_if_unread(row):
                     db.execute('''UPDATE attachments SET state='expired',size=0,reserved_bytes=0,
                         stored_name=NULL,metadata_expires_at=? WHERE id=?''',
                         (time.time() + LINKED_RETENTION, attachment_id))

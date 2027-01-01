@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.datastructures import Headers, MutableHeaders
 
+from .attached_files import disposition
 from .auth import AuthService, build_auth_router
 from .hermes_client import (GatewayClient, IntegrationUnavailable, PhotoRequestTooLarge,
                            PhotoUnavailableBeforeAdmission)
@@ -73,8 +74,11 @@ class SecurityMiddleware:
 
         async def secure_send(message):
             if message['type'] == 'http.response.start':
-                MutableHeaders(scope=message).update({
-                    'Content-Security-Policy':CSP, 'X-Content-Type-Options':'nosniff',
+                response_headers = MutableHeaders(scope=message)
+                # A downloaded file keeps its own stricter policy.
+                sandboxed = response_headers.get('Content-Security-Policy') == 'sandbox'
+                response_headers.update({
+                    'Content-Security-Policy':'sandbox' if sandboxed else CSP, 'X-Content-Type-Options':'nosniff',
                     'X-Frame-Options':'DENY', 'Referrer-Policy':'no-referrer',
                     'Cache-Control':'no-store'})
             await send(message)
@@ -84,17 +88,18 @@ class SecurityMiddleware:
             return await JSONResponse({'detail':'Origin rejected'},403)(scope, receive, secure_send)
         path = scope.get('path', '')
         segments = path.split('/')
-        photo_upload = (scope['method'] == 'POST' and len(segments) == 6
-                        and segments[:4] == ['', 'hermes', 'app-api', 'sessions']
-                        and segments[4] and segments[5] == 'attachments')
-        limit = 10 * 1024 * 1024 if photo_upload else 1048576
+        upload = (segments[5] if scope['method'] == 'POST' and len(segments) == 6
+                  and segments[:4] == ['', 'hermes', 'app-api', 'sessions'] and segments[4] else None)
+        megabytes, kind = {'attachments': (10, 'Photo'), 'files': (25, 'File')}.get(upload, (1, None))
+        limit = megabytes * 1024 * 1024
+        too_large = f'{kind} upload exceeds the {megabytes} MiB input limit' if kind else 'Request too large'
         # Compare decimal strings without an unbounded int conversion.
         length = headers.get('content-length', '').lstrip('0') or '0'
         if length.isascii() and length.isdigit() and (len(length) > len(str(limit)) or
                 (len(length) == len(str(limit)) and length > str(limit))):
-            return await JSONResponse({'detail':'Request too large'},413)(scope, receive, secure_send)
+            return await JSONResponse({'detail':too_large},413)(scope, receive, secure_send)
 
-        if photo_upload:
+        if kind:
             received = 0
 
             async def bounded_receive():
@@ -109,7 +114,7 @@ class SecurityMiddleware:
             try:
                 await self.app(scope, bounded_receive, secure_send)
             except RequestTooLarge:
-                return await JSONResponse({'detail':'Photo upload exceeds the 10 MiB input limit'},413)(scope, receive, secure_send)
+                return await JSONResponse({'detail':too_large},413)(scope, receive, secure_send)
             return
 
         body = bytearray()
@@ -159,8 +164,8 @@ class Settings:
     job_delivery_targets: dict = field(default_factory=dict)
     profile_creation_enabled: bool = False
     deployment: str = 'local-development'
-    attachment_user_quota_bytes: int = 128 * 1024 * 1024
-    attachment_global_quota_bytes: int = 512 * 1024 * 1024
+    attachment_user_quota_bytes: int = 512 * 1024 * 1024
+    attachment_global_quota_bytes: int = 2 * 1024 * 1024 * 1024
     attachment_min_free_bytes: int = 1024 * 1024 * 1024
     attachment_user_metadata_rows: int | None = None
     attachment_global_metadata_rows: int | None = None
@@ -787,9 +792,15 @@ def create_app(settings=None, *, gateway_client=None):
         owners.extend(run for key in ('run','last_run')
                       if (run := result.get(key)) and run.get('attachment_ids'))
         if owners:
-            ids = [attachment_id for owner in owners for attachment_id in owner['attachment_ids']]
-            metadata = await asyncio.to_thread(
-                attachments.metadata_for_history_batch, user, sid, ids)
+            # A message that compression copied here keeps its files in the session it was sent in.
+            sources = {id(item): item['session_id'] for item in result.get('items', []) if item.get('session_id')}
+            metadata = {}
+            for source in {sid, *sources.values()}:
+                ids = [attachment_id for owner in owners if sources.get(id(owner), sid) == source
+                       for attachment_id in owner['attachment_ids']]
+                if ids:
+                    metadata.update(await asyncio.to_thread(
+                        attachments.metadata_for_history_batch, user, source, ids))
             for owner in owners:
                 owner['attachments'] = [
                     metadata.get(attachment_id, {'id': attachment_id, 'status': 'expired'})
@@ -798,33 +809,16 @@ def create_app(settings=None, *, gateway_client=None):
         journal.require_session(user['id'],user['profile'],sid)
         return result
 
-    @app.post(BASE+'/sessions/{sid}/attachments')
-    async def upload_photo(sid:str,request:Request,user=Depends(ready_user)):
-        auth.require_mutation(request,user)
+    async def attachment_session(user,sid):
         journal.require_session(user['id'],user['profile'],sid)
         try:
             await asyncio.to_thread(catalog.messages,user['profile'],sid,limit=1)
         except KeyError:
             raise HTTPException(404,'Session not found') from None
         journal.require_session(user['id'],user['profile'],sid)
-        metadata=await attachments.upload(
-            user,sid,request.headers.get('idempotency-key',''),request.stream())
-        metadata['url']=BASE+'/sessions/'+quote(sid,safe='')+'/attachments/'+metadata['id']
-        return JSONResponse(metadata,status_code=201)
 
-    @app.get(BASE+'/sessions/{sid}/attachments/{attachment_id}')
-    async def read_photo(sid:str,attachment_id:str,user=Depends(ready_user)):
-        journal.require_session(user['id'],user['profile'],sid)
-        try:
-            await asyncio.to_thread(catalog.messages,user['profile'],sid,limit=1)
-        except KeyError:
-            raise HTTPException(404,'Session not found') from None
-        journal.require_session(user['id'],user['profile'],sid)
-        descriptor,content_type,size=await attachments._upload_io(
-            attachments.open_image,user,sid,attachment_id,
-            cancel_result=lambda result: os.close(result[0]))
-
-        async def image_body():
+    def attachment_response(descriptor,size,**options):
+        async def body():
             remaining=size
             while remaining:
                 chunk=await attachments._upload_io(os.read,descriptor,min(65536,remaining))
@@ -834,12 +828,57 @@ def create_app(settings=None, *, gateway_client=None):
                 yield chunk
 
         try:
-            return PhotoResponse(descriptor,image_body(),media_type=content_type,
-                headers={'Content-Length':str(size),'X-Content-Type-Options':'nosniff',
-                         'Cache-Control':'no-store'})
+            return PhotoResponse(descriptor,body(),**options)
         except BaseException:
             os.close(descriptor)
             raise
+
+    @app.post(BASE+'/sessions/{sid}/attachments')
+    async def upload_photo(sid:str,request:Request,user=Depends(ready_user)):
+        auth.require_mutation(request,user)
+        await attachment_session(user,sid)
+        metadata=await attachments.upload(
+            user,sid,request.headers.get('idempotency-key',''),request.stream())
+        metadata['url']=BASE+'/sessions/'+quote(sid,safe='')+'/attachments/'+metadata['id']
+        return JSONResponse(metadata,status_code=201)
+
+    @app.get(BASE+'/sessions/{sid}/attachments/{attachment_id}')
+    async def read_photo(sid:str,attachment_id:str,user=Depends(ready_user)):
+        await attachment_session(user,sid)
+        descriptor,content_type,size=await attachments._upload_io(
+            attachments.open_image,user,sid,attachment_id,
+            cancel_result=lambda result: os.close(result[0]))
+        return attachment_response(descriptor,size,media_type=content_type,
+            headers={'Content-Length':str(size),'X-Content-Type-Options':'nosniff',
+                     'Cache-Control':'no-store'})
+
+    @app.post(BASE+'/sessions/{sid}/files')
+    async def upload_file(sid:str,request:Request,user=Depends(ready_user)):
+        auth.require_mutation(request,user)
+        await attachment_session(user,sid)
+        metadata=await attachments.upload_file(
+            user,sid,request.headers.get('idempotency-key',''),request.headers.get('x-file-name',''),request.stream())
+        metadata['url']=BASE+'/sessions/'+quote(sid,safe='')+'/files/'+metadata['id']
+        return JSONResponse(metadata,status_code=201)
+
+    @app.get(BASE+'/sessions/{sid}/files/{attachment_id}')
+    async def download_file(sid:str,attachment_id:str,user=Depends(ready_user)):
+        await attachment_session(user,sid)
+        descriptor,name,size=await attachments._upload_io(
+            attachments.open_file,user,sid,attachment_id,
+            cancel_result=lambda result: os.close(result[0]))
+        # The sent type is never used: the browser may only save these bytes.
+        return attachment_response(descriptor,size,headers={
+            'Content-Type':'application/octet-stream','Content-Disposition':disposition(name),
+            'Content-Length':str(size),'X-Content-Type-Options':'nosniff',
+            'Cache-Control':'no-store','Content-Security-Policy':'sandbox'})
+
+    @app.delete(BASE+'/sessions/{sid}/files/{attachment_id}')
+    async def release_file(sid:str,attachment_id:str,request:Request,user=Depends(ready_user)):
+        auth.require_mutation(request,user)
+        journal.require_session(user['id'],user['profile'],sid)
+        await asyncio.to_thread(attachments.release,user,sid,attachment_id,'file')
+        return {'released':True}
 
     @app.get(BASE+'/sessions/{sid}/messages/{message}/images/{index}')
     async def read_model_picture(sid:str,message:str,index:int,user=Depends(ready_user)):

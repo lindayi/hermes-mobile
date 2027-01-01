@@ -95,6 +95,7 @@ class RunJournal:
               run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
               canonical_session_id TEXT NOT NULL, message_id INTEGER NOT NULL);
               CREATE TABLE IF NOT EXISTS run_selections(run_id TEXT PRIMARY KEY, selection TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS run_file_blocks(run_id TEXT PRIMARY KEY, block TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS session_deletion_operations(
               operation_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile TEXT NOT NULL,
               session_id TEXT NOT NULL, state TEXT NOT NULL, created_at REAL NOT NULL);
@@ -257,7 +258,7 @@ class RunJournal:
 
     def submit(self, user_id, profile, session_id, text, key, *, history_anchor=None, selection=None,
                conversation_roots=None, attachment_ids=(), attachment_store=None,
-               admission_guard=None, queue_item=None, queue_guard=None):
+               admission_guard=None, queue_item=None, queue_guard=None, file_block=None):
         # Leaves last: what queue_guard takes is held until the run is on disk.
         with ExitStack() as held, closing(self.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
@@ -279,7 +280,7 @@ class RunJournal:
                     raise RunConflict('Idempotency key already used for another selection')
                 saved_attachments = self._attachment_ids(c, row['id'])
                 if saved_attachments != list(attachment_ids):
-                    raise RunConflict('Idempotency key already used for other photo attachments')
+                    raise RunConflict('Idempotency key already used for other attachments')
                 extra = {'selection':selection} if selection is not None else {}
                 if saved_attachments:
                     extra['attachment_ids'] = saved_attachments
@@ -328,8 +329,14 @@ class RunJournal:
                 c.execute('INSERT INTO run_selections VALUES(?,?)',(rid,json.dumps(selection,sort_keys=True)))
             if attachment_ids:
                 if attachment_store is None:
-                    raise ValueError('Photo storage is unavailable')
+                    raise ValueError('Attachment storage is unavailable')
                 attachment_store.bind(c, user_id, profile, session_id, list(attachment_ids), rid)
+                # The exact text Hermes gets. Later wording changes cannot break its matching.
+                block = attachment_store.run_file_block(c, rid)
+                if file_block is not None and file_block != block:
+                    raise RunConflict('The attached files changed before the message was sent')
+                if block:
+                    c.execute('INSERT INTO run_file_blocks VALUES(?,?)', (rid, block))
             # Persist exactly the identity checked above, never reload it after
             # admission. Anchor failure leaves no run or selection behind.
             if anchor is not None:
@@ -365,6 +372,10 @@ class RunJournal:
             if attachments:
                 extra['attachment_ids'] = attachments
             return dict(row, **extra)
+
+    def has_photos(self, run_id):
+        with closing(self.connect()) as c:
+            return c.execute("SELECT 1 FROM attachments WHERE run_id=? AND kind='photo'", (run_id,)).fetchone() is not None
 
     def session_output(self, user_id, profile, session_id, run_id):
         """The saved answer of this user's own run, only where that session shows it."""
@@ -528,6 +539,46 @@ class RunJournal:
             steps.setdefault(approval_id, {'id': row['id'], 'approval_id': approval_id})
         return list(steps.values())
 
+    @staticmethod
+    def sent_files(c, run_ids):
+        """What Hermes received beside the typed text: the saved text about files, and the number of photos.
+
+        Names a path, so it is for matching saved history only and never for a reply.
+        """
+        ids = json.dumps(list(run_ids))
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_file_blocks'").fetchone():
+            return {}
+        sent = {row[0]: {'block': row[1], 'photos': 0, 'names': []} for row in c.execute(
+            'SELECT run_id,block FROM run_file_blocks WHERE run_id IN (SELECT value FROM json_each(?))', (ids,))}
+        if sent:
+            for run_id, kind, name in c.execute("""SELECT run_id,kind,name FROM attachments
+                    WHERE run_id IN (SELECT value FROM json_each(?)) AND state IN ('bound','expired','releasing')
+                    ORDER BY position,id""", (json.dumps(list(sent)),)):
+                if kind == 'file':
+                    sent[run_id]['names'].append(name)
+                elif run_id in sent:
+                    sent[run_id]['photos'] += 1
+        return sent
+
+    def file_turns(self, user_id, profile, session_ids=None):
+        """This user's messages with files, each with its admission, as snapshot_state gives them."""
+        with closing(self.connect()) as c:
+            c.execute('BEGIN')
+            rows = c.execute("""SELECT r.*,a.message_id AS anchor_message_id,a.session_id AS anchor_session_id,
+                a.canonical_session_id FROM run_file_blocks b JOIN runs r ON r.id=b.run_id
+                JOIN run_history_anchors a ON a.run_id=r.id WHERE r.user_id=? AND r.profile=?
+                AND (? IS NULL OR a.canonical_session_id IN (SELECT value FROM json_each(?)))
+                ORDER BY r.rowid""", (user_id, profile, *(
+                    [None if session_ids is None else json.dumps(list(session_ids))] * 2))).fetchall()
+            sent, turns = self.sent_files(c, [row['id'] for row in rows]) if rows else {}, []
+            for row in rows:
+                run = dict(row, _sent=sent[row['id']])
+                anchor = dict(message_id=run.pop('anchor_message_id'), session_id=run.pop('anchor_session_id'),
+                              canonical_session_id=run.pop('canonical_session_id'))
+                ids = self._attachment_ids(c, run['id'])
+                turns.append({'run': dict(run, attachment_ids=ids), 'anchor': anchor})
+            return turns
+
     def snapshot_state(self, user_id, profile, session_id):
         """Owned admissions and latest tool replay share one read transaction."""
         with closing(self.connect()) as c:
@@ -552,6 +603,7 @@ class RunJournal:
                         AND a.state IN ('bound','expired','releasing')
                         ORDER BY a.run_id,a.position,a.id''', (user_id, profile, *batch)):
                         attachments_by_run.setdefault(attachment['run_id'], []).append(attachment['id'])
+            sent_files = self.sent_files(c, attachments_by_run) if attachments_by_run else {}
             for row in rows[:-1]:
                 if c.execute("SELECT 1 FROM events WHERE run_id=? AND name IN ('steering','clarification') LIMIT 1",
                              (row['id'],)).fetchone():
@@ -566,6 +618,8 @@ class RunJournal:
             attachments = attachments_by_run.get(run['id'], [])
             if attachments:
                 run['attachment_ids'] = attachments
+            if run['id'] in sent_files:
+                run['_sent'] = sent_files[run['id']]
             anchor = {key: run.pop('anchor_' + key) for key in ('message_id', 'session_id', 'canonical_session_id')}
             entries.append({'run': run, 'anchor': anchor if anchor['message_id'] is not None else None})
             if run['id'] in prior_replays:

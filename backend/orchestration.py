@@ -12,10 +12,11 @@ from contextlib import closing, nullcontext
 from .message_queue import QUEUE_KEY, MessageQueue
 from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 
+from .attached_files import sent_text
 from .hermes_client import (IntegrationUnavailable, NativeBusy, NativeModelRejected, NativeRunNotFound, NativeRunRejected,
                             NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
 from .attachments import AttachmentError
-from .photo_policy import PhotoPolicyError, PhotosDisabled
+from .photo_policy import ATTACHMENTS_DISABLED, PhotoPolicyError, PhotosDisabled
 
 
 APPROVAL_WAIT = 300        # Hermes' own default, for an event that does not state its wait.
@@ -45,7 +46,7 @@ class ClarificationNotSent(IntegrationUnavailable):
 
 
 class PhotosDisabledBeforeAdmission(IntegrationUnavailable):
-    """New photo submission was rejected without admitting a run."""
+    """A new message with photos or files was rejected without admitting a run."""
 
 
 class ModelOptionsUnavailable(ValueError):
@@ -196,7 +197,7 @@ class Orchestrator:
                        or any(char not in '0123456789abcdef' for char in value)
                        for value in attachment_ids)
                 or len(set(attachment_ids)) != len(attachment_ids)):
-            raise ValueError('Invalid photo attachment references')
+            raise ValueError('Invalid attachment references')
         selection=self._selection(body.get('selection'))
         if self._closed:
             raise IntegrationUnavailable('Orchestrator is closed')
@@ -209,7 +210,7 @@ class Orchestrator:
         if existing:
             return existing
         if attachment_ids and not self._photos_enabled():
-            raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
+            raise PhotosDisabledBeforeAdmission(ATTACHMENTS_DISABLED)
         if queue_item is None:
             await self._check_selection(user, body['session_id'], selection)
         if self.history_loader is None:
@@ -233,25 +234,32 @@ class Orchestrator:
             if (not isinstance(message, dict) or 'role' not in message or 'content' not in message
                     or (message['role'] == 'tool' and not message.get('tool_call_id'))):
                 raise IntegrationUnavailable('Native tool context is incomplete')
-        photo_preflight = None
+        photo_preflight, photo_ids, file_block = None, [], ''
         if attachment_ids:
-            if self.attachments is None or not hasattr(self.gateway, 'validate_run_size'):
-                raise IntegrationUnavailable('Native photo request budgeting is unavailable.')
+            if self.attachments is None:
+                raise IntegrationUnavailable('Private attachment storage is unavailable; nothing was sent.')
             try:
+                photo_ids, file_block = await asyncio.to_thread(
+                    self.attachments.prepare, user['id'], user['profile'], body['session_id'], attachment_ids)
                 image_sizes = await asyncio.to_thread(
                     self.attachments.run_image_sizes, user['id'], user['profile'],
-                    body['session_id'], attachment_ids)
+                    body['session_id'], photo_ids)
             except AttachmentError:
                 existing = self._existing_submission(user, body, selection, attachment_ids)
                 if existing:
                     return existing
                 raise
+        # What Hermes gets. The journal keeps the text as typed.
+        text = sent_text(body['input'], file_block)
+        if photo_ids:
+            if not hasattr(self.gateway, 'validate_run_size'):
+                raise IntegrationUnavailable('Native photo request budgeting is unavailable.')
             self.gateway.validate_run_size(
-                canonical_id, body['input'], context['history'], attachment_ids,
+                canonical_id, text, context['history'], photo_ids,
                 image_sizes, **(selection or {}))
             try:
                 photo_preflight = await self.gateway.require_photo_capability(
-                    canonical_id, body['input'], context['history'], attachment_ids,
+                    canonical_id, text, context['history'], photo_ids,
                     image_sizes, (user['id'], user['profile']), **(selection or {}))
             except PhotoUnavailableBeforeAdmission:
                 # Another same-key submit may have admitted this request while
@@ -266,24 +274,25 @@ class Orchestrator:
         if existing:
             return existing
         if attachment_ids and not self._photos_enabled():
-            raise PhotosDisabledBeforeAdmission('New photo-bearing runs are disabled; retry existing runs or send text only.')
+            raise PhotosDisabledBeforeAdmission(ATTACHMENTS_DISABLED)
         try:
             run, created = self.journal.submit(user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
                 history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id), selection=selection,
                 conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
-                attachment_ids=attachment_ids, attachment_store=self.attachments,
+                attachment_ids=attachment_ids, attachment_store=self.attachments, file_block=file_block,
                 admission_guard=(self.photo_policy.require_enabled if attachment_ids and self.photo_policy else None))
         except PhotosDisabled as exc:
             raise PhotosDisabledBeforeAdmission(str(exc)) from exc
         except PhotoPolicyError as exc:
             raise IntegrationUnavailable(
-                'Photo policy is unavailable; no new photo run was admitted.') from exc
+                'Photo policy is unavailable; no message with attachments was started.') from exc
         except sqlite3.IntegrityError as exc:
             raise RunConflict('A local run is active or unresolved') from exc
         if created:
             self.journal.event(user['id'], run['id'], 'status', {'status': 'queued'})
             native_run = dict(run, session_id=context.get('canonical_session_id', run['session_id']),
-                              attachment_session_id=run['session_id'], photo_preflight=photo_preflight)
+                              attachment_session_id=run['session_id'], photo_preflight=photo_preflight,
+                              sent_input=text, photo_ids=photo_ids)
             task = asyncio.create_task(self._execute(user, native_run, context['history']))
             self._tasks[task] = (dict(user), run)
             task.add_done_callback(self._run_ended)
@@ -495,7 +504,7 @@ class Orchestrator:
             return self.photo_policy.enabled()
         except PhotoPolicyError as exc:
             raise IntegrationUnavailable(
-                'Photo policy is unavailable; no new photo run was admitted.') from exc
+                'Photo policy is unavailable; no message with attachments was started.') from exc
 
     def _existing_submission(self, user, body, selection, attachment_ids):
         with closing(self.journal.connect()) as c:
@@ -815,7 +824,7 @@ class Orchestrator:
             if admit is not None:
                 # Name the default too, so Hermes cannot use one it changed to since.
                 kwargs.update(run['default_model'] or {}, before_send=admit)
-            attachment_ids = run.get('attachment_ids', [])
+            attachment_ids = run.get('photo_ids', run.get('attachment_ids', []))
             if attachment_ids:
                 if self.attachments is None:
                     raise IntegrationUnavailable('Private photo storage is unavailable; no image was sent.')
@@ -826,7 +835,7 @@ class Orchestrator:
                 kwargs['photo_preflight'] = run.get('photo_preflight')
                 kwargs['photo_owner'] = (user['id'], user['profile'])
             async with asyncio.timeout(self.run_timeout):
-                upstream = await self.gateway.start(run['session_id'], run['input'], **kwargs)
+                upstream = await self.gateway.start(run['session_id'], run.get('sent_input', run['input']), **kwargs)
         finally:
             self._dispatching.discard(run.get('id'))
         stopping = self.get(user, run['id'])['status'] == 'stopping'
@@ -896,9 +905,14 @@ class Orchestrator:
             self.steering.observe(user, current, event)
             self.clarifications.observe(user, current, event)
             self.journal.finish(user['id'], rid, event['event'].split('.')[1], output=event.get('output'),
-                                error=('The photo could not be analyzed; choose a vision-capable model or resend.'
-                                       if event['event'] == 'run.failed' and current.get('attachment_ids') else None),
+                                error=self._photo_failure(current, event['event'].split('.')[1]),
                                 expected={k: current[k] for k in ('profile', 'upstream_id')})
+
+    def _photo_failure(self, run, status):
+        """Files need no vision model, so only a message with photos gets this advice."""
+        if status == 'failed' and run.get('attachment_ids') and self.journal.has_photos(run['id']):
+            return 'The photo could not be analyzed; choose a vision-capable model or resend.'
+        return None
 
     def _matches(self, run, result):
         if (not isinstance(result, dict) or result.get('run_id') != run['upstream_id']
@@ -943,8 +957,7 @@ class Orchestrator:
                     self.clarifications.observe(user, run, result)
                 if result.get('run_id') == run['upstream_id'] and result.get('status') in ('completed', 'failed', 'cancelled'):
                     self.journal.finish(user['id'], rid, result['status'], output=result.get('output'),
-                                        error=('The photo could not be analyzed; choose a vision-capable model or resend.'
-                                               if result['status'] == 'failed' and run.get('attachment_ids') else None),
+                                        error=self._photo_failure(run, result['status']),
                                         expected={k: run[k] for k in ('profile', 'upstream_id')})
                     return
                 if result.get('status') == 'stopping':

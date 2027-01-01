@@ -77,9 +77,9 @@ const using=(name,options,run)=>test(name,async()=>{const s=server(options),h=aw
 
 using('during a run Send asks to queue or to guide, and each choice does only that',{},async(h,s)=>{
   const choices=()=>h.doc.querySelector('.send-choices'),send=h.doc.querySelector('.send');
-  assert.equal(h.named('Queue'),null);assert.ok(h.named('Add photos'));assert.ok(h.named('Stop run'));assert.equal(h.named('Send message'),null);
+  assert.equal(h.named('Queue'),null);assert.ok(h.named('Add photos or files'));assert.ok(h.named('Stop run'));assert.equal(h.named('Send message'),null);
   h.click('Choose how to send');assert.equal(choices().hidden,true,'nothing to send yet');assert.equal(h.doc.activeElement,h.box());
-  h.type('A later thought');assert.ok(h.named('Add photos'),'nothing takes the place of the photo button');
+  h.type('A later thought');assert.ok(h.named('Add photos or files'),'nothing takes the place of the photo button');
   h.click('Choose how to send');assert.equal(send.getAttribute('aria-expanded'),'true');assert.equal(s.posts.length,0,'nothing is sent before a choice');
   assert.deepEqual([...choices().querySelectorAll('button')].map(node=>node.textContent),['QueueSend after this run ends','GuideSend to this run now']);
   h.click('Queue');await tick();assert.equal(choices().hidden,true);assert.equal(send.getAttribute('aria-expanded'),'false');
@@ -175,7 +175,7 @@ using('photos stay with their text and are not queued',{run:{...running,status:'
   const input=h.doc.querySelector('input[type=file]');
   Object.defineProperty(input,'files',{configurable:true,value:[new h.win.File(['synthetic'],'a.png',{type:'image/png'})]});input.dispatchEvent(new h.win.Event('change'));
   h.type('Look at this');h.send('Queue');await tick();
-  assert.match(h.status(),/Photos cannot be queued yet/);assert.equal(h.box().value,'Look at this');assert.equal(h.doc.querySelectorAll('.photo-preview').length,1);assert.equal(s.posts.length,0);
+  assert.match(h.status(),/^Attachments cannot be queued yet/);assert.equal(h.box().value,'Look at this');assert.equal(h.doc.querySelectorAll('.photo-preview').length,1);assert.equal(s.posts.length,0);
 });
 
 using('a refused message keeps its text, and a lost reply is retried with the same key',{},async(h,s)=>{
