@@ -319,7 +319,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(inChat){inChat=false;win.history.replaceState({hermesChat:''},'');}
       disconnect();leaveConversation();routeVersion++;
       content.classList.remove('conversation');
-    }
+    }else if(!quiet && !chatOpen()){routeVersion++;content.replaceChildren(noChat());}
     leavePage();if(!wide){side=null;page=content;}
     if(state.user?.status !== 'ready') view='settings';
     state.view = view;
@@ -390,7 +390,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
       sections.append(section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`)||name.startsWith(`hermes:${state.user.id}:queue:`))win.sessionStorage.removeItem(name);}catch{}inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary')));
+    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`)||name.startsWith(`hermes:${state.user.id}:queue:`))win.sessionStorage.removeItem(name);}catch{}if(apart() && chatOpen())void openSession(state.session);inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary')));
     page.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
   }
   // A push registration belongs to one sign-in. This record lives for one page
@@ -4501,7 +4501,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             retry.disabled=true;
             void readNotificationTarget();
           },'secondary',{disabled:true});
-          content.replaceChildren(h('section',{class:'card stack notification-target-retry',role:'status'},
+          (root.querySelector('.notification-target-retry')?.parentElement || content).replaceChildren(h('section',{class:'card stack notification-target-retry',role:'status'},
             h('h1',{},'Notification could not be opened'),
             h('p',{},'Hermes could not load this notification. No approval or request was sent.'),
             retry));
@@ -4535,13 +4535,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             if(notificationRead!==pending)return;
             notificationRead=null;
             if(!targetCurrent())return;
-            const retry=content.querySelector('.notification-target-retry button');
+            const retry=root.querySelector('.notification-target-retry button');
             if(retry)retry.disabled=false;
           };
           void pending.then(release,release);
           return pending;
         };
-        if(wide)void navigate('chats');
+        if(wide)void navigate('chats',{quiet:true});
         await readNotificationTarget();
         return;
       }

@@ -11,9 +11,9 @@ const now=Math.floor(Date.now()/1000);
 const running={id:'r',session_id:'s',status:'running',input:'Go',created_at:now-60};
 const approval=(id,session)=>({id,run_id:`run-${id}`,run_session_id:session,request_id:`q-${id}`,session_id:session,status:'pending',title:'Run a command',command:'synthetic command',action:'terminal',choices:['once','deny'],executable:true,expires_at:now+1500});
 
-async function open({width=1180,run=null,approvals=[],status={}}={}) {
-  const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document,streams=[],media=new Set();
-  const server={user:'owner',run,approvals,requests:[],items:[{id:'s',title:'First chat',updated_at:now-5,run_status:status.s || (run?'running':'completed')},{id:'two',title:'Second chat',updated_at:now-9,run_status:status.two || 'completed'}]};
+async function open({width=1180,run=null,approvals=[],status={},query='',target=null}={}) {
+  const dom=new JSDOM('<div id="app"></div>',{url:`https://fixture.test/hermes/${query}`,pretendToBeVisual:true}),win=dom.window,doc=win.document,streams=[],media=new Set();
+  const server={user:'owner',run,approvals,requests:[],targets:0,items:[{id:'s',title:'First chat',updated_at:now-5,run_status:status.s || (run?'running':'completed')},{id:'two',title:'Second chat',updated_at:now-9,run_status:status.two || 'completed'}]};
   const h={win,doc,server,streams,width,$:selector=>doc.querySelector(selector),all:selector=>[...doc.querySelectorAll(selector)],
     side:()=>h.$('.side'),main:()=>h.$('#main'),box:()=>h.$('.composer textarea'),row:id=>h.$(`.session-row[data-session-id="${id}"]`),
     heading:()=>h.side()?.querySelector('h1')?.textContent,sent:()=>server.requests.filter(line=>!line.startsWith('GET ')),
@@ -28,6 +28,7 @@ async function open({width=1180,run=null,approvals=[],status={}}={}) {
     server.requests.push(`${options.method || 'GET'} ${path}`);
     if(!server.user)throw Object.assign(new Error('Signed out'),{status:401});
     if(path==='/auth/me')return {user:{id:server.user,status:'ready',role:'owner',profile:'default'}};
+    if(path.endsWith('/target'))return target(++server.targets);
     if(path.startsWith('/sessions?'))return {items:structuredClone(server.items),total:server.items.length,deletion_available:true};
     const read=/^\/sessions\/([^/]+)\/messages/.exec(path);
     if(read)return {items:[{id:`${read[1]}-1`,role:'assistant',content:`Answer in ${read[1]}`,timestamp:now-30}],offset:0,total:1,run:read[1]==='s'?server.run:null,last_run:null};
@@ -102,5 +103,30 @@ test('an expired session clears both sides',async()=>{
   const h=await open({run:running});try{
     await h.chat('s');await waitFor(()=>h.streams.length===1,'the run is followed');h.server.user=null;await h.place('scheduled');await waitFor(()=>!h.$('.composer'),'the chat goes');
     assert.equal(h.side(),null);assert.equal(h.row('s'),null);assert.equal(h.streams[0].closed,true);
+  }finally{h.end();}
+});
+const down=()=>{throw Object.assign(new Error('Down'),{status:503});},gone=()=>{throw Object.assign(new Error('Gone'),{status:404});};
+for(const [name,answer,place] of [['opens Scheduled',()=>({kind:'inbox'}),'Scheduled'],['is gone',gone,'Sessions']])test(`a notification that ${name} after a retry leaves no old failure on the right`,async()=>{
+  const h=await open({query:'?notification=n1',target:n=>n===1?down():answer()});try{
+    await waitFor(()=>h.main().querySelector('.notification-target-retry button:not([disabled])'),'the failure shows');h.main().querySelector('.notification-target-retry button').click();
+    await waitFor(()=>h.server.targets===2 && !h.$('.notification-target-retry'),'the failure goes');await waitFor(()=>h.heading()===place,'the place opens');assert.ok(h.main().querySelector('.no-chat'));
+  }finally{h.end();}
+});
+test('a place that is opened while the failure shows keeps an open chat, and ends the retry',async()=>{
+  let late;const h=await open({query:'?notification=n1',target:n=>n===1?down():new Promise(done=>{late=done;})});try{
+    await waitFor(()=>h.$('.notification-target-retry button:not([disabled])'),'the failure shows');h.$('.notification-target-retry button').click();await waitFor(()=>late,'it is asked again');
+    await h.place('scheduled');assert.ok(h.main().querySelector('.no-chat'));late({kind:'request',session_id:'two',run_id:'r2'});await tick();await tick();
+    assert.equal(h.heading(),'Scheduled');assert.equal(h.$('.composer'),null,'a late answer does not open a chat');
+  }finally{h.end();}
+});
+test('Clear local drafts also empties the box of the chat beside Settings',async()=>{
+  const h=await open({run:running});try{
+    await h.chat('s');await waitFor(()=>h.streams.length===1,'the run is followed');h.type('Private words');
+    h.side().querySelector('[aria-label=Settings]').click();await waitFor(()=>h.heading()==='Settings','settings open');
+    h.all('.side button').find(node=>node.textContent==='Clear local drafts').click();assert.match(h.$('.notice').textContent,/Local drafts cleared/);
+    await waitFor(()=>h.$('.composer .photo-input') && h.box().value==='','the box is empty');await tick();await tick();
+    assert.equal(h.box().value,'');assert.equal(h.heading(),'Settings');assert.match(h.main().textContent,/Answer in s/,'the chat stays open');
+    assert.equal(h.streams.filter(stream=>!stream.closed).length,1);assert.deepEqual(h.sent().filter(line=>/runs/.test(line)),[]);
+    assert.equal(Object.values({...h.win.sessionStorage}).some(value=>value.includes('Private words')),false);
   }finally{h.end();}
 });

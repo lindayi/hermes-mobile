@@ -10,10 +10,11 @@ export function observeViewport(root) {
  function markReading(messages){
   const top=messages.getBoundingClientRect().top;let nodes=messages.children,mark=null;
   for(let depth=0;depth<6 && nodes.length;depth++){
-   const node=[...nodes].find(node=>{const box=node.getBoundingClientRect();return box.height && box.bottom>top+1;});
+   const node=[...nodes].find(node=>{const box=node.getBoundingClientRect();return box.height && box.bottom>top+1 && !node.matches('.turn-fold,.turn-kinds,.turn-failed,.live-activity-heading,.message-author');});
    if(!node)break;
    const box=node.getBoundingClientRect();mark={node,part:(top-box.top)/box.height,gap:top-box.top};
-   if(box.top>=top)break;
+   // Words beside a link or strong text have no element of their own, so their paragraph is the mark.
+   if(box.top>=top || node.matches('p,pre,h1,h2,h3,h4,h5,h6') || [...node.childNodes].some(child=>child.nodeType===3 && child.data.trim()))break;
    nodes=node.children;
   }
   return mark;

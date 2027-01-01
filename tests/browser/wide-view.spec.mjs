@@ -13,7 +13,7 @@ const now=Math.floor(Date.now()/1000);
 const run={id:'r',session_id:'s0',status:'running',input:'Go',created_at:now-60};
 const words='A paragraph with enough words to wrap differently when the width of the chat changes on an iPad that is turned. ';
 
-async function tablet(t,{width=1180,height=820}={}) {
+async function tablet(t,{width=1180,height=820,items=null}={}) {
   const temporary=await mkdtemp((process.env.TMPDIR || '/tmp')+'/w-');let server,browser;
   t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(done=>server.close(done));}await rm(temporary,{recursive:true,force:true});});
   const assets=generatedAssets(temporary),state={calls:[],streams:0,errors:[]};
@@ -26,7 +26,7 @@ async function tablet(t,{width=1180,height=820}={}) {
       if(api==='/auth/me')data={user:{id:'owner',status:'ready'},csrf_token:'fixture'};
       if(api==='/sessions')data={deletion_available:true,total:30,items:Array.from({length:30},(_,i)=>({id:`s${i}`,title:`Session number ${i} with a title of a real length`,updated_at:now-i*9000,run_status:i?'completed':'running'}))};
       if(api==='/inbox')data={read_count:1,items:[{id:'n1',title:'Morning brief',body:'Body',read:true,created_at:now-90},{id:'n2',title:'Price watch',body:'Body',read:false,created_at:now-50}]};
-      if(api.endsWith('/messages'))data={items:Array.from({length:24},(_,i)=>({id:i+1,role:i%2?'assistant':'user',content:i%2?Array.from({length:4},(_,k)=>`Mark ${i}-${k}. ${words.repeat(3)}`).join('\n\n'):`Question ${i}`,timestamp:now-9000+i*60})),offset:0,total:24,run:api.includes('/s0/')?run:null,last_run:null};
+      if(api.endsWith('/messages'))data=items?{items,offset:0,total:items.length,run:null,last_run:null}:{items:Array.from({length:24},(_,i)=>({id:i+1,role:i%2?'assistant':'user',content:i%2?Array.from({length:4},(_,k)=>`Mark ${i}-${k}. ${words.repeat(3)}`).join('\n\n'):`Question ${i}`,timestamp:now-9000+i*60})),offset:0,total:24,run:api.includes('/s0/')?run:null,last_run:null};
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(data));return;
     }
     const file=path.replace(/^\/hermes\//,'') || 'index.html';if(file.includes('..')){res.writeHead(400).end();return;}
@@ -94,4 +94,19 @@ test('with the keyboard open the message box stays visible and the list keeps it
   assert.equal(await page.locator('#app').getAttribute('data-keyboard'),'open');const box=await rect('.composer'),head=await rect('.conversation-head'),messages=await rect('.messages');
   assert.ok(box.bottom<=410 && box.top>=messages.bottom-1);assert.ok(head.top>=0);assert.ok(messages.bottom-messages.top>=80);assert.equal(await h.top('.side'),300);assert.equal(await h.wide(),0);
   await page.setViewportSize({width:1180,height:820});await h.settle();assert.equal(await h.top('.side'),300);assert.deepEqual(state.errors,[]);
+});
+
+// A line break can change much more between 390 and 844 px than between the two iPad widths.
+const long=(mark,end='')=>`${mark}. ${words.repeat(5)}${end}`;
+const stepped=[{id:1,role:'user',content:'Question',timestamp:now-900},...Array.from({length:8},(_,i)=>({id:i+2,role:'assistant',content:[0,1,2].map(k=>long(`Step ${i}-${k}`)).join('\n\n'),tool_calls:[{id:`c${i}`,function:{name:'terminal',arguments:'{"command":"true"}'},status:'success'}],timestamp:now-800+i*10})),{id:20,role:'assistant',content:long('Answer'),timestamp:now-600}];
+const formatted=[{id:1,role:'user',content:'Question',timestamp:now-900},{id:2,role:'assistant',content:Array.from({length:14},(_,i)=>long(`Mark ${i}-0`,'**The last words are strong.**')).join('\n\n'),timestamp:now-800}];
+for(const [name,items,mark,part] of [['the steps of an open turn, under its floating line',stepped,'Step 4-1',.4],['a paragraph that ends with strong text',formatted,'Mark 7-0',.1]])test(`a new width keeps the reader in ${name}`,{timeout:60000},async t=>{
+  for(const sizes of [[[390,844],[844,700]],[[844,700],[390,844]],[[1180,820],[820,1180]]]){
+    const h=await tablet(t,{width:sizes[0][0],height:sizes[0][1],items}),{page,state}=h;await h.chat(1);
+    if(items===stepped){const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});if(await line.getAttribute('aria-expanded')==='false')await line.evaluate(node=>node.click());await h.settle();}
+    await page.locator('.messages').evaluate((node,[mark,part])=>{const p=[...node.querySelectorAll('.markdown p')].find(p=>p.textContent.startsWith(mark)),box=p.getBoundingClientRect();node.scrollTop+=box.top-node.getBoundingClientRect().top+box.height*part;},[mark,part]);await h.settle();
+    assert.ok((await h.reading()).startsWith(mark));if(items===stepped)assert.equal(await page.locator('.turn-fold[data-stuck]').count(),1,'the line floats');
+    for(const [width,height] of [sizes[1],sizes[0]]){await page.setViewportSize({width,height});await h.settle();assert.ok((await h.reading()).startsWith(mark),`${sizes[0][0]} px first, now ${width} px: ${await h.reading()}`);}
+    assert.deepEqual(state.errors,[]);
+  }
 });
