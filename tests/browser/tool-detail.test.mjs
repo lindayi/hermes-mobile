@@ -32,7 +32,7 @@ test('without a recorded line a step shows its output, or says that nothing was 
   assert.equal(toolDetail({name:'terminal',summary:'terminal',content:JSON.stringify({output:'12 tests passed',exit_code:0,reasoning_content:'HIDDEN'})}),'12 tests passed');
   assert.equal(toolDetail({name:'terminal',content:{output:JSON.stringify({reasoning_content:'HIDDEN',text:'12 tests passed'})}}),'12 tests passed');
   assert.equal(toolDetail({name:'terminal',content:'[1] done'}),'[1] done');
-  for(const content of [{output:'{"reasoning_content":"HIDDEN"}'},'{"reasoning_content":"HIDDEN",',{output:'[{"reasoning_content":"HID'}])
+  for(const content of [{output:'{"reasoning_content":"HIDDEN"}'},'{"reasoning_content":"HIDDEN",',{output:'[{"reasoning_content":"HID'},'[null,{"reasoning_content":"HIDDEN"}]',{output:'[1,{"reasoning_content":"HIDDEN"}]'},'[[true,{"reasoning_content":"HID'])
     assert.equal(toolDetail({name:'terminal',content}),'Arguments/output not recorded');
   for(const data of [null,{},{name:'terminal'},{name:'terminal',summary:'terminal'},{name:'terminal',summary:7,content:' '},{name:'terminal',content:'{"reasoning_content":"HIDDEN"}'}])
     assert.equal(toolDetail(data),'Arguments/output not recorded');

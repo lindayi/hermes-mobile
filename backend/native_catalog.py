@@ -93,10 +93,11 @@ def _tool_calls(value):
 def _remember_tool_names(names, calls, summaries):
     for call in calls:
         function = call.get('function')
-        if isinstance(function, dict) and isinstance(call.get('id'), str) and isinstance(function.get('name'), str):
-            names[call['id']] = function['name']
+        if isinstance(function, dict) and isinstance(function.get('name'), str):
             call['summary'] = tool_summary(function['name'], function.get('arguments'))
-            summaries[call['id']] = call['summary']
+            if isinstance(call.get('id'), str):
+                names[call['id']] = function['name']
+                summaries[call['id']] = call['summary']
 
 
 def _tool_status(content):

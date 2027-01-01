@@ -101,3 +101,13 @@ def test_saved_summaries_match_call_ids_across_pages_without_writing(tmp_path):
     assert 'PRIVATE' not in str(items)
     assert items[2]['content'] == 'raw result'
     assert db.read_bytes() == before
+
+
+def test_a_saved_call_without_an_id_still_has_its_line(tmp_path):
+    calls = [{'function': {'name': 'terminal', 'arguments': '{"command":"git status; ls"}'}}, {'id': 7, 'function': {'name': 'patch', 'arguments': '{"path":"a.css"}'}}]
+    with sqlite3.connect(tmp_path / 'state.db') as c:
+        c.executescript('CREATE TABLE sessions(id TEXT); CREATE TABLE messages(id INTEGER, session_id TEXT, role TEXT, content TEXT, tool_calls TEXT, timestamp REAL, tool_call_id TEXT);')
+        c.execute("INSERT INTO sessions VALUES ('s')")
+        c.execute('INSERT INTO messages VALUES (1,?,?,?,?,?,?)', ('s', 'assistant', '', json.dumps(calls), 1, None))
+    saved = NativeCatalog({'default': tmp_path}).messages('default', 's')['items'][0]['tool_calls']
+    assert [call.get('summary') for call in saved] == ['terminal: git status; ls', 'patch: a.css']
