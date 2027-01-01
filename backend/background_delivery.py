@@ -356,7 +356,9 @@ class BackgroundDeliveryService:
                            'FROM runs WHERE id=?', (run['id'],)).fetchone()
         budget.reserve(sizes)
         journal_columns = {row[1] for row in db.execute('PRAGMA table_info(runs)')}
-        turn = db.execute('SELECT input,output' + (',created_at' if 'created_at' in journal_columns else '')
+        # A time that is not a number could be of any size, so it stays in the database.
+        number = "CASE WHEN typeof({0}) IN ('integer','real') THEN {0} END AS {0}"
+        turn = db.execute('SELECT input,output' + (',' + number.format('created_at') if 'created_at' in journal_columns else '')
                           + ' FROM runs WHERE id=?', (run['id'],)).fetchone()
         if not isinstance(turn['output'], str):
             return None
@@ -423,9 +425,9 @@ class BackgroundDeliveryService:
         # read snapshot. Tool bodies and function arguments never enter Python.
         call_size = 'length(CAST(tool_call_id AS BLOB))' if 'tool_call_id' in columns else '0'
         call_field = ',tool_call_id' if 'tool_call_id' in columns else ''
-        stamp = 'timestamp' if 'timestamp' in columns else 'NULL'
+        stamp = number.format('timestamp') if 'timestamp' in columns else 'NULL AS timestamp'
         rows, first = [], None
-        for meta in native.execute('SELECT id,' + stamp + ''' AS timestamp,
+        for meta in native.execute('SELECT id,' + stamp + ''',
                 CASE WHEN role IN ('user','assistant','tool','system') THEN role ELSE '' END AS role,
                 CASE WHEN role IN ('user','assistant') THEN length(CAST(content AS BLOB)) END AS body_size,
                 CASE WHEN role='assistant' THEN length(CAST(tool_calls AS BLOB)) END AS calls_size,

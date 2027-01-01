@@ -144,6 +144,22 @@ def test_materialized_replay_keeps_reminder_with_its_human(tmp_path):
     assert sum(r['content'] == 'Deployed' for r in page['items']) == 1
 
 
+def test_a_replayed_turn_keeps_its_place_after_old_rows_saved_again(tmp_path):
+    asked = [('assistant', 'Earlier', 10), ('tool', 'Saved again', 11), ('user', 'First ask', 21),
+             ('assistant', 'First answer', 24), ('user', 'Second ask', 31), ('assistant', 'Second answer', 34)]
+    catalog, _ = database(tmp_path, [dict(role=role, content=content, timestamp=at) for role, content, at in asked])
+    def turn(name, at, boundary, **extra):
+        return dict(run=dict(id=name, input=name + ' ask', output=name + ' answer', status='completed', error=None,
+                             created_at=at, updated_at=at + 5),
+                    anchor=dict(session_id='s', canonical_session_id='s', message_id=boundary),
+                    replay_events=[], tool_events=[], **extra)
+    first = turn('First', 20, 1)
+    first['replay_events'] = [{'id': 1, 'name': 'commentary', 'data': {'text': 'Checking'}, 'observed_at': 22}]
+    page = catalog.messages('default', 's', snapshot=turn('Second', 30, 4, prior=[first]))
+    assert [row['content'] for row in page['items']] == [
+        'Earlier', 'Saved again', 'First ask', 'Checking', 'First answer', 'Second ask', 'Second answer']
+
+
 def test_relocated_anchor_never_skips_an_unrelated_original_first_user(tmp_path):
     catalog, path, state = fixture(tmp_path)
     with sqlite3.connect(path) as c:

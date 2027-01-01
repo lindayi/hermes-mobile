@@ -685,7 +685,7 @@ class NativeCatalog:
                         visibility += ' AND (id<' + str(int(first['id']))
                         visibility += ' OR id>=' + str(int(following)) if following is not None else ' OR id>' + str(int(end['message_id']))
                         visibility += process_keep + ')'
-                    synthetic.extend((boundary, index, item)
+                    synthetic.extend((first['id'] if matched else boundary, index, item)
                                      for item in _journal_turn(old, entry['replay_events']))
                     continue
                 for role, content, present in [('user', old['input'], matched), ('assistant', old['output'], complete)]:
