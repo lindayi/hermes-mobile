@@ -36,12 +36,17 @@ Current staging intentionally includes `.github`, covered separately by
    with native Python 3.11 separate from project test Python 3.14. Cache only
    package downloads, not private state. Browser workers are serial per shard;
    independent hosted shards provide parallelism instead of competing on this host.
+   JavaScript files run two at a time. Files are assigned to shards by the seconds
+   recorded in `.github/test-durations.json`. The record only balances the shards: a
+   new file without a record still runs, and counts as an average one.
 4. Every shard uses the existing managed test workspace lifecycle, isolated HOME,
    short temp paths, process cleanup and bounded failure evidence. Browser tests
    exercise generated assets built from the checked-out revision. No raw runner
    bypass, blind retries, increased gesture thresholds or assertion removal.
 5. The required `source-ci` aggregate fails on failed, cancelled, skipped or missing
-   `native` or any other constituent job. An always-evaluated `integration-tests`
+   `native` or any other constituent job. The one exception is a push to main whose
+   exact content already passed every suite in its pull request (see
+   `verified-release-artifacts.md`). An always-evaluated `integration-tests`
    job depends on that aggregate and succeeds only when its result is successful in
    the same workflow run; release evidence pins this additional job in the exact
    complete job set for the exact successful main attempt. The full host-only

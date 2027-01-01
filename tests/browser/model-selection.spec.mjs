@@ -68,7 +68,7 @@ test('native next-turn model dropdown fits mobile with no overlay and preserves 
   for(const theme of ['light','dark']){
    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
    for(const width of [320,390,844,1280]){
-    await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'long selected model never overflows');
+    await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'long selected model never overflows');
     const b=await model.boundingBox(),r=await reasoning.boundingBox(),send=await page.getByRole('button',{name:'Send message',exact:true}).boundingBox();
     assert.ok(b.width>=44&&b.height>=44);
     assert.ok(r.width>=44&&r.height>=44);

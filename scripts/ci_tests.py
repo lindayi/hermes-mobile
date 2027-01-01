@@ -34,7 +34,9 @@ def main(argv=None, *, run=run_suite):
             raise ValueError('Working Python and Node interpreters are required')
         run(SOURCE, python=str(python), node=node,
             suite='python' if args.suite in {'host', 'native'} else args.suite,
-            assets=args.assets, extra_args=selected, node_concurrency=1)
+            assets=args.assets, extra_args=selected,
+            # Browser files measure movement, so they run alone. The js files can share a runner.
+            node_concurrency=2 if args.suite == 'js' else 1)
     except subprocess.CalledProcessError as error:
         return error.returncode if error.returncode > 0 else 128 - error.returncode
     except (ValueError, OSError, RuntimeError) as error:

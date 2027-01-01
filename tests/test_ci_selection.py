@@ -102,10 +102,14 @@ def test_repository_native_selection_is_exact_proven_host_subset():
     assert host == private
 
 
+@pytest.mark.parametrize('durations', [None, {'tests/test_alpha.py': 90, 'tests/browser/a.test.mjs': 5,
+                                                'tests/test_removed.py': 400}])
 @pytest.mark.parametrize('suite', ['python', 'browser', 'js'])
-def test_shards_are_exact_disjoint_union(tmp_path, suite):
+def test_shards_are_exact_disjoint_union(tmp_path, suite, durations):
     from deploy.ci_selection import select_tests
     fixture(tmp_path)
+    if durations is not None:
+        (tmp_path / '.github/test-durations.json').write_text(json.dumps(durations))
     whole = set(select_tests(tmp_path, suite))
     shards = [set(select_tests(tmp_path, suite, shard=i, shards=2)) for i in range(2)]
     assert shards[0] | shards[1] == whole
@@ -158,3 +162,34 @@ def test_duplicate_manifest_key_is_rejected(tmp_path):
     manifest.write_text('{"tests/test_native.py":"a", "tests/test_native.py":"b"}')
     with pytest.raises(ValueError):
         select_tests(tmp_path, 'python')
+
+
+def test_a_slow_file_gets_a_shard_of_its_own(tmp_path):
+    from deploy.ci_selection import select_tests
+    fixture(tmp_path)
+    (tmp_path / '.github/test-durations.json').write_text(json.dumps({
+        'tests/browser/a.spec.mjs': 90, 'tests/browser/b.spec.mjs': 30,
+        'tests/browser/c.spec.mjs': 30, 'tests/browser/d.spec.mjs': 29}))
+    assert [select_tests(tmp_path, 'browser', shard=i, shards=2) for i in range(2)] == [
+        ['tests/browser/a.spec.mjs'], [f'tests/browser/{name}.spec.mjs' for name in 'bcd']]
+
+
+@pytest.mark.parametrize('value', [[], {'tests/test_alpha.py': '9'}, {'tests/test_alpha.py': -1},
+                                   {'tests/test_alpha.py': True}, {'tests/test_alpha.py': float('nan')}])
+def test_invalid_durations_fail_instead_of_changing_the_split(tmp_path, value):
+    from deploy.ci_selection import select_tests
+    fixture(tmp_path)
+    (tmp_path / '.github/test-durations.json').write_text(json.dumps(value))
+    with pytest.raises(ValueError, match='durations'):
+        select_tests(tmp_path, 'python', shards=2)
+
+
+@pytest.mark.parametrize('suite,shards', [('python', 3), ('native', 3), ('browser', 4)])
+def test_repository_shards_are_balanced(suite, shards):
+    """A much heavier shard sets the waiting time of every pull request."""
+    from deploy.ci_selection import select_tests
+    source = Path(__file__).resolve().parents[1]
+    recorded = json.loads((source / '.github/test-durations.json').read_text())
+    totals = [sum(recorded.get(name, 0) for name in select_tests(source, suite, shard=i, shards=shards))
+              for i in range(shards)]
+    assert max(totals) <= 1.6 * sum(totals) / shards, totals

@@ -60,7 +60,7 @@ test('semantic tool status colors and symbols match ongoing/latest heading in sa
  assert.equal(await live.getAttribute('data-status'),'running');assert.equal(await live.locator('.activity-preview').textContent(),'ongoingTool: Ongoing fixture');assert.match(await live.locator('summary').getAttribute('aria-label'),/Running/);
  await live.locator('summary').click();await settle(page);
  for(const theme of ['light','dark'])for(const width of [320,390,1280]){
-  await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.setViewportSize({width,height:844});
+  await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
   for(const status of ['success','failed','running']){
    const row=live.locator(`.tool-preview[data-status=${status}]`),expected=colors[theme][status];
    for(const selector of ['.tool-name','.tool-status-symbol','.tool-status-label'])assert.equal(await row.locator(selector).evaluate(el=>getComputedStyle(el).color),expected,`${theme} ${status} ${selector} semantic color`);

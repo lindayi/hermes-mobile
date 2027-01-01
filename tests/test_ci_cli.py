@@ -27,7 +27,8 @@ def test_wrapper_uses_managed_selection_and_serial_browser(monkeypatch, tmp_path
                   run=lambda *a, **kw: calls.append((a,kw))) == 0
     args, kw = calls[0]
     assert kw['suite'] == managed
-    assert kw['node_concurrency'] == 1
+    # Browser files measure movement and must not share the runner.
+    assert kw['node_concurrency'] == (2 if suite == 'js' else 1)
     assert kw['extra_args'] == ['tests/example']
     assert kw['assets'] == tmp_path
 

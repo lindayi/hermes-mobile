@@ -60,7 +60,7 @@ test('Inbox toolbar shares the title row and is right aligned at mobile and tabl
   const toolbar=page.locator('.inbox-heading .actions'),buttons=toolbar.getByRole('button');
   assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-label')||el.textContent)),['Refresh','Mark all read','Clear read']);
   for(const width of [320,359,360,375,390,480,481,759,760,768,1024]){
-   await page.setViewportSize({width,height:844});
+   await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
    await screenshot(h,`inbox-toolbar-${width}`);
    const boxes=await buttons.evaluateAll(nodes=>nodes.map(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {x:b.x,y:b.y,width:b.width,height:b.height,scroll:el.scrollWidth,client:el.clientWidth,font:s.fontSize,padding:s.padding,minWidth:s.minWidth};}));
    for(const [i,box] of boxes.entries()){
@@ -130,7 +130,7 @@ test('job folds survive route refresh and reload by stable owner/job identity',a
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await screenshot(h,'jobs-expanded-320');
    for(const width of [375,390,768,1024]){
-    await page.setViewportSize({width,height:844});
+    await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px jobs do not overflow`);
     for(const control of await second.getByRole('button').all()){
      const b=await control.boundingBox();assert.ok(b.width>=44 && b.height>=44 && b.x>=0 && b.x+b.width<=width);

@@ -59,7 +59,8 @@ remain distinct from emulated browser verification.
 Hosted `source-ci` requires the public build, syntax/secret checks, complete
 JavaScript suite, portable-Python shards, generated-assets browser shards and native
 suite. The `integration-tests` check succeeds only when `source-ci` succeeds in the
-same workflow run. These hosted results, together with genuine exact-head Copilot review and
+same workflow run. After a merge, main reuses the suites of its pull request when the
+content is identical. These hosted results, together with genuine exact-head Copilot review and
 `issue-link` above, are required merge evidence on the exact PR head. The complete
 installed/private compatibility partition in `.github/host-tests.json` is not run
 on PR heads; it must pass against verified exact-main staged source and artifact

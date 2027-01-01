@@ -23,7 +23,8 @@ For behavior changes, preserve existing assertions and demonstrate a real RED te
 Use the managed test runner with explicit test paths for focused local checks; choose Python through HERMES_TEST_PYTHON or the repository .venv, never a fixed owner-specific path.
 
 The hosted `integration-tests` check is merge evidence only when the same-run
-`source-ci` aggregate succeeds, which requires every hosted suite. Do not run the
+`source-ci` aggregate succeeds, which requires every hosted suite. A push to main
+reuses them only for content that its pull request already tested. Do not run the
 private host-only compatibility partition on PR heads or treat it as PR evidence.
 The complete `.github/host-tests.json` partition remains a mandatory guarded
 deployment gate: run `scripts/ci_tests.py host` against verified exact-main staged
