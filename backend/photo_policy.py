@@ -6,6 +6,10 @@ import sqlite3
 import stat
 
 
+# The one switch covers files too.
+ATTACHMENTS_DISABLED = 'New messages with photos or files are disabled. Text messages still work.'
+
+
 class PhotoPolicyError(ValueError):
     pass
 
@@ -70,8 +74,7 @@ class PhotoPolicy:
 
     def require_enabled(self, db):
         if not self._enabled(db):
-            raise PhotosDisabled(
-                'New photo-bearing runs are disabled; retry existing runs or send text only.')
+            raise PhotosDisabled(ATTACHMENTS_DISABLED)
 
     def set_enabled(self, enabled):
         if type(enabled) is not bool:

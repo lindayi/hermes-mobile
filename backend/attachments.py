@@ -754,6 +754,35 @@ class AttachmentStore:
             "SELECT id FROM attachments WHERE run_id=? AND state='bound' ORDER BY position,id",
             (run_id,))]
 
+    def _file_block(self, rows):
+        return file_block([(row['name'], row['size'], self.files.resolve() / row['stored_name'])
+                           for row in rows if row['kind'] == 'file'])
+
+    def run_file_block(self, db, run_id):
+        """The text about the files of this run, from the rows that are bound to it."""
+        return self._file_block(db.execute(
+            "SELECT * FROM attachments WHERE run_id=? AND state='bound' ORDER BY position,id", (run_id,)).fetchall())
+
+    def prepare(self, user_id, profile, session_id, attachment_ids):
+        """Photo IDs of a message that is not sent yet, and the text about its files."""
+        rows, now = [], time.time()
+        with self.connection() as db:
+            for attachment_id in attachment_ids:
+                row = db.execute('''SELECT * FROM attachments WHERE id=? AND user_id=? AND profile=?
+                    AND session_id=?''', (attachment_id, user_id, profile, session_id)).fetchone()
+                if row is None or row['state'] != 'pending' or row['expires_at'] <= now:
+                    raise AttachmentError(409, GONE)
+                if row['kind'] == 'file':
+                    path = self._stored_path(row)
+                    try:
+                        info = path and path.lstat()
+                    except OSError:
+                        info = None
+                    if not info or not stat.S_ISREG(info.st_mode) or info.st_size != row['size']:
+                        raise AttachmentError(409, GONE)
+                rows.append(row)
+        return [row['id'] for row in rows if row['kind'] != 'file'], self._file_block(rows)
+
     def run_image_sizes(self, user_id, profile, session_id, attachment_ids):
         sizes = []
         now = time.time()

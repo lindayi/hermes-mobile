@@ -95,6 +95,7 @@ class RunJournal:
               run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
               canonical_session_id TEXT NOT NULL, message_id INTEGER NOT NULL);
               CREATE TABLE IF NOT EXISTS run_selections(run_id TEXT PRIMARY KEY, selection TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS run_file_blocks(run_id TEXT PRIMARY KEY, block TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS session_deletion_operations(
               operation_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile TEXT NOT NULL,
               session_id TEXT NOT NULL, state TEXT NOT NULL, created_at REAL NOT NULL);
@@ -257,7 +258,7 @@ class RunJournal:
 
     def submit(self, user_id, profile, session_id, text, key, *, history_anchor=None, selection=None,
                conversation_roots=None, attachment_ids=(), attachment_store=None,
-               admission_guard=None, queue_item=None, queue_guard=None):
+               admission_guard=None, queue_item=None, queue_guard=None, file_block=None):
         # Leaves last: what queue_guard takes is held until the run is on disk.
         with ExitStack() as held, closing(self.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
@@ -279,7 +280,7 @@ class RunJournal:
                     raise RunConflict('Idempotency key already used for another selection')
                 saved_attachments = self._attachment_ids(c, row['id'])
                 if saved_attachments != list(attachment_ids):
-                    raise RunConflict('Idempotency key already used for other photo attachments')
+                    raise RunConflict('Idempotency key already used for other attachments')
                 extra = {'selection':selection} if selection is not None else {}
                 if saved_attachments:
                     extra['attachment_ids'] = saved_attachments
@@ -328,8 +329,14 @@ class RunJournal:
                 c.execute('INSERT INTO run_selections VALUES(?,?)',(rid,json.dumps(selection,sort_keys=True)))
             if attachment_ids:
                 if attachment_store is None:
-                    raise ValueError('Photo storage is unavailable')
+                    raise ValueError('Attachment storage is unavailable')
                 attachment_store.bind(c, user_id, profile, session_id, list(attachment_ids), rid)
+                # The exact text Hermes gets. Later wording changes cannot break its matching.
+                block = attachment_store.run_file_block(c, rid)
+                if file_block is not None and file_block != block:
+                    raise RunConflict('The attached files changed before the message was sent')
+                if block:
+                    c.execute('INSERT INTO run_file_blocks VALUES(?,?)', (rid, block))
             # Persist exactly the identity checked above, never reload it after
             # admission. Anchor failure leaves no run or selection behind.
             if anchor is not None:
@@ -365,6 +372,10 @@ class RunJournal:
             if attachments:
                 extra['attachment_ids'] = attachments
             return dict(row, **extra)
+
+    def has_photos(self, run_id):
+        with closing(self.connect()) as c:
+            return c.execute("SELECT 1 FROM attachments WHERE run_id=? AND kind='photo'", (run_id,)).fetchone() is not None
 
     def session_output(self, user_id, profile, session_id, run_id):
         """The saved answer of this user's own run, only where that session shows it."""

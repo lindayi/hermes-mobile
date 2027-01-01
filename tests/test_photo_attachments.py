@@ -1718,7 +1718,7 @@ def test_expired_linked_photos_keep_history_and_retry_bindings(tmp_path):
             attachment_ids=ids, attachment_store=app.state.attachments)
         assert not created and retry['id'] == run['id']
         assert retry['attachment_ids'] == ids
-        with pytest.raises(RunConflict, match='other photo attachments'):
+        with pytest.raises(RunConflict, match='other attachments'):
             app.state.journal.submit(
                 user['id'], 'default', 'wa-1', 'Keep this text', 'expired-linked-run')
 
