@@ -14,8 +14,9 @@ from .runs import NATIVE_RUN_LOST_ERROR, RunConflict, RunDeferred
 
 from .attached_files import sent_text
 from .hermes_client import (IntegrationUnavailable, NativeBusy, NativeModelRejected, NativeRunNotFound, NativeRunRejected,
-                            NativeClarificationRejected, PhotoUnavailableBeforeAdmission)
-from .attachments import AttachmentError
+                            NativeClarificationRejected, PhotoRequestTooLarge, PhotosNotSupported,
+                            PhotoUnavailableBeforeAdmission)
+from .attachments import ATTACHMENT_ID, MAX_IMAGES_PER_RUN, AttachmentError
 from .photo_policy import ATTACHMENTS_DISABLED, PhotoPolicyError, PhotosDisabled
 
 
@@ -144,6 +145,14 @@ class Orchestrator:
             raise ValueError('Invalid model selection')
         return dict(selection)
 
+    @staticmethod
+    def _attachment_list(value):
+        if (not isinstance(value, list) or len(value) > MAX_IMAGES_PER_RUN
+                or any(not isinstance(entry, str) or not ATTACHMENT_ID.fullmatch(entry) for entry in value)
+                or len(set(value)) != len(value)):
+            raise ValueError('Invalid attachment references')
+        return value
+
     async def _check_selection(self, user, session_id, selection):
         if selection is None:
             return
@@ -191,13 +200,7 @@ class Orchestrator:
             raise ValueError('Invalid run request')
         if queue_item is None and body['idempotency_key'].startswith(QUEUE_KEY):
             raise ValueError('Invalid run request')     # Only the queue starts its own messages.
-        attachment_ids = body.get('attachments', [])
-        if (not isinstance(attachment_ids, list) or len(attachment_ids) > 4
-                or any(not isinstance(value, str) or len(value) != 32
-                       or any(char not in '0123456789abcdef' for char in value)
-                       for value in attachment_ids)
-                or len(set(attachment_ids)) != len(attachment_ids)):
-            raise ValueError('Invalid attachment references')
+        attachment_ids = self._attachment_list(body.get('attachments', []))
         selection=self._selection(body.get('selection'))
         if self._closed:
             raise IntegrationUnavailable('Orchestrator is closed')
@@ -238,14 +241,16 @@ class Orchestrator:
         if attachment_ids:
             if self.attachments is None:
                 raise IntegrationUnavailable('Private attachment storage is unavailable; nothing was sent.')
+            waiting = queue_item['id'] if queue_item is not None else None
             try:
                 photo_ids, file_block = await asyncio.to_thread(
-                    self.attachments.prepare, user['id'], user['profile'], body['session_id'], attachment_ids)
+                    self.attachments.prepare, user['id'], user['profile'], body['session_id'], attachment_ids,
+                    queue_item=waiting)
                 image_sizes = await asyncio.to_thread(
                     self.attachments.run_image_sizes, user['id'], user['profile'],
-                    body['session_id'], photo_ids)
+                    body['session_id'], photo_ids, queue_item=waiting)
             except AttachmentError:
-                existing = self._existing_submission(user, body, selection, attachment_ids)
+                existing = queue_item is None and self._existing_submission(user, body, selection, attachment_ids)
                 if existing:
                     return existing
                 raise
@@ -254,51 +259,59 @@ class Orchestrator:
         if photo_ids:
             if not hasattr(self.gateway, 'validate_run_size'):
                 raise IntegrationUnavailable('Native photo request budgeting is unavailable.')
+            # The check covers the exact request, and a queued one also names its default model.
+            named = {**((queue_item or {}).get('default_model') or {}), **(selection or {})}
             self.gateway.validate_run_size(
-                canonical_id, text, context['history'], photo_ids,
-                image_sizes, **(selection or {}))
+                canonical_id, text, context['history'], photo_ids, image_sizes, **named)
             try:
                 photo_preflight = await self.gateway.require_photo_capability(
                     canonical_id, text, context['history'], photo_ids,
-                    image_sizes, (user['id'], user['profile']), **(selection or {}))
+                    image_sizes, (user['id'], user['profile']), **named)
             except PhotoUnavailableBeforeAdmission:
                 # Another same-key submit may have admitted this request while
                 # the probe was waiting. Its result wins over a late rejection.
-                existing = self._existing_submission(user, body, selection, attachment_ids)
+                existing = queue_item is None and self._existing_submission(user, body, selection, attachment_ids)
                 if existing:
                     return existing
                 raise
+        sent = dict(photo_preflight=photo_preflight, sent_input=text, photo_ids=photo_ids)
         if queue_item is not None:
-            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'], newest)
+            return await self._start_queued(user, body, selection, queue_item, canonical_id, context['history'], newest,
+                                            sent, file_block)
         existing = self._existing_submission(user, body, selection, attachment_ids)
         if existing:
             return existing
         if attachment_ids and not self._photos_enabled():
             raise PhotosDisabledBeforeAdmission(ATTACHMENTS_DISABLED)
         try:
-            run, created = self.journal.submit(user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
-                history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id), selection=selection,
-                conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
-                attachment_ids=attachment_ids, attachment_store=self.attachments, file_block=file_block,
-                admission_guard=(self.photo_policy.require_enabled if attachment_ids and self.photo_policy else None))
-        except PhotosDisabled as exc:
-            raise PhotosDisabledBeforeAdmission(str(exc)) from exc
-        except PhotoPolicyError as exc:
-            raise IntegrationUnavailable(
-                'Photo policy is unavailable; no message with attachments was started.') from exc
+            run, created = self._write_run(user, body, selection, canonical_id, file_block)
         except sqlite3.IntegrityError as exc:
             raise RunConflict('A local run is active or unresolved') from exc
         if created:
             self.journal.event(user['id'], run['id'], 'status', {'status': 'queued'})
             native_run = dict(run, session_id=context.get('canonical_session_id', run['session_id']),
-                              attachment_session_id=run['session_id'], photo_preflight=photo_preflight,
-                              sent_input=text, photo_ids=photo_ids)
+                              attachment_session_id=run['session_id'], **sent)
             task = asyncio.create_task(self._execute(user, native_run, context['history']))
             self._tasks[task] = (dict(user), run)
             task.add_done_callback(self._run_ended)
         return run
 
-    async def _start_queued(self, user, body, selection, item, canonical_id, history, newest):
+    def _write_run(self, user, body, selection, canonical_id, file_block, **queued):
+        attachment_ids = body.get('attachments', [])
+        try:
+            return self.journal.submit(
+                user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
+                history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id),
+                selection=selection, conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
+                attachment_ids=attachment_ids, attachment_store=self.attachments, file_block=file_block,
+                admission_guard=(self.photo_policy.require_enabled if attachment_ids and self.photo_policy else None), **queued)
+        except PhotosDisabled as exc:
+            raise PhotosDisabledBeforeAdmission(str(exc)) from exc
+        except PhotoPolicyError as exc:
+            raise IntegrationUnavailable(
+                'Photo policy is unavailable; no message with attachments was started.') from exc
+
+    async def _start_queued(self, user, body, selection, item, canonical_id, history, newest, sent, file_block):
         """Start a queued message with one check, in the step that sends it.
 
         No request vouches for it and its chat took time to load. So the run is
@@ -308,7 +321,7 @@ class Orchestrator:
         await self._check_selection(user, body['session_id'], selection)
         await self._check_default(user, body['session_id'], item['default_model'])
         native_run = {'session_id': canonical_id, 'input': body['input'], 'selection': selection,
-                      'default_model': item['default_model']}
+                      'default_model': item['default_model'], 'queue_item': item['id'], **sent}
         admitted = asyncio.get_running_loop().create_future()
 
         def guard(connection, held):
@@ -323,11 +336,8 @@ class Orchestrator:
         def admit():
             if self._closed:
                 raise IntegrationUnavailable('Orchestrator is closed')
-            run, created = self.journal.submit(
-                user['id'], user['profile'], body['session_id'], body['input'], body['idempotency_key'],
-                history_anchor=lambda: self.catalog.history_anchor(user['profile'], body['session_id'], canonical_id),
-                selection=selection, conversation_roots=lambda ids: self.catalog.conversation_roots(user['profile'], ids),
-                queue_item=item['id'], queue_guard=guard)
+            run, created = self._write_run(user, body, selection, canonical_id, file_block,
+                                           queue_item=item['id'], queue_guard=guard)
             if not created:
                 raise RunDeferred('Queued message has already started', 'active')
             native_run['id'] = run['id']
@@ -372,6 +382,7 @@ class Orchestrator:
                 raise ValueError('Invalid queue request')
         if 'revision' in body and type(body['revision']) is not int:
             raise ValueError('Invalid queue request')
+        Orchestrator._attachment_list(body.get('attachments', []))
         default, selection = body.get('default_model'), Orchestrator._selection(body.get('selection'))
         if default is not None and (
                 not isinstance(default, dict) or set(default) != {'model', 'provider'}
@@ -385,7 +396,7 @@ class Orchestrator:
         return self.queue.view(user, session_id, key)
 
     async def queue_add(self, user, session_id, body):
-        self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model'))
+        self._queue_body(body, ('input', 'idempotency_key'), ('selection', 'default_model', 'attachments'))
         selection, default = self._selection(body.get('selection')), body.get('default_model')
         # A second try waits for the first, so its answer is the last word on this key.
         lock = self._queue_adds.setdefault((user['id'], body['idempotency_key']), asyncio.Lock())
@@ -394,25 +405,33 @@ class Orchestrator:
 
     async def _queue_add(self, user, session_id, body, selection, default):
         self._queue_access(user, session_id)
-        view = self.queue.repeated(user, session_id, body['input'], body['idempotency_key'], selection, default)
+        attachments = body.get('attachments', [])
+        view = self.queue.repeated(user, session_id, body['input'], body['idempotency_key'], selection, default, attachments)
         if view is not None:
             return view     # Before the checks below: they judge new messages only.
         self.gateway.require_execution()
         await self._check_selection(user, session_id, selection)
         await self._check_default(user, session_id, default)
         found = await self._read_default(user, session_id) if selection is None and default is None else None
-        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default, read_default=found)
+        self._require_attachments(attachments)
+        view = self.queue.add(user, session_id, body['input'], body['idempotency_key'], selection, default,
+                              read_default=found, attachments=attachments)
         self._queue_wake.set()
         return view
 
+    def _require_attachments(self, attachment_ids):
+        if attachment_ids and self.attachments is None:
+            raise AttachmentError(503, 'Private attachment storage is unavailable; nothing was saved.')
+
     async def queue_edit(self, user, session_id, item_id, body):
-        self._queue_body(body, ('input', 'revision'), ('selection', 'default_model'))
+        self._queue_body(body, ('input', 'revision'), ('selection', 'default_model', 'attachments'))
         selection, default = self._selection(body.get('selection')), body.get('default_model')
         self._queue_access(user, session_id)
         await self._check_selection(user, session_id, selection)
         await self._check_default(user, session_id, default)
+        self._require_attachments(body.get('attachments'))
         view = self.queue.edit(user, session_id, item_id, body['input'], body['revision'], selection, default,
-                               replace_selection='selection' in body)
+                               replace_selection='selection' in body, attachments=body.get('attachments'))
         self._queue_wake.set()
         return view
 
@@ -468,6 +487,8 @@ class Orchestrator:
         body = {'session_id': item['session_id'], 'input': item['input'], 'idempotency_key': item['run_key']}
         if item['selection'] is not None:
             body['selection'] = item['selection']
+        if item['attachments']:
+            body['attachments'] = item['attachments']
         try:
             self.catalog.history_anchor(self.profile, item['session_id'])
             async with asyncio.timeout(60):
@@ -488,6 +509,14 @@ class Orchestrator:
             self.queue.put_back(item, hold='missing')
         except NativeRunRejected:
             self.queue.put_back(item, hold='refused')
+        except PhotosDisabledBeforeAdmission:
+            self.queue.put_back(item, hold='refused', reason='attachments_off')
+        except PhotosNotSupported:
+            self.queue.put_back(item, hold='refused', reason='no_photos')
+        except AttachmentError:
+            self.queue.put_back(item, hold='refused', reason='attachment_gone')
+        except PhotoRequestTooLarge:
+            self.queue.put_back(item, hold='refused', reason='too_large')
         except (IntegrationUnavailable, ModelOptionsUnavailable, TimeoutError, sqlite3.OperationalError):
             self.queue.put_back(item, waiting='unavailable')
         except (RunConflict, ValueError):
@@ -828,12 +857,16 @@ class Orchestrator:
             if attachment_ids:
                 if self.attachments is None:
                     raise IntegrationUnavailable('Private photo storage is unavailable; no image was sent.')
-                kwargs['attachments'] = await asyncio.to_thread(self.attachments.run_images,
-                    user['id'], user['profile'], run.get('attachment_session_id', run['session_id']),
-                    run['id'], attachment_ids)
+                owner = (user['id'], user['profile'])
+                # A queued message has no run before its request is ready, so it is read from its item.
+                kwargs['attachments'] = await (
+                    asyncio.to_thread(self.attachments.queued_images, *owner, run['queue_item'], attachment_ids)
+                    if admit is not None else
+                    asyncio.to_thread(self.attachments.run_images, *owner,
+                                      run.get('attachment_session_id', run['session_id']), run['id'], attachment_ids))
                 kwargs['attachment_ids'] = attachment_ids
                 kwargs['photo_preflight'] = run.get('photo_preflight')
-                kwargs['photo_owner'] = (user['id'], user['profile'])
+                kwargs['photo_owner'] = owner
             async with asyncio.timeout(self.run_timeout):
                 upstream = await self.gateway.start(run['session_id'], run.get('sent_input', run['input']), **kwargs)
         finally:

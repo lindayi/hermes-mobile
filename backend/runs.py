@@ -330,7 +330,7 @@ class RunJournal:
             if attachment_ids:
                 if attachment_store is None:
                     raise ValueError('Attachment storage is unavailable')
-                attachment_store.bind(c, user_id, profile, session_id, list(attachment_ids), rid)
+                attachment_store.bind(c, user_id, profile, session_id, list(attachment_ids), rid, queue_item=queue_item)
                 # The exact text Hermes gets. Later wording changes cannot break its matching.
                 block = attachment_store.run_file_block(c, rid)
                 if file_block is not None and file_block != block:

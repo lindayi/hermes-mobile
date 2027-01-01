@@ -14,7 +14,7 @@ import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
-import {MAX_ATTACHMENTS,MAX_FILE_BYTES,fileChip,headerName,heicPhoto,isHeic,isPhoto} from './attached-files.mjs';
+import {MAX_ATTACHMENTS,TOO_MANY,chosenFiles,fileChip,heicPhoto,isHeic,isPhoto,uploadAll,usableFiles} from './attached-files.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -138,6 +138,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const attempts = new Map();
   const photoPrompt='Please describe the attached image(s), including any visible text.',filePrompt='Please look at the attached file(s).';
   const ownText=input=>input===photoPrompt || input===filePrompt?'':input;
+  const usualWords=photos=>photos.some(photo=>photo.kind==='file')?filePrompt:photoPrompt;
   // One record for each message sent from here, by its idempotency key, until its
   // outcome is known: {owner,sessionId,attempt,raw,photos,state,at}. It owns the text
   // and the photos and files (both are in photos), so an answer settles its own message and nothing else, whatever
@@ -147,7 +148,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const sendsOf=(sessionId,status)=>[...sends.values()].filter(record=>record.sessionId===sessionId && (!status || record.state===status));
   const dropPreview=photo=>{if(photo.previewUrl)win.URL?.revokeObjectURL?.(photo.previewUrl);photo.previewUrl='';};
   const endSend=sendKey=>{for(const photo of sends.get(sendKey)?.photos || [])dropPreview(photo);sends.delete(sendKey);};
-  const clearSends=()=>{for(const sendKey of [...sends.keys()])endSend(sendKey);};
+  // What a Queue request could not keep while its chat was closed, for when it is opened
+  // again: files of an upload that was cut off, or attachments of a refused request.
+  const leftFromQueue = new Map();
+  const clearSends=()=>{leftFromQueue.clear();for(const sendKey of [...sends.keys()])endSend(sendKey);};
   const clearAttempt=(sessionId,sendKey)=>{
     if(attempts.get(sessionId)?.idempotency_key!==sendKey)return;
     attempts.delete(sessionId);storage.set(key(`attempt:${sessionId}`),null);currentModelSync?.(state.user?.id,sessionId);
@@ -1057,7 +1061,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   async function completeDeletion(id,owner) {
     deletions.set(deletionKey(owner,id),'deleted');
-    memory.forget(id);drafts.delete(id);draftOf.delete(id);attempts.delete(id);for(const record of sendsOf(id))endSend(record.attempt.idempotency_key);
+    memory.forget(id);drafts.delete(id);draftOf.delete(id);attempts.delete(id);leftFromQueue.delete(id);for(const record of sendsOf(id))endSend(record.attempt.idempotency_key);
     for(const name of ['draft','attempt','queue','run'])for(const persistent of [false,true])storage.set(`hermes:${owner}:${name}:${id}`,null,persistent);
     for(const persistent of [false,true])storage.set(`hermes:${owner}:model-controls:${JSON.stringify([owner,id])}`,null,persistent);
     try{for(const name of Object.keys(win.sessionStorage)){const prefix=`hermes:${owner}:steer:`;if(name.startsWith(prefix) && name.slice(prefix.length,name.lastIndexOf(':'))===id)win.sessionStorage.removeItem(name);}}catch{}
@@ -1594,73 +1598,71 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // Leaving the chat before its photos are uploaded cancels the message. The files stay.
     const dropUploads=photos=>{for(const photo of photos)if(photo.metadata){void releasePhoto(photo);photo.metadata=null;photo.uploadKey=win.crypto.randomUUID();}};
     // Photos of an uncertain message stay as they are until its outcome is known.
-    const lockedPhoto=photo=>sendsOf(session.id,'uncertain').some(record=>record.photos.includes(photo));
-    const clearPhotos=()=>{for(const record of sendsOf(session.id,'sending'))if(record.attempt.upload_pending)dropUploads(record.photos);for(const photo of selectedPhotos){if(!lockedPhoto(photo))void releasePhoto(photo);dropPreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
+    const uncertainPhoto=photo=>sendsOf(session.id,'uncertain').some(record=>record.photos.includes(photo));
+    // So do those of a Queue request that is on its way or has no known outcome.
+    let queueHolds=()=>false,leaveQueue=()=>{};
+    const lockedPhoto=photo=>uncertainPhoto(photo) || queueHolds(photo);
+    const clearPhotos=()=>{leaveQueue();for(const record of sendsOf(session.id,'sending'))if(record.attempt.upload_pending)dropUploads(record.photos);for(const photo of selectedPhotos){if(!lockedPhoto(photo))void releasePhoto(photo);dropPreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
+    const removePhoto=(photo,control)=>{
+      if(photo.removing)return;
+      photo.removing=true;
+      control.dataset.locked='true';
+      void action(control,async()=>{
+        try{
+          if(photo.metadata)await api.request(attachmentPath(session.id,photo.kind,photo.metadata.id),{method:'DELETE'});
+        }catch(error){
+          photo.removing=false;
+          photoStatus.hidden=false;
+          photoStatus.textContent='Could not remove the attachment. Your text and attachments are retained; try again.';
+          renderPhotoSelection();
+          throw error;
+        }
+        if(!current())return;
+        const position=selectedPhotos.indexOf(photo);
+        if(position<0)return;
+        dropPreview(photo);selectedPhotos.splice(position,1);photoStatus.hidden=true;renderPhotoSelection();
+      });
+    };
     const renderPhotoSelection=()=>{
-      photoTray.replaceChildren();let pictures=0;
-      for(const photo of selectedPhotos){
-        const file=photo.kind==='file',number=file?0:++pictures;
-        const remove=button('Remove',event=>{
-          if(photo.removing)return;
-          photo.removing=true;
-          event.currentTarget.dataset.locked='true';
-          void action(event.currentTarget,async()=>{
-            try{
-              if(photo.metadata)await api.request(attachmentPath(session.id,photo.kind,photo.metadata.id),{method:'DELETE'});
-            }catch(error){
-              photo.removing=false;
-              photoStatus.hidden=false;
-              photoStatus.textContent='Could not remove the attachment. Your text and attachments are retained; try again.';
-              renderPhotoSelection();
-              throw error;
-            }
-            if(!current())return;
-            const position=selectedPhotos.indexOf(photo);
-            if(position<0)return;
-            dropPreview(photo);selectedPhotos.splice(position,1);photoStatus.hidden=true;renderPhotoSelection();
-          });
-        },'quiet photo-remove',{'aria-label':file?`Remove ${photo.name}`:`Remove photo ${number}`});
-        remove.disabled=lockedPhoto(photo) || !!photo.removing;remove.dataset.locked=String(remove.disabled);
-        if(file){remove.replaceChildren(icon('close'));photoTray.append(fileChip({h,icon},photo,{remove}));continue;}
-        const preview=photo.previewUrl || photo.metadata?.url;
-        photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${number}`}):h('span',{class:'caption'},'Photo selected'),remove));
-      }
+      photoTray.replaceChildren(...chosenFiles({h,button,icon},selectedPhotos,{remove:removePhoto,locked:photo=>lockedPhoto(photo) || !!photo.removing}));
       photoTray.hidden=!photoTray.childNodes.length;rowBox();
       photoSelectionChanged?.();
     };
     // The photos of a message leave the box with it. What comes back goes before newer ones.
     const takePhotos=photos=>{for(const photo of photos)if(selectedPhotos.includes(photo))selectedPhotos.splice(selectedPhotos.indexOf(photo),1);renderPhotoSelection();};
     const previewOf=file=>{try{return win.URL?.createObjectURL?.(file) || '';}catch{return '';}};
-    const attach=file=>{
+    // show draws the list that has this photo, and is null if none has it any more.
+    const attach=(file,show=photo=>selectedPhotos.includes(photo) && renderPhotoSelection)=>{
       const kind=isPhoto(file)?'photo':'file',photo={file,kind,name:file.name || 'File',size:file.size,previewUrl:kind==='photo'?previewOf(file):'',uploadKey:win.crypto.randomUUID(),metadata:null};
       // A picture that only some browsers can read is a file until it has been read.
       if(kind==='file' && isHeic(file))photo.ready=heicPhoto(win,file).then(jpeg=>{
         photo.ready=null;if(!jpeg)return;
         Object.assign(photo,{file:jpeg,kind:'photo'});
-        if(current() && selectedPhotos.includes(photo)){photo.previewUrl=previewOf(jpeg);renderPhotoSelection();}
+        const draw=current() && show(photo);if(draw){photo.previewUrl=previewOf(jpeg);draw();}
       });
       return photo;
     };
+    // One that is on the server already. Its file is no longer here, or never was.
+    const storedPhoto=({id,kind,name,size,session_id:home=session.id})=>({file:null,kind:kind==='file'?'file':'photo',name:typeof name==='string'?name:'File',size,
+      previewUrl:'',uploadKey:'',metadata:{id,status:'pending',url:attachmentURL(home,kind,id)}});
+    const isStored=item=>typeof item?.id==='string' && /^[a-f0-9]{32}$/.test(item.id);
+    const upload=(photos,say,wanted)=>uploadAll(api,photos,{path:kind=>attachmentPath(session.id,kind),say,wanted});
     const returnPhotos=photos=>{
       for(const photo of photos)if(photo.kind==='photo' && photo.file && !photo.previewUrl)photo.previewUrl=previewOf(photo.file);
       selectedPhotos.unshift(...photos);renderPhotoSelection();
     };
     photoInput.addEventListener('change',()=>{
-      const files=[...(photoInput.files || [])],refused=[];
+      const files=[...(photoInput.files || [])];
       photoInput.value='';
       if(!files.length)return;
-      const usable=files.filter(file=>{
-        const why=isPhoto(file)?'':!file.size?'It is empty.':file.size>MAX_FILE_BYTES?'A file can be 25 MiB at most.':'';
-        if(why)refused.push(`${file.name} was not added. ${why}`);
-        return !why;
-      });
+      const {usable,refused}=usableFiles(files);
       // Attachments on their way can come back, so they count too.
       if(selectedPhotos.length+usable.length+sendsOf(session.id,'sending').reduce((sum,record)=>sum+record.photos.length,0)>MAX_ATTACHMENTS){
-        photoStatus.hidden=false;photoStatus.textContent='Choose no more than four photos and files for each message.';
+        photoStatus.hidden=false;photoStatus.textContent=TOO_MANY;
         return;
       }
-      selectedPhotos.push(...usable.map(attach));
-      photoStatus.hidden=!refused.length;photoStatus.textContent=refused.join(' ');
+      selectedPhotos.push(...usable.map(file=>attach(file)));
+      photoStatus.hidden=!refused;photoStatus.textContent=refused;
       renderPhotoSelection();
     });
     const accepted=result.run || result.last_run;
@@ -2857,7 +2859,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       // This marker proves that no run was dispatched. The files are still here unless the
       // page was loaded again. They come back as new entries, which the old upload cannot touch.
       const files=record?.photos.length && record.photos.every(photo=>photo.file)?record.photos.map(photo=>photo.file):[];
-      selectedPhotos.push(...files.map(attach));
+      selectedPhotos.push(...files.map(file=>attach(file)));
       endSend(pending.idempotency_key);clearAttempt(session.id,pending.idempotency_key);restoreText(raw);
       pending=null;
       photoStatus.hidden=false;
@@ -2869,10 +2871,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const ids=Array.isArray(pending.attachment_ids) && pending.attachment_ids.length<=MAX_ATTACHMENTS?pending.attachment_ids:[];
       sends.set(pending.idempotency_key,{owner:state.user?.id,sessionId:session.id,attempt:pending,state:'uncertain',at:Date.now()/1000,
         raw:textarea.value.trim()===pending.input?textarea.value:ownText(pending.input),
-        photos:ids.filter(id=>typeof id==='string' && /^[a-f0-9]{32}$/.test(id)).map(id=>{
-          const file=pending.attached_files?.[id];
-          return {file:null,kind:file?'file':'photo',name:typeof file?.name==='string'?file.name:'File',size:file?.size,previewUrl:'',uploadKey:'',metadata:{id,status:'pending'}};
-        })});
+        photos:ids.map(id=>{const file=pending.attached_files?.[id];return {...file,id,kind:file?'file':'photo'};}).filter(isStored).map(storedPhoto)});
     }
     for(const record of sendsOf(session.id)){
       for(const photo of record.photos){
@@ -2915,7 +2914,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     async function steer(retryAttempt){
       if(version!==routeVersion || state.user?.id!==steeringOwner || !steeringEnabled || steeringStatus!=='running' || steeringBusy || !steeringRun)return;
-      if(selectedPhotos.length){steerStatus.hidden=false;steerStatus.textContent='Attachments cannot be sent as guidance to an active run. Keep them selected and send them in a new message after this run finishes.';return;}
+      if(selectedPhotos.length){steerStatus.hidden=false;steerStatus.textContent='Attachments cannot be sent as guidance to an active run. Choose Queue to send them after it.';return;}
       const input=retryAttempt?.input || textarea.value.trim();if(!input)return;
       const runId=steeringRun,submittedRevision=draftRevision,attemptKey=key(`steer:${session.id}:${runId}`);
       controlsRevision++;
@@ -2935,7 +2934,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     let dispatch=submit;
     // Between two queued messages a direct message would jump the line, and a text that
     // may be in the queue already needs its own key. There Send can only mean Queue.
-    const between=()=>dispatch===submit && (!!queue?.pending() || !!unconfirmed());
+    const between=()=>dispatch===submit && (!!queue?.pending() || !!uploading || !!unconfirmed());
     const activate=event=>{if(version===routeVersion && send.isConnected)return dispatch===choose?choose(event):action(send,()=>between()?enqueue():dispatch?.());};
     const send = button(icon('send'),activate,'send',{'aria-label':'Send message',title:'Send message'});
     const composerAction={activity(heading,place){stopHeading=heading;placeGuidance=place;},receive(attempt,previouslyAccepted=false){if(version!==routeVersion || state.user?.id!==steeringOwner || attempt.run_id && attempt.run_id!==steeringRun || attempt.session_id && attempt.session_id!==session.id || attempt.user_id && attempt.user_id!==steeringOwner || !attempt.idempotency_key || !attempt.input)return;displayAttempt(reconcileSteering(attempt),previouslyAccepted,true);renderSteerRetries();},attach(run){currentSteer=null;steeringOutcomes.clear();steerRetries.replaceChildren();steeringRun=run.id;steeringEnabled=false;steeringBusy=false;clearedSteer=null;steerStatus.hidden=true;void refreshSteering();},refresh:refreshSteering,set(status,stop){
@@ -2949,14 +2948,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       separateStop.hidden=false;separateStop.disabled=!active || status==='stopping' || !stop;separateStop.dataset.locked=String(separateStop.disabled);
       steerHelp.hidden=!supported || status!=='running' || !steeringBusy;steerHelp.textContent=steerHelp.hidden?'':'Sending guidance…';
       dispatch=active?choose:idle?submit:null;send.dataset.state=status;
-      addPhotos.disabled=supported;photoInput.disabled=supported;
       // A run that starts or ends can bring messages that another device queued.
       const wasActive=runActive;runActive=active;
       if(active && !wasActive)void queue?.refresh();
       else if(finalStates.has(status))queue?.settle(wasActive);
       showSend();
     }};
-    let queue=null,queueBusy=false,runActive=false,showQueued=async()=>{};
+    let queue=null,queueBusy=false,uploading=null,runActive=false,showQueued=async()=>{};
     const queueKey=key(`queue:${session.id}`),queueOwner=state.user?.id;
     // During a run Send asks how: behind this run, or to it. Nothing is sent before a choice.
     const option=(name,run)=>{const why=h('span',{id:`send-${name.toLowerCase()}-help`}),node=button('',()=>{if(choices.hidden)return;closeChoices(textarea);void run();},'quiet',{'aria-label':name,'aria-describedby':why.id});node.append(h('strong',{},name),why);return node;};
@@ -2982,11 +2980,32 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // Every Queue request without a known outcome, oldest first. None is ever dropped to
     // make room: its key is the only way to try the same message again without a copy.
     const UNCONFIRMED=5,judged=new Set();let turn=0;
-    const queueAttempts=()=>{try{const kept=JSON.parse(storage.get(queueKey));return Array.isArray(kept)?kept:[];}catch{return [];}};
-    // This text may already be in the queue. Until that is known only Queue may repeat
-    // it, because Queue uses the same key and the server adds one key only once.
-    const unconfirmed=()=>selectedPhotos.length?null:queueAttempts().find(attempt=>attempt.input===textarea.value.trim());
-    const askAgain='Not confirmed. Your text is kept. Send it again; it will be added only once.';
+    const storedAttempts=()=>{try{const kept=JSON.parse(storage.get(queueKey));return Array.isArray(kept)?kept:[];}catch{return [];}};
+    const storeAttempts=list=>storage.set(queueKey,list.length?JSON.stringify(list):null);
+    // One that was still uploading was never sent. It only marks files that a reload loses.
+    const queueAttempts=()=>storedAttempts().filter(attempt=>!attempt.upload_pending);
+    const filesOf=attempt=>Array.isArray(attempt.attachments)?attempt.attachments.filter(isStored).slice(0,MAX_ATTACHMENTS):[];
+    // This text with these attachments may already be in the queue. Until that is known only
+    // Queue may repeat it, because Queue uses the same key and the server adds one key only once.
+    const unconfirmed=()=>{
+      const words=textarea.value.trim() || selectedPhotos.length && usualWords(selectedPhotos);
+      return queueAttempts().find(attempt=>{
+        const ids=filesOf(attempt).map(item=>item.id);
+        return attempt.input===words && ids.length===selectedPhotos.length && selectedPhotos.every(photo=>ids.includes(photo.metadata?.id));
+      });
+    };
+    // Its attachments stay in the box, so nothing else can go before its outcome is known.
+    const stillOpen=()=>queueAttempts().find(attempt=>filesOf(attempt).length);
+    queueHolds=photo=>!!uploading?.photos.includes(photo) || !!photo.metadata && queueAttempts().some(attempt=>filesOf(attempt).some(item=>item.id===photo.metadata.id));
+    leaveQueue=()=>{
+      if(!uploading)return;
+      // Without its mark the message was cleared, so nothing of it comes back.
+      if(storedAttempts().some(attempt=>attempt.idempotency_key===uploading.key))
+        leftFromQueue.set(session.id,{cut:true,items:uploading.photos.map(photo=>photo.file?{file:photo.file}:{stored:{id:photo.metadata.id,kind:photo.kind,name:photo.name,size:photo.size}})});
+      dropUploads(uploading.photos.filter(photo=>photo.file));
+    };
+    const keptWords=files=>files?'Your text and attachments are kept.':'Your text is kept.';
+    const askAgain=()=>`Not confirmed. ${keptWords(selectedPhotos.length)} Send it again; it will be added only once.`;
     const showSend=()=>{
       if(version!==routeVersion)return;
       const asks=dispatch===choose,behind=between(),status=steeringStatus;
@@ -3004,14 +3023,30 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(refused && doc.activeElement===guideOption)(queueOption.disabled?send:queueOption).focus({preventScroll:true});
       guideOption.disabled=!!refused;guideOption.lastChild.textContent=refused || 'Send to this run now';
     };
-    const queueSaid=text=>{photoStatus.hidden=!text;photoStatus.textContent=text;};
+    const queueSaid=(text,retry=null)=>{
+      const shown=photoStatus.querySelector('button'),held=photoStatus.contains(doc.activeElement);
+      if(retry && !photoStatus.hidden && shown?.dataset.key===retry.idempotency_key)return;  // It may have the focus.
+      photoStatus.hidden=!text;photoStatus.textContent=text;
+      if(retry)photoStatus.append(' ',button('Retry',()=>void enqueue(retry),'secondary',{'aria-label':'Retry the earlier message','data-key':retry.idempotency_key}));
+      if(held)textarea.focus({preventScroll:true});
+    };
+    // Says what is still open: the message in the box, else an earlier one whose attachments are there.
+    const sayOpen=(otherwise='')=>{
+      const attempt=stillOpen();
+      if(unconfirmed())queueSaid(askAgain());
+      else if(attempt)queueSaid('An earlier message with attachments is not confirmed yet. Retry it first; it will be added only once.',attempt);
+      else queueSaid(otherwise);
+    };
     // The answer to one request is known. A request that was cleared has no say any
     // more. The chat may have been opened again since.
     const settleQueued=(sendKey,accepted)=>{
       const kept=queueAttempts(),attempt=kept.find(item=>item.idempotency_key===sendKey);if(!attempt)return;
-      storage.set(queueKey,kept.length>1?JSON.stringify(kept.filter(item=>item!==attempt)):null);
-      const open=currentQueue?.key===queueKey?currentQueue:null;
-      if(accepted && (open?open.text():boxText(session.id)).trim()===attempt.input){open?.empty();drafts.delete(session.id);storage.set(draftKey,null);}
+      storeAttempts(storedAttempts().filter(item=>item.idempotency_key!==sendKey));    // A newer upload keeps its mark.
+      const files=filesOf(attempt),own=files.length?ownText(attempt.input):attempt.input,open=currentQueue?.key===queueKey?currentQueue:null;
+      // What waits in the queue leaves the box. A refused message gives its attachments back.
+      if(accepted)open?.take(files);
+      else if(!open && files.length)leftFromQueue.set(session.id,{items:files.map(stored=>({stored}))});
+      if(accepted && (open?open.text():boxText(session.id))?.trim()===own){open?.empty();drafts.delete(session.id);storage.set(draftKey,null);}
       open?.settled();
     };
     // A reply that was lost: the list or the server's record of the key names the request.
@@ -3020,26 +3055,44 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(queueBusy)return;
       const known=[...view.items,view.sent,view.receipt?.state && view.receipt].map(item=>item?.idempotency_key);
       for(const attempt of queueAttempts())if(known.includes(attempt.idempotency_key))settleQueued(attempt.idempotency_key,true);
-      if(view.receipt && unconfirmed()?.idempotency_key===view.receipt.idempotency_key)queueSaid(askAgain);
+      if(view.receipt && [unconfirmed(),stillOpen()].some(attempt=>attempt?.idempotency_key===view.receipt.idempotency_key))sayOpen();
     };
-    async function enqueue(){
+    async function enqueue(retry=null){
       if(version!==routeVersion || queueBusy)return;
-      if(selectedPhotos.length){queueSaid('Attachments cannot be queued yet. Your text and attachments stay here. Send them when the current run has finished.');return;}
-      const input=textarea.value.trim();if(!input)return;
-      const others=queueAttempts().filter(item=>item.input!==input);let attempt=unconfirmed();const again=!!attempt;
+      const words=textarea.value.trim(),photos=[...selectedPhotos];if(!retry && !words && !photos.length)return;
+      let attempt=retry || unconfirmed();const again=!!attempt,kept=keptWords(again?filesOf(attempt).length:photos.length);
       if(!attempt){
-        if(others.length>=UNCONFIRMED){queueSaid(`Message was not queued. Your text is kept. ${others.length} earlier messages are not confirmed yet. Queue one of them again, or use Clear local drafts in Settings.`);return;}
+        const open=queueAttempts().length;
+        if(stillOpen()){sayOpen();return;}
+        if(photos.some(uncertainPhoto)){queueSaid('The last message may have been sent already. Retry it before you queue another one.');return;}
+        if(photos.some(photo=>photo.removing)){queueSaid('The attachments changed before queueing. The remaining ones are ready.');return;}
+        if(open>=UNCONFIRMED){queueSaid(`Message was not queued. ${kept} ${open} earlier messages are not confirmed yet. Queue one of them again, or use Clear local drafts in Settings.`);return;}
         if(!modelControls.canSubmit()){queueSaid('Saved model choice could not be checked. Reload before queueing.');return;}
         const selection=modelControls.selection(),shown=modelControls.shownDefault();
-        attempt={input,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:{}),...(shown?{default_model:shown}:{})};
+        attempt={input:words,idempotency_key:win.crypto.randomUUID(),...(selection?{selection}:{}),...(shown?{default_model:shown}:{})};
       }
-      // The same key goes with every try of the same text, also after a reload. Without
-      // a stored key a lost reply could not be told from a new message.
-      const serialized=JSON.stringify([...others,attempt]),sendKey=attempt.idempotency_key;storage.set(queueKey,serialized);
-      if(storage.get(queueKey)!==serialized){queueSaid('Message was not queued, because this browser could not store it. Your text is kept.');return;}
-      queueBusy=true;showSend();
+      const sendKey=attempt.idempotency_key;queueBusy=true;
       try{
-        await queue.add(attempt);
+        if(!again && photos.length){
+          uploading={key:sendKey,photos};renderPhotoSelection();
+          storeAttempts([...queueAttempts(),{...attempt,upload_pending:true}]);
+          try{if(!await upload(photos,queueSaid,current)){dropUploads(photos.filter(photo=>photo.file));return;}}
+          catch(error){
+            if(!current())return;
+            storeAttempts(queueAttempts());
+            if(error.status===401){expiredSession();return;}
+            queueSaid(`Message was not queued. ${kept} ${error.message || 'Try again.'}`);return;
+          }
+          Object.assign(attempt,{input:words || usualWords(photos),attachments:photos.map(({metadata,kind,name,size})=>({id:metadata.id,kind,name,size}))});
+        }
+        const files=filesOf(attempt);
+        // The same key goes with every try of the same message, also after a reload. Without
+        // a stored key a lost reply could not be told from a new message.
+        const list=[...queueAttempts().filter(item=>item.idempotency_key!==sendKey),attempt];storeAttempts(list);
+        if(storage.get(queueKey)!==JSON.stringify(list)){storeAttempts(list.slice(0,-1));queueSaid(`Message was not queued, because this browser could not store it. ${kept}`);return;}
+        uploading=null;showSend();if(files.length)queueSaid('Queueing message with attachments…');
+        const {attachments:_,...request}=attempt;
+        await queue.add({...request,...(files.length?{attachments:files.map(item=>item.id)}:{})});
         if(queueOwner===state.user?.id)settleQueued(sendKey,true);
       }catch(error){
         if(queueOwner!==state.user?.id)return;
@@ -3054,12 +3107,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(version!==routeVersion)return;
         if(error.status===401){expiredSession();return;}
         if(error.status===422)void modelControls.reload(); // Show the model that a new try would use.
-        queueSaid(refused?`Message was not queued. Your text is kept. ${error.message || ''}`:askAgain);
+        // An earlier message comes back whole, in front of what is in the box now.
+        if(refused && retry)restoreText(filesOf(attempt).length?ownText(attempt.input):attempt.input);
+        if(refused)queueSaid(`Message was not queued. ${kept} ${error.message || ''}`);else sayOpen(askAgain());
         if(!refused)queue.settle(true);   // Ask soon whether it arrived.
-      }finally{queueBusy=false;showSend();}
+      }finally{queueBusy=false;uploading=null;if(current())renderPhotoSelection();}
     }
-    textarea.addEventListener('input',()=>{closeChoices();showSend();});
-    photoSelectionChanged=showSend;
+    // Words and attachments decide together whether the box still has an open message.
+    const boxChanged=()=>{if(!queueBusy && stillOpen())sayOpen();showSend();};
+    textarea.addEventListener('input',()=>{closeChoices();boxChanged();});
+    photoSelectionChanged=boxChanged;
     const modelOwner=state.user?.id;
     let lastTelemetry=null,telemetrySeq=0;
     // Newest request wins; route/account checks happen in renderTelemetry.
@@ -3089,12 +3146,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const previousExtras=stopExtras;stopExtras=()=>{steeringRun=null;clearPhotos();win.removeEventListener('focus',refreshSteering);modelObserver.disconnect();modelControls.destroy();previousExtras?.();};
     async function submit(retry=null) {
       if(!retry && !textarea.value.trim() && !selectedPhotos.length)return;
-      if(!retry && unconfirmed()){queueSaid(askAgain);return;}
+      if(!retry && (unconfirmed() || stillOpen())){sayOpen();return;}
       let previous=attempts.get(session.id);
       try { previous ||= JSON.parse(storage.get(key(`attempt:${session.id}`))); } catch {}
       // A message without text keeps the words that it was first sent with.
       const input=retry?.input || textarea.value.trim() || Array.isArray(previous?.attachment_ids) && !ownText(previous.input) && previous.input
-        || (selectedPhotos.some(photo=>photo.kind==='file')?filePrompt:photoPrompt);
+        || usualWords(selectedPhotos);
       if(Array.isArray(previous?.attachment_ids)){
         const submittedPhotos=selectedPhotos.filter(photo=>previous.attachment_ids.includes(photo.metadata?.id));
         const changedPhotoSelection=submittedPhotos.length!==selectedPhotos.length
@@ -3138,18 +3195,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!overtaken(showSent(record)))messages.scrollTop=messages.scrollHeight;
       composerAction.set('sending');connection.run('sending');const token=connection.token();
       let run,runDispatched=false;try{
-        for(let index=0;index<submittedPhotos.length;index++){
-          const photo=submittedPhotos[index];
-          if(photo.metadata)continue;
-          await photo.ready;if(!current()){dropUploads(submittedPhotos);notSent();return;}
-          const kinds=new Set(submittedPhotos.map(item=>item.kind));
-          photoStatus.hidden=false;photoStatus.textContent=`Uploading ${kinds.size>1?'attachment':photo.kind} ${index+1} of ${submittedPhotos.length}…`;
-          const metadata=await api.request(attachmentPath(session.id,photo.kind),{
-            method:'POST',rawBody:photo.file,headers:{'Idempotency-Key':photo.uploadKey,...(photo.kind==='file'?{'X-File-Name':headerName(photo.name)}:{})}});
-          if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('The upload response was invalid.');
-          photo.metadata=metadata;if(photo.kind==='file' && typeof metadata.name==='string')photo.name=metadata.name;
-          if(!current()){dropUploads(submittedPhotos);notSent();return;}
-        }
+        if(!await upload(submittedPhotos,text=>{photoStatus.hidden=false;photoStatus.textContent=text;},current)){dropUploads(submittedPhotos);notSent();return;}
         // A text message says by itself that it is being sent.
         photoStatus.hidden=!submittedPhotos.length;
         photoStatus.textContent=submittedPhotos.length?'Sending message with attachments…':'';
@@ -3230,8 +3276,18 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       // First the text in the box, then each one that has no answer yet, then in turn.
       lookup(){const open=queueAttempts(),fresh=item=>item && !judged.has(item.idempotency_key),mine=unconfirmed();return queueBusy || !open.length?null:(fresh(mine)?mine:open.find(fresh) || open.at(-1-turn++%open.length)).idempotency_key;},
       unasked:()=>queueAttempts().some(item=>!judged.has(item.idempotency_key)),leave:()=>textarea.focus({preventScroll:true}),
+      photos:{stored:storedPhoto,attach,upload,release:releasePhoto,drop:dropPreview,usualWords,
+        typed:item=>item.attachments?.length?ownText(item.input):item.input},
       changed:view=>{confirmQueued(view);showSend();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
-    currentQueue={key:queueKey,text:()=>selectedPhotos.length?'':textarea.value,empty(){setBox('');},settled(){queueSaid(unconfirmed()?askAgain:'');showSend();}};
+    currentQueue={key:queueKey,text:()=>selectedPhotos.length?null:textarea.value,empty(){setBox('');},settled(){renderPhotoSelection();if(!uploading)sayOpen();},
+      take(files){const gone=selectedPhotos.filter(photo=>files.some(item=>item.id===photo.metadata?.id));gone.forEach(dropPreview);takePhotos(gone);}};
+    // The attachments of an open request come back, and those of a message that was not queued.
+    const unqueued=leftFromQueue.get(session.id),cut=storedAttempts().length>queueAttempts().length;leftFromQueue.delete(session.id);
+    if(cut)storeAttempts(queueAttempts());
+    selectedPhotos.push(...queueAttempts().flatMap(filesOf).map(storedPhoto),...(unqueued?.items || []).map(item=>item.file?attach(item.file):storedPhoto(item.stored)));
+    renderPhotoSelection();
+    if(unqueued?.cut || cut)queueSaid(unqueued?'The message was not queued, because the chat was closed during the upload. Your text and attachments are ready to queue again.'
+      :'Attachments could not be restored. Your draft is retained; select them again before queueing.');
     const fit=foldBox(composer,textarea,()=>selectedPhotos.length>0),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;

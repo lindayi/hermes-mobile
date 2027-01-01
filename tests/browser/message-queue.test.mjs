@@ -171,11 +171,11 @@ using('the message box folds back to one row after its text was queued',{},async
   h.doc.body.click();assert.equal(box.hasAttribute('data-row'),true);
 });
 
-using('photos stay with their text and are not queued',{run:{...running,status:'waiting_for_approval'},steering:false},async(h,s)=>{
+using('a photo whose upload fails stays with its text and is not queued',{run:{...running,status:'waiting_for_approval'},steering:false},async(h,s)=>{
   const input=h.doc.querySelector('input[type=file]');
   Object.defineProperty(input,'files',{configurable:true,value:[new h.win.File(['synthetic'],'a.png',{type:'image/png'})]});input.dispatchEvent(new h.win.Event('change'));
   h.type('Look at this');h.send('Queue');await tick();
-  assert.match(h.status(),/^Attachments cannot be queued yet/);assert.equal(h.box().value,'Look at this');assert.equal(h.doc.querySelectorAll('.photo-preview').length,1);assert.equal(s.posts.length,0);
+  assert.match(h.status(),/^Message was not queued\. Your text and attachments are kept/);assert.equal(h.box().value,'Look at this');assert.equal(h.doc.querySelectorAll('.photo-preview').length,1);assert.equal(s.posts.length,0);
 });
 
 using('a refused message keeps its text, and a lost reply is retried with the same key',{},async(h,s)=>{

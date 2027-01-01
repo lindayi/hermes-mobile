@@ -1,6 +1,7 @@
 # Message queue contract
 
-Text messages that wait behind the current run of a chat. The server owns them.
+Messages that wait behind the current run of a chat, with their photos and files. The
+server owns them.
 Code: `backend/message_queue.py`, `Orchestrator._run_queue`, `frontend/message-queue.mjs`.
 
 ## Routes
@@ -11,8 +12,8 @@ All need the same user, profile, session ownership and deletion checks as
 | Route | Body |
 | --- | --- |
 | `GET /sessions/{sid}/queue` | optional `?key=` with an `idempotency_key` |
-| `POST /sessions/{sid}/queue` | `input`, `idempotency_key`, and `selection`, `default_model` or both if known |
-| `PATCH /sessions/{sid}/queue/{item}` | `input`, `revision`, optional `selection` and `default_model` |
+| `POST /sessions/{sid}/queue` | `input`, `idempotency_key`, and `selection`, `default_model` or both if known; optional `attachments` |
+| `PATCH /sessions/{sid}/queue/{item}` | `input`, `revision`, optional `selection`, `default_model` and `attachments` |
 | `DELETE /sessions/{sid}/queue/{item}` | `revision` |
 | `POST /sessions/{sid}/queue/{item}/next` | `revision` |
 | `POST /sessions/{sid}/queue/resume` | |
@@ -24,6 +25,12 @@ With `key` the answer also has `receipt`: the key and the state of the message i
 was accepted for (`queued`, `sending`, `sent`, `removed`), or `null` if this chat
 has none. It stays available after the message started, for at least 30 days. Older
 receipts of the same user are removed whenever that user queues a message.
+
+`attachments` is an ordered list of at most four IDs, photos and files together. In
+`PATCH` it is the complete new list; without it the attachments stay as they are. Each
+item answers with its `attachments`: `id`, `kind`, `status`, `size`, the `name` of a file,
+and the `session_id` that its download address needs. A malformed ID is 422. An
+attachment that belongs to another message, or is gone, is 409 and changes nothing.
 
 ## Rules
 
@@ -64,9 +71,25 @@ receipts of the same user are removed whenever that user queues a message.
    deletion without knowing about queues.
 7. The queue follows a chat through compression. Branches, delegates and resets
    are other chats.
-8. At most 20 items per chat. Text only. Text is never logged or pushed, and is
-   removed from the table when the item becomes a run or is removed.
+8. At most 20 items per chat. Text, names and paths are never logged or pushed. The
+   text and the list of attachments are removed from the tables when the item becomes a
+   run or is removed.
 9. Items are not runs. `wait_idle` ignores them and they survive a restart.
+10. An attachment belongs to one message only. In the transaction that writes the item it
+    moves to the state `queued` and names the item. It then does not expire, counts in the
+    quota, can be read by its owner, and cannot be deleted on its own. Its 30 days begin
+    when its run starts.
+11. An item never starts without its attachments. Its run, the block about its files and
+    the binding of its attachments are one transaction, which fails if the list of the run
+    is not the list of the item. Photos are read before that, from the item itself.
+12. An attachment that an edit takes out, and those of a removed item or a deleted chat,
+    move to `releasing` in the same transaction. The normal cleanup then deletes the files
+    and frees the space. No file is deleted inside a queue transaction.
+13. The queue pauses for an item whose attachments cannot go, with the reason: photos and
+    files are turned off, Hermes takes no photos, an attachment is gone, or the message is
+    too large with its photos. Files alone need no photo support. If Hermes does not answer
+    the question about photos, the item only waits. The stored pause is `refused`, because
+    older code fails on a code that it does not know. The exact reason is beside the item.
 
 ## Crash steps
 
@@ -77,8 +100,12 @@ receipts of the same user are removed whenever that user queues a message.
 | After Hermes accepted, before its reply is stored | the same | The same |
 | After the reply is stored | run has the ID from Hermes | The run is observed until it ends, then the queue goes on |
 
+Attachments follow their item in every row. Before the commit they still wait with the
+item. After it they belong to the run.
+
 If Hermes answers that it started nothing, the item returns to its place with its
-text, the queue pauses for it, and its run is deleted, all in one transaction. The
+text and its attachments, the queue pauses for it, and its run is deleted, all in one
+transaction. The
 chat keeps no failed run for it. Stop pressed meanwhile still counts. A 429 and a
 draining Hermes are only a delay: nothing pauses, and the item is tried again at the
 normal pace. In the installed
@@ -109,10 +136,20 @@ together with an empty receipt, proves that the first one was not accepted eithe
 
 ## In the browser
 
-- The request is stored for the tab before it is sent. If that fails nothing is
-  sent and the text stays.
+- Attachments are uploaded first, one after the other. If an upload fails, or the chat is
+  left meanwhile, nothing is queued and the text and the attachments stay. Only a reload
+  during an upload loses the chosen files. The app then says so and keeps the text.
+- The request is stored for the tab before it is sent, with the ID, name, size and kind of
+  each attachment. If that fails nothing is sent and the text stays. Only the IDs go to
+  the server.
+- A message without text goes with the same words as with Send. The list and the editor
+  show only its attachments.
 - After a lost reply the app asks for the receipt of the key. Until the outcome is
   known, Send can only queue the same text again, with the same key.
+- An unconfirmed request is the one with the same text and the same attachments. Its
+  attachments stay in the box, cannot be removed there, are not released when the chat is
+  left, and are back after a reload. Until it is settled nothing else can be sent or
+  queued from that box. If other words are in the box, Retry repeats the earlier message.
 - Every unconfirmed request is kept, at most five for each chat. A sixth is refused and
   its text stays in the box: none is dropped, because its key is the only safe way to
   repeat it. Each poll asks for the receipt of one of them, in turn.
@@ -121,7 +158,10 @@ together with an empty receipt, proves that the first one was not accepted eithe
 - The list with the newest revision is shown, whoever asked first. Between equal
   revisions the later question wins. An answer that there is no queue counts from its
   own question on, so an older list cannot bring a deleted queue back.
-- The text of the editor is locked while it is being saved.
+- The editor can add and remove attachments. They are uploaded and released only on Save.
+  Cancel releases what was uploaded there. A message needs text or an attachment. If
+  another device changed the attachments, the editor says so and takes that change over.
+- The text and the attachments of the editor are locked while it is being saved.
 - If Hermes refuses a queued message that the chat already shows, the message and its
   run disappear from the chat and the list shows it again.
 - The list is read again when a run starts and when it ends, also if it was empty.
@@ -129,8 +169,26 @@ together with an empty receipt, proves that the first one was not accepted eithe
   message, else to a control beside it, else to the message box.
 - A message held for its model can be saved only once a fresh list names another.
 
-The tables are created with `IF NOT EXISTS` and older code ignores them, so a
-rollback needs no migration. Items then wait until the newer code returns.
+## Rollback
+
+The tables are created with `IF NOT EXISTS`, so a rollback needs no migration. Code from
+before the queue ignores them, and items wait until the newer code returns.
+
+Code that has a queue but no attachments in it must never send an item without them. So
+the text and the list of such an item are only in the table `message_queue_contents`, and
+`input` in the old table is empty for as long as it waits. That code then:
+
+- shows the item without words, pauses the queue at it as `refused` and sends nothing,
+  also after Resume;
+- keeps its files, because it does not know the state `queued`;
+- sends items without attachments as before.
+
+The old tables never get a new column or a new pause code, because that code writes them
+by position and fails on a code that it does not know. If the owner types new words for
+such an item there, a trigger in the database moves them beside the attachments at once, so
+`input` stays empty and that code still cannot send them alone. It shows the item without
+words. The new words win when the newer code returns, and the attachments stay.
+The newer code says that an older version paused, and Resume sends the whole message.
 
 ## Relation to steering
 
@@ -141,7 +199,8 @@ above itself and sends nothing before one is pressed:
 - Queue: "Send after this run ends". It is offered during every active run, also while
   the run waits for an approval or is stopping.
 - Guide: "Send to this run now". If it is not possible, it is disabled and gives the
-  reason, such as "Answer the approval first".
+  reason, such as "Answer the approval first". It takes text only, so it is disabled while
+  a photo or a file is selected.
 
 A press outside, Escape, a second press on Send, a change of the text and the end of the
 run close the choices and send nothing. Between two queued messages a direct message

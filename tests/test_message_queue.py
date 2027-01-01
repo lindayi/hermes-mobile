@@ -1585,5 +1585,6 @@ def test_older_code_can_ignore_the_queue_tables(bench):
     journal = RunJournal(bench.path)
     run, created = journal.submit('owner', 'default', 'chat', 'direct', 'direct-key')
     assert created and journal.get('owner', run['id'])['input'] == 'direct'
-    names = {row['name'] for row in bench.rows("SELECT name FROM sqlite_master WHERE type='trigger'")}
-    assert names == set()
+    # The only trigger is on the queue's own table. Nothing acts on a table that code from before the queue writes.
+    triggers = {(row['name'], row['tbl_name']) for row in bench.rows("SELECT name,tbl_name FROM sqlite_master WHERE type='trigger'")}
+    assert triggers == {('message_queue_words', 'message_queue_items')}

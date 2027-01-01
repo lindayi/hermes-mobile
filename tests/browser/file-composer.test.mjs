@@ -189,12 +189,12 @@ test('leaving during an upload releases it, and the files are still there',async
   }finally{h.end();}
 });
 
-using('during a run a file is neither queued nor sent as guidance',{run:{id:'r9',session_id:'s1',status:'running',input:'First',created_at:1},steering:true},async h=>{
+using('during a run a file is not sent as guidance, and a failed upload queues nothing',{run:{id:'r9',session_id:'s1',status:'running',input:'First',created_at:1},steering:true,upload(){throw problem(507);}},async h=>{
   h.pick(h.file('a.txt'));h.type('Look');h.click('Choose how to send');
   const guide=h.named('Guide'),why=h.doc.getElementById(guide.getAttribute('aria-describedby'));
   assert.equal(guide.disabled,true);assert.equal(why.textContent,'Only text can be sent to this run');
   h.click('Queue');await tick();
-  assert.equal(h.status(),'Attachments cannot be queued yet. Your text and attachments stay here. Send them when the current run has finished.');
+  assert.match(h.status(),/^Message was not queued\. Your text and attachments are kept\./);
   assert.deepEqual(h.chips(),['a.txt']);assert.equal(h.box().value,'Look');
   h.click('Remove a.txt');await tick();h.click('Choose how to send');
   assert.equal(h.named('Guide').disabled,false,'text alone can be sent again');
