@@ -31,6 +31,7 @@ PAUSED = {
     'deleting': 'Paused because this chat is being deleted.',
     'kept': 'Paused because deleting this chat was tried and refused.',
 }
+NOT_FIRST = 'Paused for a message that is no longer first. Resume starts the first one.'
 WAITING = {
     'capacity': 'Waiting because 4 chats are already running.',
     'deployment': 'Waiting for an app update to finish.',
@@ -58,6 +59,7 @@ class MessageQueue:
         self._waiting = {}      # Queue ID -> why the last attempt was put off.
         self._busy = {}         # Queue ID -> when to ask a busy Hermes again.
         with closing(journal.connect()) as c, c:
+            # next_item is no longer used. It stays so that older code can open the table.
             c.execute('''CREATE TABLE IF NOT EXISTS message_queues(
                 id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile TEXT NOT NULL,
                 session_id TEXT NOT NULL, revision INTEGER NOT NULL, hold TEXT, hold_ref TEXT,
@@ -166,7 +168,7 @@ class MessageQueue:
 
         Reading each one means a failure cannot hide behind a later run.
         """
-        hold, ref, seen, following = queue['hold'], queue['hold_ref'], queue['seen_run'], queue['next_item']
+        hold, ref, seen = queue['hold'], queue['hold_ref'], queue['seen_run']
         active = None
         rows = self._runs(c, queue['profile'], after=seen)
         same = self._same_chat(c, queue['profile'], queue['session_id'], rows)
@@ -176,7 +178,6 @@ class MessageQueue:
                     active = row
                     break
                 if row['stopped'] or row['status'] != 'completed':
-                    following = None    # Send now does not outlive a later stop.
                     if hold is None or hold in ITEM_HOLDS:  # Changing one item must not undo this.
                         hold = 'failed' if row['status'] == 'failed' and not row['stopped'] else 'stopped'
                         ref = row['id']
@@ -185,7 +186,7 @@ class MessageQueue:
         if active is not None:
             blocked = active['status'] if active['status'] in (
                 'queued', 'running', 'waiting_for_approval', 'waiting_for_clarification', 'stopping') else 'unresolved'
-        return dict(hold=hold, hold_ref=ref, seen_run=seen, next_item=following,
+        return dict(hold=hold, hold_ref=ref, seen_run=seen,
                     blocked=blocked, run_id=active['id'] if active is not None else None)
 
     @staticmethod
@@ -222,7 +223,8 @@ class MessageQueue:
         look = self._look(c, queue)
         code = look['hold'] or (look['blocked'] if look['blocked'] in ('stopping', 'unresolved') else None)
         if code:
-            view['paused'] = dict(code=code, reason=PAUSED[code],
+            moved = code in ITEM_HOLDS and items[0]['id'] != look['hold_ref']
+            view['paused'] = dict(code=code, reason=NOT_FIRST if moved else PAUSED[code],
                                   item_id=look['hold_ref'] if code in ITEM_HOLDS else None)
         elif look['blocked'] is None and (code := self._waiting.get(queue['id'])):  # The worker can remove it any time.
             view['waiting'] = dict(code=code, reason=WAITING[code])
@@ -290,7 +292,7 @@ class MessageQueue:
                            None, None, None, self._seen_before_latest(c, user['profile'], session_id), now))
                 queue = self._find(c, user, session_id)
             elif not waiting:
-                self._touch(c, queue['id'], hold=None, hold_ref=None, next_item=None,
+                self._touch(c, queue['id'], hold=None, hold_ref=None,
                             seen_run=self._seen_before_latest(c, user['profile'], session_id))
             position = c.execute('SELECT COALESCE(MAX(position),-1)+1 FROM message_queue_items WHERE queue_id=?',
                                  (queue['id'],)).fetchone()[0]
@@ -358,7 +360,7 @@ class MessageQueue:
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
     def next(self, user, session_id, item_id, revision):
-        """Run this item next. The current run, if any, is never touched."""
+        """Put this item first. It starts nothing, also in a paused queue, and stops nothing."""
         with closing(self.journal.connect()) as c, c:
             c.execute('BEGIN IMMEDIATE')
             queue, item = self._item(c, user, session_id, item_id)
@@ -369,14 +371,9 @@ class MessageQueue:
                 raise RunConflict('This chat is being deleted')
             first = c.execute('SELECT MIN(position) FROM message_queue_items WHERE queue_id=?', (queue['id'],)).fetchone()[0]
             c.execute('UPDATE message_queue_items SET position=? WHERE id=?', (first - 1, item_id))
-            hold = {'hold': look['hold'], 'hold_ref': look['hold_ref']}
-            if look['hold'] in ITEM_HOLDS and look['hold_ref'] == item_id:
-                hold = {'hold': None, 'hold_ref': None}     # Try the same item once more.
-            self._touch(c, queue['id'], next_item=item_id, seen_run=look['seen_run'], **hold)
+            self._touch(c, queue['id'])
             view = self._view(c, user, session_id, self._find(c, user, session_id))
-        if look['blocked'] == 'unresolved':
-            view['notice'] = 'This message is now first. It can start once the last run has a confirmed result.'
-        elif look['blocked']:
+        if look['blocked'] and not view['paused']:  # The reason of a pause says more.
             view['notice'] = 'This message is now first. It starts when the current run finishes.'
         return view
 
@@ -401,7 +398,7 @@ class MessageQueue:
                 raise RunConflict('The last run has no confirmed result yet, so nothing new can start.')
             if look['blocked'] == 'stopping':
                 raise RunConflict('The current run is still being stopped. Try again when it has stopped.')
-            self._touch(c, queue['id'], hold=None, hold_ref=None, next_item=look['next_item'], seen_run=look['seen_run'])
+            self._touch(c, queue['id'], hold=None, hold_ref=None, seen_run=look['seen_run'])
             return self._view(c, user, session_id, self._find(c, user, session_id))
 
     # -- dispatch ------------------------------------------------------------
@@ -439,9 +436,9 @@ class MessageQueue:
                     self._touch(c, queue['id'])
             queue = c.execute('SELECT * FROM message_queues WHERE id=?', (queue['id'],)).fetchone()
             look = self._look(c, queue)
-            if (look['hold'], look['next_item']) != (queue['hold'], queue['next_item']):
+            if look['hold'] != queue['hold']:
                 self._touch(c, queue['id'], hold=look['hold'], hold_ref=look['hold_ref'],
-                            next_item=look['next_item'], seen_run=look['seen_run'])
+                            seen_run=look['seen_run'])
             elif look['seen_run'] != queue['seen_run']:
                 c.execute('UPDATE message_queues SET seen_run=? WHERE id=?', (look['seen_run'], queue['id']))
             chosen = self._choose(self._items(c, queue['id']), look)
@@ -462,10 +459,7 @@ class MessageQueue:
     @staticmethod
     def _choose(items, look):
         """The item that may start now, judged by the runs of its chat."""
-        if look['blocked'] or look['hold'] == 'deleting':
-            return None
-        chosen = next((item for item in items if item['id'] == look['next_item']), None)
-        return items[0] if chosen is None and look['hold'] is None and items else chosen
+        return None if look['blocked'] or look['hold'] or not items else items[0]
 
     def require_next(self, c, item):
         """Make the same choice again, in the transaction that inserts the run.
@@ -502,7 +496,6 @@ class MessageQueue:
         if row is None:
             return False
         MessageQueue._touch(c, row['queue_id'])
-        c.execute('UPDATE message_queues SET next_item=NULL WHERE id=? AND next_item=?', (row['queue_id'], item_id))
         return True
 
     @staticmethod
@@ -538,7 +531,6 @@ class MessageQueue:
                 return
         if queue['hold'] is None or hold == 'stopped' and queue['hold'] in ITEM_HOLDS:
             c.execute('UPDATE message_queues SET hold=?,hold_ref=? WHERE id=?', (hold, item_id, queue_id))
-        c.execute('UPDATE message_queues SET next_item=NULL WHERE id=?', (queue_id,))
 
     def refused(self, run_id, hold, *, again=None):
         """Hermes said that it started nothing: the item returns, and its run never was.
@@ -568,9 +560,6 @@ class MessageQueue:
                 self._pause(c, item['queue_id'], item['id'], 'stopped' if run['stopped'] else hold)
             else:
                 self._busy[item['queue_id']] = time.monotonic() + again
-                # Send now on a paused queue still means this item.
-                c.execute('UPDATE message_queues SET next_item=? WHERE id=? AND next_item IS NULL AND hold IS NOT NULL',
-                          (item['id'], item['queue_id']))
             return True
 
     def release(self, item):
@@ -578,7 +567,7 @@ class MessageQueue:
 
     def hold(self, queue_id, code):
         with closing(self.journal.connect()) as c, c:
-            c.execute('UPDATE message_queues SET hold=?,hold_ref=NULL,next_item=NULL,revision=revision+1 '
+            c.execute('UPDATE message_queues SET hold=?,hold_ref=NULL,revision=revision+1 '
                       'WHERE id=? AND hold IS NULL', (code, queue_id))
 
     # -- deletion, inside the caller's transaction ------------------------------
@@ -610,7 +599,7 @@ class MessageQueue:
                         pass    # Not this chat, or its clear lineage would pass here. The receipt still counts.
         for row in rows:
             if row['session_id'] in aliases or known and known.get(row['session_id']) == known[session_id]:
-                MessageQueue._touch(c, row['id'], hold='deleting', hold_ref=operation_id, next_item=None)
+                MessageQueue._touch(c, row['id'], hold='deleting', hold_ref=operation_id)
 
     @staticmethod
     def finish_deletion(c, user_id, profile, operation_id, deleted, aliases=()):

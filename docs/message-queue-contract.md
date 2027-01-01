@@ -39,8 +39,8 @@ receipts of the same user are removed whenever that user queues a message.
    This pause replaces one that belongs to a single item (its model, the default, or
    a refusal), so editing or removing that item does not start the next one. A pause
    for one item is set only while that item is the one that would start.
-3. Send now moves an item to the front. It never stops the current run. On a
-   paused queue it runs only that item.
+3. Move to top puts an item first. It starts nothing and stops nothing. A paused
+   queue stays paused, and Resume starts it. The first item does not offer it.
 4. The model is the one shown when the item was queued, whether chosen or the
    default. It is checked after the chat has loaded, and the request names it, so
    a later change of the default cannot switch it. If it is no longer valid, or
@@ -112,7 +112,7 @@ together with an empty receipt, proves that the first one was not accepted eithe
 - The request is stored for the tab before it is sent. If that fails nothing is
   sent and the text stays.
 - After a lost reply the app asks for the receipt of the key. Until the outcome is
-  known, ordinary Send is not offered for the same text. Queue is, with the same key.
+  known, Send can only queue the same text again, with the same key.
 - Every unconfirmed request is kept, at most five for each chat. A sixth is refused and
   its text stays in the box: none is dropped, because its key is the only safe way to
   repeat it. Each poll asks for the receipt of one of them, in turn.
@@ -135,7 +135,15 @@ rollback needs no migration. Items then wait until the newer code returns.
 ## Relation to steering
 
 `steering-ui-contract.md` still holds: guidance never becomes a new turn. A queued
-message is a separate, explicit action. Steer stays the main action. Queue shows
-only with text, in place of the photo button, also while the run is stopping, and Send
-does not move. Between two
-queued messages Queue replaces Send, so a new message cannot jump the line.
+message is a separate, explicit choice. While a run is active, Send opens two choices
+above itself and sends nothing before one is pressed:
+
+- Queue: "Send after this run ends". It is offered during every active run, also while
+  the run waits for an approval or is stopping.
+- Guide: "Send to this run now". If it is not possible, it is disabled and gives the
+  reason, such as "Answer the approval first".
+
+A press outside, Escape, a second press on Send, a change of the text and the end of the
+run close the choices and send nothing. Between two queued messages a direct message
+would jump the line, so there Send queues without asking. Nothing else in the message
+box moves or changes place.

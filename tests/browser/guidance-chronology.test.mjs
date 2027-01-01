@@ -28,7 +28,7 @@ async function setup(source){
  button(doc,'Fixture').click();await tick();
  if(source==='POST'){
   const textarea=doc.querySelector('textarea');textarea.value='GUIDANCE';textarea.dispatchEvent(new win.Event('input'));
-  button(doc,'Steer current run').click();await tick();
+  button(doc,'Choose how to send').click();button(doc,'Guide').click();await tick();
  }
  return {doc,win,events:streams[0],attempt,close(){app.destroy();win.close();}};
 }

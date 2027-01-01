@@ -338,7 +338,7 @@ test('photo selection cannot be silently dropped by text-only steering',async t=
   const textarea=doc.querySelector('textarea');
   textarea.value='Start run';textarea.dispatchEvent(new doc.defaultView.Event('input'));
   click(doc,'Send message');
-  for(let i=0;i<20&&!doc.querySelector('.composer [aria-label="Steer current run"]');i++)await tick();
+  for(let i=0;i<20&&!doc.querySelector('.composer [aria-label="Choose how to send"]');i++)await tick();
   const picker=doc.querySelector('.composer-bottom [aria-label="Add photos"]');
   assert.equal(picker.disabled,true);
   const input=doc.querySelector('input[type=file]'),win=doc.defaultView;
@@ -347,7 +347,7 @@ test('photo selection cannot be silently dropped by text-only steering',async t=
   ]});
   input.dispatchEvent(new win.Event('change'));
   textarea.value='Analyze this photo';textarea.dispatchEvent(new win.Event('input'));
-  click(doc,'Steer current run');await tick();
+  click(doc,'Choose how to send');click(doc,'Guide');await tick();
   assert.equal(calls.some(call=>call.path==='/runs/r1/steer'),false);
   assert.match(doc.querySelector('.steering-status').textContent,/send them in a new message/i);
   assert.equal(doc.querySelectorAll('.photo-preview').length,1);
