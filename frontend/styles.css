@@ -9,6 +9,12 @@
 .photo-tray{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.photo-preview{position:relative;width:84px;height:84px;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;background:var(--sand)}
 .photo-preview img{width:100%;height:100%;object-fit:cover}.photo-preview .photo-remove{position:absolute;right:2px;top:2px;min-width:44px;min-height:44px;padding:4px;background:var(--surface);font-size:var(--s)}
 .photo-status{margin:4px 0}.send-state{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:6px}.message-photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.message-photos img{width:min(100%,320px);max-height:320px;object-fit:contain;border-radius:var(--r);background:var(--surface)}
+/* A file is a chip. The start of a long name gives way, so its ending stays visible. */
+.file-chip{display:flex;align-items:center;gap:10px;min-width:0;max-width:100%;min-height:44px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--text);text-decoration:none}
+.file-chip>.ui-icon{flex:none;color:var(--muted)}.file-text{flex:1 1 auto;min-width:0}.file-name{display:flex;white-space:pre;font-size:var(--m);line-height:1.35}.file-name>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}.file-name>:last-child{flex:none}
+.file-size{display:block;color:var(--muted);font-size:var(--s);line-height:1.35}.photo-tray .file-chip{position:relative;flex:0 1 auto;padding-right:0}.file-chip .photo-remove{flex:none;width:44px;min-width:44px;min-height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.message-files{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}.message-files .file-chip{position:relative}.user-message a.file-chip{color:var(--text)}a.file-chip:hover{border-color:var(--edge)}
+.photo-status{overflow-wrap:anywhere}
 .expired-photo{margin:8px 0}.older-messages[aria-busy=true]{opacity:.6}
 /* A saved view looks like the fresh one that is about to replace it. */
 .messages>.stale-view{margin:8px 0}.saved-view button:disabled{opacity:1}.stale-view{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px max(var(--reading-gutter),env(safe-area-inset-right)) 8px max(var(--reading-gutter),env(safe-area-inset-left));padding:8px 12px;background:var(--tint);border-radius:var(--r);font-size:var(--s)}.stale-view[hidden]{display:none}.stale-view p{flex:1 1 180px;margin:0}

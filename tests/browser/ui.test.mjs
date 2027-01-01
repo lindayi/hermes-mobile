@@ -68,7 +68,7 @@ for(const outcome of ['abandoned','accepted','late upload','concurrent removal']
   }
 });
 
-test('rejected mixed photo batches revoke previews created before validation completes',async t=>{
+test('a HEIC picture beside a photo is kept as a file, and every preview is revoked',async t=>{
   const created=[],revoked=[];
   const {doc,app}=await setup(async path=>{
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
@@ -86,10 +86,12 @@ test('rejected mixed photo batches revoke previews created before validation com
     new win.File(['synthetic'],'valid.png',{type:'image/png'}),
     new win.File(['synthetic'],'unsupported.heic',{type:'image/heic'}),
   ]});
-  input.dispatchEvent(new win.Event('change'));
-  assert.deepEqual(created,['blob:valid.png']);
-  assert.deepEqual(revoked,['blob:valid.png']);
-  assert.equal(doc.querySelectorAll('.photo-preview').length,0);
+  input.dispatchEvent(new win.Event('change'));await tick();
+  assert.deepEqual(created,['blob:valid.png','blob:unsupported.heic']);
+  assert.deepEqual(revoked,['blob:unsupported.heic'],'the attempt to read it leaves nothing behind');
+  assert.equal(doc.querySelectorAll('.photo-preview').length,1);assert.equal(doc.querySelectorAll('.photo-tray .file-chip').length,1);
+  click(doc,'Sessions');await tick();
+  assert.deepEqual(revoked,['blob:unsupported.heic','blob:valid.png']);
 });
 
 test('photos selected while a run is pending survive its accepted response',async t=>{
@@ -114,7 +116,7 @@ test('photos selected while a run is pending survive its accepted response',asyn
   select('submitted.png');click(doc,'Send message');
   for(let i=0;i<20&&!acceptRun;i++)await tick();
   assert.equal(typeof acceptRun,'function');
-  click(doc,'Add photos');select('later.png');
+  click(doc,'Add photos or files');select('later.png');
   acceptRun({id:'r1',session_id:'s1',status:'completed'});
   await tick();await tick();
   assert.deepEqual([...doc.querySelectorAll('.photo-preview img')].map(img=>img.getAttribute('src')),
@@ -147,11 +149,11 @@ test('ambiguous photo retry blocks a changed photo selection',async t=>{
   select('first.png');click(doc,'Send message');await tick();await tick();await tick();
   const firstKey=requests[0]?.idempotency_key;
   assert.ok(firstKey);
-  click(doc,'Add photos');select('later.png');
+  click(doc,'Add photos or files');select('later.png');
   click(doc,'Send message');await tick();await tick();await tick();
   assert.equal(requests.length,1,'changed selection must not retry the ambiguous request');
   assert.equal(requests[0].idempotency_key,firstKey);
-  assert.match(doc.querySelector('.photo-status').textContent,/original text and photo selection unchanged/i);
+  assert.match(doc.querySelector('.photo-status').textContent,/original text and attachments unchanged/i);
   assert.equal(doc.querySelectorAll('.photo-preview').length,2,'neither the original photo nor new selection is discarded');
 });
 
@@ -200,7 +202,7 @@ test('ambiguous text-only retry blocks newly selected photos with recovery guida
   input.dispatchEvent(new win.Event('change'));
   click(doc,'Send message');await tick();
   assert.equal(requests.length,1,'new photos cannot be omitted from an ambiguous text-only retry');
-  assert.match(doc.querySelector('.photo-status').textContent,/uncertain outcome.*original text and photo selection unchanged/i);
+  assert.match(doc.querySelector('.photo-status').textContent,/uncertain outcome.*original text and attachments unchanged/i);
   assert.equal(textarea.value,'Describe the next photo');
   assert.equal(doc.querySelectorAll('.photo-preview').length,1);
 });
@@ -339,7 +341,7 @@ test('photo selection cannot be silently dropped by text-only steering',async t=
   textarea.value='Start run';textarea.dispatchEvent(new doc.defaultView.Event('input'));
   click(doc,'Send message');
   for(let i=0;i<20&&!doc.querySelector('.composer [aria-label="Choose how to send"]');i++)await tick();
-  const picker=doc.querySelector('.composer-bottom [aria-label="Add photos"]');
+  const picker=doc.querySelector('.composer-bottom [aria-label="Add photos or files"]');
   assert.equal(picker.disabled,true);
   const input=doc.querySelector('input[type=file]'),win=doc.defaultView;
   Object.defineProperty(input,'files',{value:[
@@ -347,9 +349,9 @@ test('photo selection cannot be silently dropped by text-only steering',async t=
   ]});
   input.dispatchEvent(new win.Event('change'));
   textarea.value='Analyze this photo';textarea.dispatchEvent(new win.Event('input'));
-  click(doc,'Choose how to send');click(doc,'Guide');await tick();
+  click(doc,'Choose how to send');const guide=click(doc,'Guide');await tick();
+  assert.equal(guide.disabled,true);assert.match(doc.getElementById(guide.getAttribute('aria-describedby')).textContent,/only text/i);
   assert.equal(calls.some(call=>call.path==='/runs/r1/steer'),false);
-  assert.match(doc.querySelector('.steering-status').textContent,/send them in a new message/i);
   assert.equal(doc.querySelectorAll('.photo-preview').length,1);
 });
 
@@ -631,7 +633,7 @@ for (const failure of ['cancelled','rejected','unsupported']) test(`job mutation
     failSecond();await tick();await tick();
     click(doc,'Remove photo 1');await tick();
     click(doc,'Send message');await tick();await tick();
-    assert.match(doc.querySelector('.photo-status').textContent,/Photo selection changed before sending/);
+    assert.match(doc.querySelector('.photo-status').textContent,/attachments changed before sending/);
     assert.deepEqual(runs,[]);
     finishDelete.reject(new Error('Synthetic delete failure'));await tick();await tick();
     assert.equal(doc.querySelectorAll('.photo-preview').length,2,'failed removal retains both selected photos');

@@ -149,9 +149,9 @@ test('photo picker icon stays accessible and removal retries only the remaining 
   page.setDefaultTimeout(5000);
   await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
   await page.getByRole('button',{name:'Photo fixture'}).click();
-  const addPhotos=page.getByRole('button',{name:'Add photos',exact:true});
+  const addPhotos=page.getByRole('button',{name:'Add photos or files',exact:true});
   assert.equal((await addPhotos.innerText()).trim(),'','the photo picker must not show a text label');
-  assert.equal(await addPhotos.getAttribute('title'),'Add up to four JPEG, PNG, or WebP photos');
+  assert.equal(await addPhotos.getAttribute('title'),'Add up to four photos or files');
   assert.equal(await addPhotos.locator('svg.ui-icon[aria-hidden="true"] path').count(),1);
   const bounds=await addPhotos.evaluate(el=>{const {x,right,width,height}=el.getBoundingClientRect();return{x,right,width,height};});
   assert.ok(bounds.width>=44 && bounds.height>=44,'the photo picker must retain a 44px touch target');
@@ -186,12 +186,12 @@ test('photo picker icon stays accessible and removal retries only the remaining 
   assert.equal(await page.locator('.message-photos img').count(),2);
   assert.equal(await page.getByRole('button',{name:'Remove photo 1'}).count(),0,'a photo cannot be taken out of a message on its way');
   failSecond();
-  await page.getByText(/Photo or message was not sent/).waitFor();
+  await page.getByText(/Message was not sent/).waitFor();
   assert.equal(await page.locator('.photo-preview').count(),2,'a failed upload puts both back');
   // Send while the removal is still open: the removed photo must not go along.
   await page.getByRole('button',{name:'Remove photo 1'}).click();
   await page.getByRole('button',{name:'Send message'}).click();
-  await page.getByText(/Photo selection changed before sending/).waitFor();
+  await page.getByText(/attachments changed before sending/).waitFor();
   while(!finishDelete)await new Promise(resolve=>setTimeout(resolve,10));
   finishDelete();
   await page.waitForFunction(()=>document.querySelectorAll('.photo-preview').length===1);
@@ -311,7 +311,7 @@ test('photo picker icon stays accessible and removal retries only the remaining 
      // The files survive in memory while the page stays loaded, but not a reload.
      const kept=scenario==='restore navigation';
      assert.equal(await page.locator('.photo-preview').count(),kept?1:0);
-     await page.getByText(kept?/was not sent.*text and photos are ready to send again/i:/Photos could not be restored.*select them again/i).waitFor();
+     await page.getByText(kept?/was not sent.*text and attachments are ready to send again/i:/Attachments could not be restored.*select them again/i).waitFor();
      assert.equal(runs.length,0,'restoring must not submit a text-only replacement');
      await page.getByRole('combobox',{name:'Model'}).selectOption('1');
      if(!kept)await page.locator('input[type=file]').setInputFiles({name:'reselected.png',mimeType:'image/png',buffer:bytes});
@@ -346,7 +346,7 @@ test('photo picker icon stays accessible and removal retries only the remaining 
      assert.equal(await page.getByRole('button',{name:'Remove photo 2'}).isEnabled(),true);
      assert.equal(await page.getByRole('combobox',{name:'Model'}).isDisabled(),false,'pre-admission upload failure must unlock the model');
      assert.equal(await page.evaluate(()=>sessionStorage.getItem('hermes:photo-owner:attempt:photo-session')),null);
-     await page.getByText(/Photo or message was not sent/).waitFor();
+     await page.getByText(/Message was not sent/).waitFor();
      assert.equal(originalAttempt.upload_pending,true);
      const failedUploadCount=uploads.length;
      assert.ok(failedUploadCount>=2);
@@ -370,7 +370,7 @@ test('photo picker icon stays accessible and removal retries only the remaining 
      return;
     }
     if(scenario.startsWith('legacy')){
-     await page.getByText(/Retry the original text and photo selection unchanged/).waitFor();
+     await page.getByText(/Retry the original text and attachments unchanged/).waitFor();
      assert.equal(runs.length,0);assert.equal(uploads.length,0);
      await page.getByRole('button',{name:'Remove photo 1'}).click();
      await page.getByRole('button',{name:'Send message'}).click();
@@ -391,7 +391,7 @@ test('photo picker icon stays accessible and removal retries only the remaining 
      assert.equal(admittedKeys.size,2,'retry returns the original admitted run; only the later photo request is new');
     }else{
      if(scenario==='capability'){
-      await page.getByText(/Photo or message was not sent/).waitFor();
+      await page.getByText(/Message was not sent/).waitFor();
       assert.equal(await text.inputValue(),'New text');
       assert.equal(await page.getByRole('button',{name:'Remove photo 1'}).isEnabled(),true);
       assert.equal(await page.getByRole('combobox',{name:'Model'}).isDisabled(),false);
@@ -417,7 +417,7 @@ test('photo picker icon stays accessible and removal retries only the remaining 
       await page.getByRole('button',{name:'Remove photo 1'}).click();
       await page.waitForFunction(()=>!document.querySelector('.photo-preview'));
      }else{
-      await page.getByText(/Photo or message was not sent/).waitFor();
+      await page.getByText(/Message was not sent/).waitFor();
       await page.getByRole('button',{name:'Remove photo 1'}).click();
      }
      await page.waitForFunction(()=>document.querySelector('[aria-label="Model"]')?.disabled===false);
@@ -535,7 +535,7 @@ for (const inputText of ['Describe both photos.','']) {
    await page.locator('input[type=file]').setInputFiles([additional]);
    assert.equal(await page.locator('.photo-preview').count(),3,'a new selection remains visible while the old request is locked');
    await page.getByRole('button',{name:'Send message'}).click();
-   await page.getByText(/Retry the original text and photo selection unchanged/).waitFor();
+   await page.getByText(/Retry the original text and attachments unchanged/).waitFor();
    assert.equal(runs.length,1);
    await page.getByRole('button',{name:'Remove photo 3'}).click();
    await page.getByRole('button',{name:'Send message'}).click();

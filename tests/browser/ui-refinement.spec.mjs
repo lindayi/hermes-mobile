@@ -71,7 +71,7 @@ test('the empty message box keeps plus, text, model and send on one row at 320 p
  const h=await fixture(),{page,state}=h;try{
  await page.setViewportSize({width:320,height:700});await page.getByRole('button',{name:'First fixture chat',exact:true}).click();await page.locator('.composer .photo-input').waitFor({state:'attached'});
  const model=page.locator('.composer .pick:not(.effort)');await model.waitFor();
- const boxes=[];for(const part of [page.getByRole('button',{name:'Add photos',exact:true}),page.getByRole('textbox',{name:'Message Hermes'}),model,page.getByRole('button',{name:'Send message',exact:true})])boxes.push(await part.boundingBox());
+ const boxes=[];for(const part of [page.getByRole('button',{name:'Add photos or files',exact:true}),page.getByRole('textbox',{name:'Message Hermes'}),model,page.getByRole('button',{name:'Send message',exact:true})])boxes.push(await part.boundingBox());
  for(const [i,b] of boxes.entries()){assert.ok(b.width>=44 && b.height>=44,JSON.stringify(b));assert.ok(Math.abs(b.y+b.height/2-boxes[0].y-boxes[0].height/2)<=1,'one row');if(i)assert.ok(b.x>=boxes[i-1].x+boxes[i-1].width-.5,'no overlap');}
  assert.ok(boxes[3].x+boxes[3].width<=320);assert.ok(boxes[1].width>=90,'the text keeps most of the row');assert.deepEqual(state.errors,[]);
  }finally{await h.close();}

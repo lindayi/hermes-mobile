@@ -14,6 +14,7 @@ import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
 import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
+import {MAX_ATTACHMENTS,MAX_FILE_BYTES,fileChip,headerName,heicPhoto,isHeic,isPhoto} from './attached-files.mjs';
 import {BASE} from './api.mjs';
 
 // Presentation only: these dates never participate in transcript ordering.
@@ -135,10 +136,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   // typed something else. After a reload it is not known, and the words decide.
   const draftOf = new Map();
   const attempts = new Map();
-  const photoPrompt='Please describe the attached image(s), including any visible text.';
+  const photoPrompt='Please describe the attached image(s), including any visible text.',filePrompt='Please look at the attached file(s).';
+  const ownText=input=>input===photoPrompt || input===filePrompt?'':input;
   // One record for each message sent from here, by its idempotency key, until its
   // outcome is known: {owner,sessionId,attempt,raw,photos,state,at}. It owns the text
-  // and the photos, so an answer settles its own message and nothing else, whatever
+  // and the photos and files (both are in photos), so an answer settles its own message and nothing else, whatever
   // was written, picked or sent since. The state is sending, uncertain, or returned
   // when photos of a message that was not sent wait for their chat. Memory only.
   const sends = new Map();
@@ -162,7 +164,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   const deletionKey=(owner,id)=>JSON.stringify([owner,id]);
   const storage = {get(key,persistent=false) { try { return (persistent ? win.localStorage : win.sessionStorage).getItem(key); } catch { return null; } }, set(key,value,persistent=false) {try { const store=persistent ? win.localStorage : win.sessionStorage;value == null ? store.removeItem(key) : store.setItem(key,value); } catch { /* private browsing may disable storage */ }}};
   const key = name => `hermes:${state.user?.id}:${name}`;
-  const photoURL=(sessionId,id)=>`${BASE}app-api/sessions/${encodeURIComponent(sessionId)}/attachments/${id}`;
+  const attachmentPath=(sessionId,kind,id='')=>`/sessions/${encodeURIComponent(sessionId)}/${kind==='file'?'files':'attachments'}${id && `/${id}`}`;
+  const attachmentURL=(sessionId,kind,id)=>`${BASE}app-api${attachmentPath(sessionId,kind,id)}`;
   const validNotificationId=value=>typeof value==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
   const transientReadFailure=error=>error?.status==null || error.status===0
     || error.status===408 || error.status===429 || error.status>=500 && error.status<600;
@@ -222,7 +225,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
   const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',plus:'M12 5v14 M5 12h14',chevron:'M6 9l6 6 6-6',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',file:'M6 3h8l5 5v13H6z M14 3v5h5',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',plus:'M12 5v14 M5 12h14',chevron:'M6 9l6 6 6-6',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
@@ -1171,7 +1174,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const typed=()=>{if(current()){draftOf.set(sessionId,null);drafts.set(sessionId,textarea.value);storage.set(draftKey,textarea.value);}};
     textarea.value=boxText(sessionId);textarea.addEventListener('input',typed);
     const composer=h('form',{class:'composer',onsubmit:event=>event.preventDefault()},h('div',{class:'composer-editor'},textarea),
-      h('div',{class:'composer-bottom'},button(icon('plus'),null,'quiet icon-button',{'aria-label':'Add photos',disabled:true}),button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true})));
+      h('div',{class:'composer-bottom'},button(icon('plus'),null,'quiet icon-button',{'aria-label':'Add photos or files',disabled:true}),button(icon('send'),null,'send',{'aria-label':'Send message',disabled:true})));
     const fit=foldBox(composer,textarea),beforeBox=stopExtras;stopExtras=()=>{fit.stop();beforeBox?.();};
     content.replaceChildren(header,view,stale,composer);fit.row();
     view.scrollTop=view.scrollHeight;
@@ -1517,31 +1520,32 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const typing=early && doc.activeElement===textarea?[textarea.selectionStart,textarea.selectionEnd]:null;
     const selectedPhotos=[];
     let photoSelectionChanged=null;
-    const photoInput=h('input',{class:'photo-input',type:'file',hidden:true,multiple:true,accept:'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp','aria-label':'Add photos'});
-    const addPhotos=button('',()=>photoInput.click(),'quiet icon-button',{'aria-label':'Add photos',title:'Add up to four JPEG, PNG, or WebP photos'});
+    const photoInput=h('input',{class:'photo-input',type:'file',hidden:true,multiple:true,'aria-label':'Add photos or files'});
+    const addPhotos=button('',()=>photoInput.click(),'quiet icon-button',{'aria-label':'Add photos or files',title:'Add up to four photos or files'});
     addPhotos.append(icon('plus'));
-    const photoTray=h('div',{class:'photo-tray',hidden:true,'aria-label':'Selected photos'});
+    const photoTray=h('div',{class:'photo-tray',hidden:true,'aria-label':'Selected photos and files'});
     const photoStatus=h('p',{class:'photo-status caption',role:'status','aria-live':'polite',hidden:true});
-    const releasePhoto=async photo=>{if(photo.metadata)try{await api.request(`/sessions/${encodeURIComponent(session.id)}/attachments/${photo.metadata.id}`,{method:'DELETE'});}catch{}};
+    const releasePhoto=async photo=>{if(photo.metadata)try{await api.request(attachmentPath(session.id,photo.kind,photo.metadata.id),{method:'DELETE'});}catch{}};
     // Leaving the chat before its photos are uploaded cancels the message. The files stay.
     const dropUploads=photos=>{for(const photo of photos)if(photo.metadata){void releasePhoto(photo);photo.metadata=null;photo.uploadKey=win.crypto.randomUUID();}};
     // Photos of an uncertain message stay as they are until its outcome is known.
     const lockedPhoto=photo=>sendsOf(session.id,'uncertain').some(record=>record.photos.includes(photo));
     const clearPhotos=()=>{for(const record of sendsOf(session.id,'sending'))if(record.attempt.upload_pending)dropUploads(record.photos);for(const photo of selectedPhotos){if(!lockedPhoto(photo))void releasePhoto(photo);dropPreview(photo);}selectedPhotos.length=0;photoTray.replaceChildren();photoTray.hidden=true;photoInput.value='';};
     const renderPhotoSelection=()=>{
-      photoTray.replaceChildren();
-      selectedPhotos.forEach((photo,index)=>{
+      photoTray.replaceChildren();let pictures=0;
+      for(const photo of selectedPhotos){
+        const file=photo.kind==='file',number=file?0:++pictures;
         const remove=button('Remove',event=>{
           if(photo.removing)return;
           photo.removing=true;
           event.currentTarget.dataset.locked='true';
           void action(event.currentTarget,async()=>{
             try{
-              if(photo.metadata)await api.request(`/sessions/${encodeURIComponent(session.id)}/attachments/${photo.metadata.id}`,{method:'DELETE'});
+              if(photo.metadata)await api.request(attachmentPath(session.id,photo.kind,photo.metadata.id),{method:'DELETE'});
             }catch(error){
               photo.removing=false;
               photoStatus.hidden=false;
-              photoStatus.textContent='Could not remove photo. Your text and selected photos are retained; try again.';
+              photoStatus.textContent='Could not remove the attachment. Your text and attachments are retained; try again.';
               renderPhotoSelection();
               throw error;
             }
@@ -1550,45 +1554,48 @@ export async function mountApp(doc, api, win = doc.defaultView) {
             if(position<0)return;
             dropPreview(photo);selectedPhotos.splice(position,1);photoStatus.hidden=true;renderPhotoSelection();
           });
-        },'quiet photo-remove',{'aria-label':`Remove photo ${index+1}`});
+        },'quiet photo-remove',{'aria-label':file?`Remove ${photo.name}`:`Remove photo ${number}`});
         remove.disabled=lockedPhoto(photo) || !!photo.removing;remove.dataset.locked=String(remove.disabled);
+        if(file){remove.replaceChildren(icon('close'));photoTray.append(fileChip({h,icon},photo,{remove}));continue;}
         const preview=photo.previewUrl || photo.metadata?.url;
-        photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${index+1}`}):h('span',{class:'caption'},'Photo selected'),remove));
-      });
+        photoTray.append(h('div',{class:'photo-preview'},preview?h('img',{src:preview,alt:`Selected photo ${number}`}):h('span',{class:'caption'},'Photo selected'),remove));
+      }
       photoTray.hidden=!photoTray.childNodes.length;rowBox();
       photoSelectionChanged?.();
     };
     // The photos of a message leave the box with it. What comes back goes before newer ones.
     const takePhotos=photos=>{for(const photo of photos)if(selectedPhotos.includes(photo))selectedPhotos.splice(selectedPhotos.indexOf(photo),1);renderPhotoSelection();};
     const previewOf=file=>{try{return win.URL?.createObjectURL?.(file) || '';}catch{return '';}};
-    const returnPhotos=photos=>{selectedPhotos.unshift(...photos);renderPhotoSelection();};
+    const attach=file=>{
+      const kind=isPhoto(file)?'photo':'file',photo={file,kind,name:file.name || 'File',size:file.size,previewUrl:kind==='photo'?previewOf(file):'',uploadKey:win.crypto.randomUUID(),metadata:null};
+      // A picture that only some browsers can read is a file until it has been read.
+      if(kind==='file' && isHeic(file))photo.ready=heicPhoto(win,file).then(jpeg=>{
+        photo.ready=null;if(!jpeg)return;
+        Object.assign(photo,{file:jpeg,kind:'photo'});
+        if(current() && selectedPhotos.includes(photo)){photo.previewUrl=previewOf(jpeg);renderPhotoSelection();}
+      });
+      return photo;
+    };
+    const returnPhotos=photos=>{
+      for(const photo of photos)if(photo.kind==='photo' && photo.file && !photo.previewUrl)photo.previewUrl=previewOf(photo.file);
+      selectedPhotos.unshift(...photos);renderPhotoSelection();
+    };
     photoInput.addEventListener('change',()=>{
-      const files=[...(photoInput.files || [])];
+      const files=[...(photoInput.files || [])],refused=[];
       photoInput.value='';
       if(!files.length)return;
-      // Photos on their way can come back, so they count too.
-      if(selectedPhotos.length+files.length+sendsOf(session.id,'sending').reduce((sum,record)=>sum+record.photos.length,0)>4){
-        photoStatus.hidden=false;photoStatus.textContent='Choose no more than four photos per message.';
+      const usable=files.filter(file=>{
+        const why=isPhoto(file)?'':!file.size?'It is empty.':file.size>MAX_FILE_BYTES?'A file can be 25 MiB at most.':'';
+        if(why)refused.push(`${file.name} was not added. ${why}`);
+        return !why;
+      });
+      // Attachments on their way can come back, so they count too.
+      if(selectedPhotos.length+usable.length+sendsOf(session.id,'sending').reduce((sum,record)=>sum+record.photos.length,0)>MAX_ATTACHMENTS){
+        photoStatus.hidden=false;photoStatus.textContent='Choose no more than four photos and files for each message.';
         return;
       }
-      const supported=files.map(file=>{
-        const extension=/\.([^.]+)$/.exec(file.name || '')?.[1]?.toLowerCase();
-        const type=(file.type || '').toLowerCase();
-        if(['image/heic','image/heif','image/heic-sequence','image/heif-sequence'].includes(type)
-            || ['heic','heif'].includes(extension)){
-          photoStatus.hidden=false;photoStatus.textContent='HEIC/HEIF photos are not supported yet. Choose JPEG, PNG, or WebP.';
-          return null;
-        }
-        if(!['image/jpeg','image/png','image/webp'].includes(type)
-            && !['jpg','jpeg','png','webp'].includes(extension)){
-          photoStatus.hidden=false;photoStatus.textContent='Choose a JPEG, PNG, or WebP photo.';
-          return null;
-        }
-        return {file,previewUrl:previewOf(file),uploadKey:win.crypto.randomUUID(),metadata:null};
-      });
-      if(supported.some(photo=>!photo)){for(const photo of supported)if(photo)dropPreview(photo);return;}
-      selectedPhotos.push(...supported);
-      photoStatus.hidden=true;photoStatus.textContent='';
+      selectedPhotos.push(...usable.map(attach));
+      photoStatus.hidden=!refused.length;photoStatus.textContent=refused.join(' ');
       renderPhotoSelection();
     });
     const accepted=result.run || result.last_run;
@@ -1612,10 +1619,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!node){
         for(const older of sentMessages.values())older.querySelector('.send-state button')?.remove();
         node=renderMessage({role:'user',content:attempt.input,session_id:session.id});node.sentAt=record.at;
-        if(photos.length)node.append(h('div',{class:'message-photos','aria-label':'Attached photos'},...photos.map(photo=>{
+        const pictures=photos.filter(photo=>photo.kind!=='file'),files=photos.filter(photo=>photo.kind==='file');
+        if(pictures.length)node.append(h('div',{class:'message-photos','aria-label':'Attached photos'},...pictures.map(photo=>{
           const src=photo.previewUrl || photo.metadata?.url;
           return src?h('img',{src,alt:'Attached photo'}):h('p',{class:'caption'},'Photo attached');
         })));
+        if(files.length)node.append(h('div',{class:'message-files','aria-label':'Attached files'},...files.map(photo=>fileChip({h,icon},photo))));
         sentMessages.set(attempt.idempotency_key,node);
       }
       emptyChat=messages.querySelector('.empty') || emptyChat;emptyChat?.remove();
@@ -1653,9 +1662,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       sentMessages.delete(attempt.idempotency_key);
       const atBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<100 && !win.getSelection()?.toString();
       const saved=renderMessage({role:'user',content:attempt.input,timestamp:run.created_at,run_id:run.id,session_id:session.id,attachments:run.attachments});
-      const photos=saved.querySelector('.message-photos');
+      const shown='.message-photos,.message-files',attached=saved.querySelectorAll(shown);
       node.querySelector('.message-author').replaceWith(saved.querySelector('.message-author'));
-      node.querySelector('.send-state')?.remove();node.querySelector('.message-photos')?.remove();if(photos)node.append(photos);
+      node.querySelector('.send-state')?.remove();for(const old of node.querySelectorAll(shown))old.remove();node.append(...attached);
       delete node.dataset.sendState;Object.assign(node.dataset,saved.dataset);
       node.after(...renderReminders(run));approvalHistoryAnchors=null;
       if(atBottom)messages.scrollTop=messages.scrollHeight;
@@ -2779,28 +2788,31 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(sendKey && (accepted?.idempotency_key===sendKey || savedSend(sendKey,result.items)))forgetSend(sendKey);
     pending=attempts.get(session.id);
     if(pending?.upload_pending===true && !Array.isArray(pending.attachment_ids)){
-      const record=sends.get(pending.idempotency_key),raw=record?.raw ?? (pending.input===photoPrompt?'':pending.input);
+      const record=sends.get(pending.idempotency_key),raw=record?.raw ?? ownText(pending.input);
       // This marker proves that no run was dispatched. The files are still here unless the
       // page was loaded again. They come back as new entries, which the old upload cannot touch.
       const files=record?.photos.length && record.photos.every(photo=>photo.file)?record.photos.map(photo=>photo.file):[];
-      selectedPhotos.push(...files.map(file=>({file,previewUrl:previewOf(file),uploadKey:win.crypto.randomUUID(),metadata:null})));
+      selectedPhotos.push(...files.map(attach));
       endSend(pending.idempotency_key);clearAttempt(session.id,pending.idempotency_key);restoreText(raw);
       pending=null;
       photoStatus.hidden=false;
-      photoStatus.textContent=files.length?'The message was not sent, because the chat was closed during the photo upload. Your text and photos are ready to send again.'
-        :'Photos could not be restored. Your draft is retained; select them again before sending.';
+      photoStatus.textContent=files.length?'The message was not sent, because the chat was closed during the upload. Your text and attachments are ready to send again.'
+        :'Attachments could not be restored. Your draft is retained; select them again before sending.';
     }
     // After a reload only the journal knows the message, and nobody waits for its answer.
     if(pending?.idempotency_key && pending.input && !sends.has(pending.idempotency_key)){
-      const ids=Array.isArray(pending.attachment_ids) && pending.attachment_ids.length<=4?pending.attachment_ids:[];
+      const ids=Array.isArray(pending.attachment_ids) && pending.attachment_ids.length<=MAX_ATTACHMENTS?pending.attachment_ids:[];
       sends.set(pending.idempotency_key,{owner:state.user?.id,sessionId:session.id,attempt:pending,state:'uncertain',at:Date.now()/1000,
-        raw:textarea.value.trim()===pending.input?textarea.value:pending.input===photoPrompt?'':pending.input,
-        photos:ids.filter(id=>typeof id==='string' && /^[a-f0-9]{32}$/.test(id)).map(id=>({file:null,previewUrl:'',uploadKey:'',metadata:{id,status:'pending'}}))});
+        raw:textarea.value.trim()===pending.input?textarea.value:ownText(pending.input),
+        photos:ids.filter(id=>typeof id==='string' && /^[a-f0-9]{32}$/.test(id)).map(id=>{
+          const file=pending.attached_files?.[id];
+          return {file:null,kind:file?'file':'photo',name:typeof file?.name==='string'?file.name:'File',size:file?.size,previewUrl:'',uploadKey:'',metadata:{id,status:'pending'}};
+        })});
     }
     for(const record of sendsOf(session.id)){
       for(const photo of record.photos){
-        if(photo.metadata)photo.metadata.url=photoURL(session.id,photo.metadata.id);
-        if(record.state==='returned' && photo.file)photo.previewUrl=previewOf(photo.file);
+        if(photo.metadata)photo.metadata.url=attachmentURL(session.id,photo.kind,photo.metadata.id);
+        if(record.state==='returned' && photo.file && photo.kind==='photo')photo.previewUrl=previewOf(photo.file);
       }
       if(!['sending','accepted'].includes(record.state))selectedPhotos.push(...record.photos);
       if(record.state==='returned')sends.delete(record.attempt.idempotency_key);else showSent(record);
@@ -2838,7 +2850,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     async function steer(retryAttempt){
       if(version!==routeVersion || state.user?.id!==steeringOwner || !steeringEnabled || steeringStatus!=='running' || steeringBusy || !steeringRun)return;
-      if(selectedPhotos.length){steerStatus.hidden=false;steerStatus.textContent='Photos cannot be sent as guidance to an active run. Keep them selected and send them in a new message after this run finishes.';return;}
+      if(selectedPhotos.length){steerStatus.hidden=false;steerStatus.textContent='Attachments cannot be sent as guidance to an active run. Keep them selected and send them in a new message after this run finishes.';return;}
       const input=retryAttempt?.input || textarea.value.trim();if(!input)return;
       const runId=steeringRun,submittedRevision=draftRevision,attemptKey=key(`steer:${session.id}:${runId}`);
       controlsRevision++;
@@ -2921,7 +2933,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       else{send.removeAttribute('aria-controls');send.removeAttribute('aria-expanded');}
       // The server offers steering only for a running run, so what the run waits for comes first.
       const refused=status==='waiting_for_approval'?'Answer the approval first':status==='waiting_for_clarification'?'Answer the question first':status==='stopping'?'This run is stopping':
-        status!=='running'?'This run has not started yet':!steeringEnabled?'Not available for this run':steeringBusy?'Sending guidance…':'';
+        status!=='running'?'This run has not started yet':!steeringEnabled?'Not available for this run':steeringBusy?'Sending guidance…':selectedPhotos.length?'Only text can be sent to this run':'';
       queueOption.disabled=queueBusy;queueOption.lastChild.textContent='Send after this run ends';
       // A disabled button loses the focus, so move it first.
       if(refused && doc.activeElement===guideOption)(queueOption.disabled?send:queueOption).focus({preventScroll:true});
@@ -2947,7 +2959,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     async function enqueue(){
       if(version!==routeVersion || queueBusy)return;
-      if(selectedPhotos.length){queueSaid('Photos cannot be queued yet. Your text and photos stay here. Send them when the current run has finished.');return;}
+      if(selectedPhotos.length){queueSaid('Attachments cannot be queued yet. Your text and attachments stay here. Send them when the current run has finished.');return;}
       const input=textarea.value.trim();if(!input)return;
       const others=queueAttempts().filter(item=>item.input!==input);let attempt=unconfirmed();const again=!!attempt;
       if(!attempt){
@@ -3013,22 +3025,24 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     async function submit(retry=null) {
       if(!retry && !textarea.value.trim() && !selectedPhotos.length)return;
       if(!retry && unconfirmed()){queueSaid(askAgain);return;}
-      const input=retry?.input || textarea.value.trim() || photoPrompt;
       let previous=attempts.get(session.id);
       try { previous ||= JSON.parse(storage.get(key(`attempt:${session.id}`))); } catch {}
+      // A message without text keeps the words that it was first sent with.
+      const input=retry?.input || textarea.value.trim() || Array.isArray(previous?.attachment_ids) && !ownText(previous.input) && previous.input
+        || (selectedPhotos.some(photo=>photo.kind==='file')?filePrompt:photoPrompt);
       if(Array.isArray(previous?.attachment_ids)){
         const submittedPhotos=selectedPhotos.filter(photo=>previous.attachment_ids.includes(photo.metadata?.id));
         const changedPhotoSelection=submittedPhotos.length!==selectedPhotos.length
           || submittedPhotos.length!==previous.attachment_ids.length;
         if(changedPhotoSelection || ((previous.attachment_ids.length || previous.legacy_text) && previous.input!==input)){
           photoStatus.hidden=false;
-          photoStatus.textContent='This send has an uncertain outcome. Retry the original text and photo selection unchanged; remove any newly selected photos before retrying.';
-          throw new Error('The original text and photo selection must be retried unchanged while the send outcome is uncertain.');
+          photoStatus.textContent='This send has an uncertain outcome. Retry the original text and attachments unchanged; remove any newly selected ones before retrying.';
+          throw new Error('The original text and attachments must be retried unchanged while the send outcome is uncertain.');
         }
       }
       if(previous?.input===input && sends.get(previous.idempotency_key)?.state==='sending')throw new Error('This message is still being sent. Wait for its result before you send it again.');
       if(selectedPhotos.some(photo=>photo.removing)){
-        photoStatus.hidden=false;photoStatus.textContent='Photo selection changed before sending. The remaining selected photos are ready to send.';
+        photoStatus.hidden=false;photoStatus.textContent='The attachments changed before sending. The remaining ones are ready to send.';
         return;
       }
       if(previous?.input!==input && !modelControls.canSubmit())throw new Error('Saved model choice could not be checked. Reload before sending.');
@@ -3041,7 +3055,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const owner=state.user?.id;
       const sendKey=attempt.idempotency_key,earlier=sends.get(sendKey);
       // The box empties now; the stored draft keeps the text until the outcome is known.
-      const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:earlier?.raw ?? (input===photoPrompt?'':input);
+      const took=!retry || sameDraft(attempt) && textarea.value.trim()===input,raw=took?textarea.value:earlier?.raw ?? ownText(input);
       const record={owner,sessionId:session.id,attempt,raw,photos:submittedPhotos,state:'sending',at:earlier?.at ?? Date.now()/1000};
       sends.delete(sendKey);sends.set(sendKey,record);takePhotos(submittedPhotos);
       if(took){if(raw.trim())setDraft(session.id,raw);draftOf.set(session.id,sendKey);setBox('');openedText='';}
@@ -3062,22 +3076,27 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         for(let index=0;index<submittedPhotos.length;index++){
           const photo=submittedPhotos[index];
           if(photo.metadata)continue;
-          photoStatus.hidden=false;photoStatus.textContent=`Uploading photo ${index+1} of ${submittedPhotos.length}…`;
-          const metadata=await api.request(`/sessions/${encodeURIComponent(session.id)}/attachments`,{
-            method:'POST',rawBody:photo.file,headers:{'Idempotency-Key':photo.uploadKey}});
-          if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('Photo upload response was invalid.');
-          photo.metadata=metadata;
+          await photo.ready;if(!current()){dropUploads(submittedPhotos);notSent();return;}
+          const kinds=new Set(submittedPhotos.map(item=>item.kind));
+          photoStatus.hidden=false;photoStatus.textContent=`Uploading ${kinds.size>1?'attachment':photo.kind} ${index+1} of ${submittedPhotos.length}…`;
+          const metadata=await api.request(attachmentPath(session.id,photo.kind),{
+            method:'POST',rawBody:photo.file,headers:{'Idempotency-Key':photo.uploadKey,...(photo.kind==='file'?{'X-File-Name':headerName(photo.name)}:{})}});
+          if(!/^[a-f0-9]{32}$/.test(metadata?.id || '') || metadata.status!=='pending')throw new Error('The upload response was invalid.');
+          photo.metadata=metadata;if(photo.kind==='file' && typeof metadata.name==='string')photo.name=metadata.name;
           if(!current()){dropUploads(submittedPhotos);notSent();return;}
         }
         // A text message says by itself that it is being sent.
         photoStatus.hidden=!submittedPhotos.length;
-        photoStatus.textContent=submittedPhotos.length?'Sending message with photos…':'';
+        photoStatus.textContent=submittedPhotos.length?'Sending message with attachments…':'';
         const attachments=Array.isArray(attempt.attachment_ids)
           ? attempt.attachment_ids : submittedPhotos.map(photo=>photo.metadata.id);
         attempt.attachment_ids=attachments;
+        // After a reload the files of an uncertain message are shown from here.
+        const files=submittedPhotos.filter(photo=>photo.kind==='file').map(photo=>[photo.metadata.id,{name:photo.name,size:photo.size}]);
+        if(files.length)attempt.attached_files=Object.fromEntries(files);
         delete attempt.upload_pending;
         attempts.set(session.id,attempt);storage.set(key(`attempt:${session.id}`),JSON.stringify(attempt));
-        const {attachment_ids: savedAttachmentIds,legacy_text: savedLegacyText,...requestAttempt}=attempt;
+        const {attachment_ids: savedAttachmentIds,attached_files: savedFiles,legacy_text: savedLegacyText,...requestAttempt}=attempt;
         runDispatched=true;
         run=await api.request('/runs',{method:'POST',body:{session_id:session.id,...requestAttempt,...(attachments.length?{attachments}:{})}});
         connection.success(token);
@@ -3095,8 +3114,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(version===routeVersion){
           photoStatus.hidden=false;
           photoStatus.textContent=rejectedBeforeAdmission
-            ? `${submittedPhotos.length?'Photo or message was not sent. Your text and selected photos are retained.':'Message was not sent. Your text is retained.'} ${error.message || 'Correct the issue and try again.'}`
-            : `The send outcome is uncertain. ${submittedPhotos.length?'Your text and submitted photos are retained':'Your text is retained'}; retry the original request unchanged. ${error.message || ''}`;
+            ? `Message was not sent. ${submittedPhotos.length?'Your text and attachments are retained.':'Your text is retained.'} ${error.message || 'Correct the issue and try again.'}`
+            : `The send outcome is uncertain. ${submittedPhotos.length?'Your text and attachments are retained':'Your text is retained'}; retry the original request unchanged. ${error.message || ''}`;
           composerAction.set('idle');syncModelLock();
         }
         throw error;
@@ -4380,26 +4399,30 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
     const text=typeof message.content==='string' ? message.content : message.content == null ? '' : JSON.stringify(message.content);
     const tools=(message.tool_calls || []).map(tool=>({...tool,name:tool.function?.name || tool.name}));
-    const attachments=Array.isArray(message.attachments) ? message.attachments.slice(0,4) : [];
+    const attached=Array.isArray(message.attachments) ? message.attachments.slice(0,MAX_ATTACHMENTS) : [];
+    const attachments=attached.filter(item=>item?.kind!=='file'),files=attached.filter(item=>item?.kind==='file').map(item=>{
+      const expired=item.status==='expired',known=/^[a-f0-9]{32}$/.test(item.id);
+      return fileChip({h,icon},{...item,expired},{href:known && !expired?attachmentURL(message.session_id || state.session?.id || '','file',item.id):''});
+    });
     const photos=h('div',{class:'message-photos','aria-label':'Attached photos'});
     for(const item of attachments){
       if(!item || typeof item.id!=='string' || !/^[a-f0-9]{32}$/.test(item.id) || item.status==='expired'){
         photos.append(h('p',{class:'expired-photo caption',role:'status'},'Photo expired; message text is still available.'));
         continue;
       }
-      const source=photoURL(message.session_id || state.session?.id || '',item.id);
+      const source=attachmentURL(message.session_id || state.session?.id || '','photo',item.id);
       const image=h('img',{src:source,alt:'Attached photo',loading:'lazy'});
       image.addEventListener('error',()=>image.replaceWith(h('p',{class:'expired-photo caption',role:'status'},'Photo expired or unavailable; message text is still available.')),{once:true});
       photos.append(image);
     }
-    const gallery=attachments.length?photos:null;
+    const gallery=attachments.length?photos:null,fileList=files.length?h('div',{class:'message-files','aria-label':'Attached files'},...files):null;
     if(!text.trim() && message.role==='assistant' && tools.length)return toolActivity(tools);
-    if(!text.trim() && !tools.length && !gallery)return doc.createDocumentFragment();
+    if(!text.trim() && !tools.length && !gallery && !fileList)return doc.createDocumentFragment();
     if(message.role==='assistant' && message.channel==='commentary'){const progress=publicActivity(text,message.timed_chunks,Object.hasOwn(message,'timestamp')?message.timestamp:message.observed_at);if(tools.length)progress.append(toolActivity(tools));return progress;}
     const answer=message.role==='assistant' && text.trim()?answerBody(text,message.id,message.session_id || state.session?.id || ''):null;
     const copy=message.role==='assistant' ? copyButton(answer?.copy ?? text) : null;
     const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},h('span',{class:'sr-only'},message.role === 'user' ? 'You' : 'Hermes'),messageTime(message.timestamp),copy),
-      answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,tools.length ? toolActivity(tools) : null);
+      answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,fileList,tools.length ? toolActivity(tools) : null);
     if(message.role==='user' && message.kind==='guidance' && message.run_id && message.idempotency_key){
       node.dataset.guidanceRun=message.run_id;node.dataset.guidanceKey=message.idempotency_key;
       if(message.steering_id){node.dataset.guidanceId=message.steering_id;node.id=`journal:${message.run_id}:steering:${message.steering_id}`;}
