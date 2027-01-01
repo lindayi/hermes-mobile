@@ -302,7 +302,7 @@ async def test_waiting_for_approval_keeps_the_queue_waiting(bench):
 
 
 @live
-async def test_send_now_moves_to_the_front_and_never_stops_the_active_run(bench):
+async def test_move_to_top_changes_the_order_and_never_stops_the_active_run(bench):
     await bench.send('first')
     await bench.queue('two')
     view = await bench.queue('three')
@@ -316,22 +316,44 @@ async def test_send_now_moves_to_the_front_and_never_stops_the_active_run(bench)
 
 
 @live
-async def test_send_now_on_a_paused_queue_runs_only_that_item(bench):
+async def test_move_to_top_on_a_paused_queue_starts_nothing(bench):
     await bench.send('first')
     await bench.queue('two')
     view = await bench.queue('three')
     await bench.gateway.finish(1, 'failed')
     await until(lambda: bench.view()['paused'])
-    bench.runtime.queue_next(USER, 'chat', view['items'][1]['id'], {'revision': 1})
+    moved = bench.runtime.queue_next(USER, 'chat', view['items'][1]['id'], {'revision': 1})
+    assert [i['input'] for i in moved['items']] == ['three', 'two']
+    assert moved['paused']['code'] == 'failed' and 'notice' not in moved, 'the reason of the pause stays on screen'
+    await bench.settle()
+    assert bench.gateway.texts == ['first'] and bench.view()['paused']['code'] == 'failed'
+    await bench.runtime.queue_resume(USER, 'chat')
     await until(lambda: bench.gateway.texts == ['first', 'three'])
     await bench.gateway.finish(2)
-    await bench.settle()
-    assert bench.gateway.texts == ['first', 'three']
-    assert bench.view()['paused']['code'] == 'failed' and bench.texts() == ['two']
+    await until(lambda: bench.gateway.texts == ['first', 'three', 'two'])
 
 
 @live
-async def test_send_now_does_not_survive_a_later_stop(bench):
+async def test_a_pause_for_a_message_that_is_no_longer_first_says_what_resume_does(bench):
+    fast, slow = ({'model': name, 'provider': 'maker'} for name in ('fast', 'slow'))
+    bench.runtime.model_options = model_options('fast', 'slow')
+    await bench.send('first')
+    await bench.queue('two', selection=fast)
+    view = await bench.queue('three', selection=slow)
+    bench.runtime.model_options = model_options('slow')
+    await bench.gateway.finish(1)
+    await until(lambda: (bench.view()['paused'] or {}).get('code') == 'model')
+    assert 'next message' in bench.view()['paused']['reason']
+    paused = bench.runtime.queue_next(USER, 'chat', view['items'][1]['id'], {'revision': 1})['paused']
+    assert paused['item_id'] == view['items'][0]['id'] and 'no longer first' in paused['reason'] and 'Resume' in paused['reason']
+    await bench.settle()
+    assert bench.gateway.texts == ['first']
+    await bench.runtime.queue_resume(USER, 'chat')
+    await until(lambda: bench.gateway.texts == ['first', 'three'])
+
+
+@live
+async def test_an_item_moved_to_the_top_waits_after_a_stop(bench):
     first = await bench.send('first')
     view = await bench.queue('two')
     bench.runtime.queue_next(USER, 'chat', view['items'][0]['id'], {'revision': 1})
@@ -531,7 +553,7 @@ async def test_a_direct_run_that_ends_badly_while_an_item_loads_pauses_the_queue
 
 
 @live
-async def test_send_now_wins_over_an_item_that_is_still_loading(bench):
+async def test_move_to_top_wins_over_an_item_that_is_still_loading(bench):
     entered, release = asyncio.Event(), asyncio.Event()
     await bench.send('first')
     await bench.queue('two')
@@ -623,13 +645,12 @@ async def test_a_bad_ending_replaces_a_pause_that_belongs_to_one_item(bench, end
         bench.runtime.model_options = model_options('fast', 'slow')
         await bench.send('first')
         await bench.queue('held', selection=fast)
-        await bench.queue('now', selection=slow)
         items = (await bench.queue('later', selection=slow))['items']
         bench.runtime.model_options = model_options('slow')
         await bench.gateway.finish(1)
         await until(lambda: (bench.view()['paused'] or {}).get('code') == 'model')
-        bench.runtime.queue_next(USER, 'chat', items[1]['id'], {'revision': 1})
-        await until(lambda: bench.gateway.texts == ['first', 'now'])
+        await bench.send('now')     # A paused queue does not block a direct message.
+        assert bench.gateway.texts == ['first', 'now']
         await bench.gateway.finish(2, ending)
         await until(lambda: bench.rows()[1]['status'] == ending)
         await bench.settle()    # The worker has judged that run now.
@@ -763,20 +784,17 @@ async def test_a_busy_hermes_only_delays_a_message(bench, status, code, paused):
         await bench.gateway.finish(1, 'failed' if paused else 'completed')
         if paused:
             await until(lambda: bench.view()['paused'])
-            bench.runtime.queue_next(USER, 'chat', view['items'][0]['id'], {'revision': 1})
+            await bench.runtime.queue_resume(USER, 'chat')
         await until(lambda: len(tries) >= 3)
         assert set(tries) == {'two'} and bench.texts() == ['two', 'three']
         assert [row['input'] for row in bench.rows()] == ['first'], 'no failed run is left in the chat'
-        if paused:
-            assert bench.view()['paused']['code'] == 'failed'
-        else:
-            await until(lambda: (bench.view()['waiting'] or {}).get('code') == 'busy')
-            assert bench.view()['paused'] is None
+        await until(lambda: (bench.view()['waiting'] or {}).get('code') == 'busy')
+        assert bench.view()['paused'] is None
         bench.gateway.sending = None
         await until(lambda: bench.gateway.texts == ['first', 'two'])
         await bench.gateway.finish(2)
         await bench.settle()
-        assert bench.gateway.texts == ['first', 'two'] + ([] if paused else ['three'])
+        assert bench.gateway.texts == ['first', 'two', 'three']
     finally:
         await bench.close()
 
@@ -892,7 +910,7 @@ async def test_the_app_can_close_right_after_a_refused_start(bench):
 
 
 @live
-async def test_send_now_and_stop_still_count_when_hermes_refuses(bench):
+async def test_move_to_top_and_stop_still_count_when_hermes_refuses(bench):
     from backend.hermes_client import NativeRunRejected
     entered, release = asyncio.Event(), asyncio.Event()
     await bench.send('first')

@@ -2815,7 +2815,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const steerRetries=h('div',{class:'steering-retries'});
     const renderSteerRetries=()=>{steerRetries.replaceChildren();if(destroyed || version!==routeVersion || state.user?.id!==steeringOwner || state.session?.id!==session.id || !steeringRun || !steeringEnabled || steeringStatus!=='running')return;for(const attempt of steeringOutcomes.values()){if(attempt.status!=='unknown' || !attempt.idempotency_key || !attempt.input)continue;const runId=steeringRun;const retry=button('Retry this steering request',()=>{if(version===routeVersion && state.user?.id===steeringOwner && steeringRun===runId && steeringOutcomes.get(attempt.idempotency_key)===attempt)void steer(attempt);},'secondary',{'aria-label':'Retry this steering request',style:'min-height:44px;min-width:44px;max-width:100%;white-space:normal'});retry.disabled=!steeringEnabled || steeringStatus!=='running' || steeringBusy;const shown=[...messages.querySelectorAll('[data-guidance-key]')].some(node=>node.dataset.guidanceRun===steeringRun && node.dataset.guidanceKey===attempt.idempotency_key);steerRetries.append(h('div',{},shown?null:h('span',{},attempt.input),retry));}};
     const reconcileSteering=attempt=>{const prior=steeringOutcomes.get(attempt.idempotency_key);if(prior && (['not_delivered','rejected'].includes(prior.status) || Number(prior.updated_at)>Number(attempt.updated_at)))return prior;steeringOutcomes.set(attempt.idempotency_key,attempt);return attempt;};
-    const steerHelp=h('p',{class:'steering-help caption',id:'steering-help',hidden:true},'Send another message to guide this run.');
+    const steerHelp=h('p',{class:'steering-help caption',role:'status',hidden:true});
     const steerStatus=h('div',{class:'steering-status caption',role:'status','aria-live':'polite',hidden:true});
     const separateStop=button('Stop',e=>action(e.currentTarget,()=>steeringStop?.()),'steering-stop',{'aria-label':'Stop run',title:'Stop this run. Actions already started are not undone.',hidden:true});
     const provisionalGuidance=new WeakSet();
@@ -2856,38 +2856,52 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       finally{if(version===routeVersion && steeringRun===runId){steeringBusy=false;composerAction.set(steeringStatus,steeringStop);}}
     }
     let dispatch=submit;
-    const activate=()=>{if(version===routeVersion && send.isConnected)return action(send,()=>dispatch?.());};
+    // Between two queued messages a direct message would jump the line, and a text that
+    // may be in the queue already needs its own key. There Send can only mean Queue.
+    const between=()=>dispatch===submit && (!!queue?.pending() || !!unconfirmed());
+    const activate=event=>{if(version===routeVersion && send.isConnected)return dispatch===choose?choose(event):action(send,()=>between()?enqueue():dispatch?.());};
     const send = button(icon('send'),activate,'send',{'aria-label':'Send message',title:'Send message'});
     const composerAction={activity(heading,place){stopHeading=heading;placeGuidance=place;},receive(attempt,previouslyAccepted=false){if(version!==routeVersion || state.user?.id!==steeringOwner || attempt.run_id && attempt.run_id!==steeringRun || attempt.session_id && attempt.session_id!==session.id || attempt.user_id && attempt.user_id!==steeringOwner || !attempt.idempotency_key || !attempt.input)return;displayAttempt(reconcileSteering(attempt),previouslyAccepted,true);renderSteerRetries();},attach(run){currentSteer=null;steeringOutcomes.clear();steerRetries.replaceChildren();steeringRun=run.id;steeringEnabled=false;steeringBusy=false;clearedSteer=null;steerStatus.hidden=true;void refreshSteering();},refresh:refreshSteering,set(status,stop){
-      steeringStatus=status;steeringStop=stop;renderSteerRetries();
+      // The server allows guidance only while a run is running, so ask again when it starts or goes on.
+      const goesOn=status==='running' && ['queued','submitted','waiting_for_approval','waiting_for_clarification'].includes(steeringStatus);
+      steeringStatus=status;steeringStop=stop;renderSteerRetries();if(goesOn)void refreshSteering();
       const active=['queued','submitted','running','waiting_for_approval','waiting_for_clarification','stopping'].includes(status);
       const idle=['idle','completed','done','failed','cancelled','stopped'].includes(status);
       const supported=steeringEnabled && (active || status==='unknown');
       if(active)stopHeading?.append(separateStop);else separateStop.remove();
       separateStop.hidden=false;separateStop.disabled=!active || status==='stopping' || !stop;separateStop.dataset.locked=String(separateStop.disabled);
-      steerHelp.hidden=!supported || status!=='running';
-      steerHelp.textContent=steeringBusy?'Sending guidance…':'Send another message to guide this run.';
-      const label=supported?'Steer current run':active?'Run in progress':idle || status==='sending'?'Send message':'Run outcome unknown';
-      dispatch=supported?steer:idle?submit:null;
-      send.disabled=supported?status!=='running' || steeringBusy:!idle;
-      send.dataset.locked=String(send.disabled);send.dataset.state=status;
+      steerHelp.hidden=!supported || status!=='running' || !steeringBusy;steerHelp.textContent=steerHelp.hidden?'':'Sending guidance…';
+      dispatch=active?choose:idle?submit:null;send.dataset.state=status;
       addPhotos.disabled=supported;photoInput.disabled=supported;
-      send.setAttribute('aria-label',label);send.title=status==='stopping'?'Stop requested':label;
-      send.replaceChildren(icon('send'));
-      if(supported)send.setAttribute('aria-describedby','steering-help');else send.removeAttribute('aria-describedby');
       // A run that starts or ends can bring messages that another device queued.
       const wasActive=runActive;runActive=active;
       if(active && !wasActive)void queue?.refresh();
       else if(finalStates.has(status))queue?.settle(wasActive);
-      offerQueue();
+      showSend();
     }};
-    // Queue takes the place of the photo button, because photos cannot be queued and
-    // guidance cannot use them. Send stays where it is during a run. Between two
-    // queued messages Send would jump the line, so there Queue replaces it.
     let queue=null,queueBusy=false,runActive=false,showQueued=async()=>{};
     const queueKey=key(`queue:${session.id}`),queueOwner=state.user?.id;
-    const queueButton=button('Queue',()=>void enqueue(),'queue-message secondary',{'aria-label':'Queue message',title:'Send this message when the current run has finished',hidden:true});
-    queueButton.addEventListener('mousedown',event=>event.preventDefault()); // Keep the keyboard open.
+    // During a run Send asks how: behind this run, or to it. Nothing is sent before a choice.
+    const option=(name,run)=>{const why=h('span',{id:`send-${name.toLowerCase()}-help`}),node=button('',()=>{if(choices.hidden)return;closeChoices(textarea);void run();},'quiet',{'aria-label':name,'aria-describedby':why.id});node.append(h('strong',{},name),why);return node;};
+    const queueOption=option('Queue',()=>enqueue()),guideOption=option('Guide',()=>steer());
+    const choices=h('div',{class:'send-choices',id:'send-choices',role:'group','aria-label':'How to send',hidden:true},queueOption,guideOption);
+    for(const node of [choices,send])node.addEventListener('mousedown',event=>{if(dispatch===choose || between())event.preventDefault();}); // Keep the keyboard open.
+    const outside=event=>{if(!choices.contains(event.target) && !send.contains(event.target))closeChoices();};
+    const escape=event=>{if(event.key!=='Escape')return;event.preventDefault();closeChoices();};
+    // A hidden button cannot keep the focus, so it goes back to where the owner can go on.
+    function closeChoices(next=send){
+      if(choices.hidden)return;
+      const held=choices.contains(doc.activeElement);
+      choices.hidden=true;send.setAttribute('aria-expanded','false');doc.removeEventListener('click',outside);doc.removeEventListener('keydown',escape);
+      if(held)(next.disabled?textarea:next).focus({preventScroll:true});
+    }
+    function choose(event){
+      if(!choices.hidden){closeChoices();return;}
+      if(!textarea.value.trim() && !selectedPhotos.length){textarea.focus({preventScroll:true});return;}
+      choices.hidden=false;send.setAttribute('aria-expanded','true');doc.addEventListener('click',outside);doc.addEventListener('keydown',escape);
+      if(!event?.detail)[queueOption,guideOption].find(node=>!node.disabled)?.focus({preventScroll:true}); // Opened with a key, not with a finger.
+    }
+    const beforeChoices=stopExtras;stopExtras=()=>{closeChoices();beforeChoices?.();};
     // Every Queue request without a known outcome, oldest first. None is ever dropped to
     // make room: its key is the only way to try the same message again without a copy.
     const UNCONFIRMED=5,judged=new Set();let turn=0;
@@ -2895,13 +2909,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // This text may already be in the queue. Until that is known only Queue may repeat
     // it, because Queue uses the same key and the server adds one key only once.
     const unconfirmed=()=>selectedPhotos.length?null:queueAttempts().find(attempt=>attempt.input===textarea.value.trim());
-    const askAgain='Not confirmed. Your text is kept. Press Queue again; it will be added only once.';
-    const offerQueue=()=>{
+    const askAgain='Not confirmed. Your text is kept. Send it again; it will be added only once.';
+    const showSend=()=>{
       if(version!==routeVersion)return;
-      const behind=runActive || dispatch===submit && (!!queue?.pending() || unconfirmed());
-      const offer=behind && !!(textarea.value.trim() || selectedPhotos.length),between=dispatch===submit;
-      queueButton.hidden=!offer;queueButton.disabled=queueBusy;
-      addPhotos.hidden=offer && !between;send.hidden=offer && between;
+      const asks=dispatch===choose,behind=between(),status=steeringStatus;
+      const label=asks?'Choose how to send':behind?'Queue message':dispatch===submit || status==='sending'?'Send message':'Run outcome unknown';
+      send.disabled=!dispatch || behind && queueBusy;send.dataset.locked=String(send.disabled);
+      send.setAttribute('aria-label',label);send.title=label;
+      if(!asks || !textarea.value.trim() && !selectedPhotos.length)closeChoices();
+      if(asks){send.setAttribute('aria-controls',choices.id);send.setAttribute('aria-expanded',String(!choices.hidden));}
+      else{send.removeAttribute('aria-controls');send.removeAttribute('aria-expanded');}
+      // The server offers steering only for a running run, so what the run waits for comes first.
+      const refused=status==='waiting_for_approval'?'Answer the approval first':status==='waiting_for_clarification'?'Answer the question first':status==='stopping'?'This run is stopping':
+        status!=='running'?'This run has not started yet':!steeringEnabled?'Not available for this run':steeringBusy?'Sending guidance…':'';
+      queueOption.disabled=queueBusy;queueOption.lastChild.textContent='Send after this run ends';
+      // A disabled button loses the focus, so move it first.
+      if(refused && doc.activeElement===guideOption)(queueOption.disabled?send:queueOption).focus({preventScroll:true});
+      guideOption.disabled=!!refused;guideOption.lastChild.textContent=refused || 'Send to this run now';
     };
     const queueSaid=text=>{photoStatus.hidden=!text;photoStatus.textContent=text;};
     // The answer to one request is known. A request that was cleared has no say any
@@ -2936,7 +2960,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       // a stored key a lost reply could not be told from a new message.
       const serialized=JSON.stringify([...others,attempt]),sendKey=attempt.idempotency_key;storage.set(queueKey,serialized);
       if(storage.get(queueKey)!==serialized){queueSaid('Message was not queued, because this browser could not store it. Your text is kept.');return;}
-      queueBusy=true;offerQueue();
+      queueBusy=true;showSend();
       try{
         await queue.add(attempt);
         if(queueOwner===state.user?.id)settleQueued(sendKey,true);
@@ -2955,10 +2979,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(error.status===422)void modelControls.reload(); // Show the model that a new try would use.
         queueSaid(refused?`Message was not queued. Your text is kept. ${error.message || ''}`:askAgain);
         if(!refused)queue.settle(true);   // Ask soon whether it arrived.
-      }finally{queueBusy=false;offerQueue();}
+      }finally{queueBusy=false;showSend();}
     }
-    textarea.addEventListener('input',()=>offerQueue());
-    photoSelectionChanged=offerQueue;
+    textarea.addEventListener('input',()=>{closeChoices();showSend();});
+    photoSelectionChanged=showSend;
     const modelOwner=state.user?.id;
     let lastTelemetry=null,telemetrySeq=0;
     // Newest request wins; route/account checks happen in renderTelemetry.
@@ -3116,14 +3140,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       root.append(overlay);textarea.focus();textarea.setSelectionRange(start,end);
     },'quiet icon-button',{'aria-label':'Expand editor',title:'Expand editor'});
     const editorSlot=h('div',{class:'composer-editor'},textarea,expand);
-    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch===submit || dispatch===steer)activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},addPhotos,queueButton,modelPick,effortPick,send));
+    const composer=h('form',{class:'composer',onsubmit:e=>{e.preventDefault();if(dispatch && !between())activate();}},editorSlot,photoTray,photoStatus,photoInput,steerHelp,steerStatus,steerRetries,h('div',{class:'composer-bottom'},addPhotos,modelPick,effortPick,send),choices);
     queue=createMessageQueue({doc,win,api,h,button,icon,root,sessionId:session.id,current,active:()=>!!steeringRun && !finalStates.has(steeringStatus) && steeringStatus!=='idle',
       place:change=>keepPlace(messages,change),choice:async()=>{if(!await modelControls.reload() || !modelControls.canSubmit())return null;const selection=modelControls.selection(),shown=modelControls.shownDefault();return selection || shown?{selection,...(shown?{default_model:shown}:{})}:null;},
       // First the text in the box, then each one that has no answer yet, then in turn.
       lookup(){const open=queueAttempts(),fresh=item=>item && !judged.has(item.idempotency_key),mine=unconfirmed();return queueBusy || !open.length?null:(fresh(mine)?mine:open.find(fresh) || open.at(-1-turn++%open.length)).idempotency_key;},
       unasked:()=>queueAttempts().some(item=>!judged.has(item.idempotency_key)),leave:()=>textarea.focus({preventScroll:true}),
-      changed:view=>{confirmQueued(view);offerQueue();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
-    currentQueue={key:queueKey,text:()=>selectedPhotos.length?'':textarea.value,empty(){setBox('');},settled(){queueSaid(unconfirmed()?askAgain:'');offerQueue();}};
+      changed:view=>{confirmQueued(view);showSend();},sent:item=>void showQueued(item.run_id),expired:expiredSession,announce:text=>inform(text,true)});
+    currentQueue={key:queueKey,text:()=>selectedPhotos.length?'':textarea.value,empty(){setBox('');},settled(){queueSaid(unconfirmed()?askAgain:'');showSend();}};
     const fit=foldBox(composer,textarea,()=>selectedPhotos.length>0),beforeBox=stopExtras;rowBox=fit.row;stopExtras=()=>{fit.stop();beforeBox?.();};
     const renderTelemetry=data=>{
       if(version!==routeVersion || !data)return;

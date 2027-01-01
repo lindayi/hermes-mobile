@@ -29,7 +29,12 @@ for(const status of ['queued','running','waiting_for_approval'])test(`${status}:
  }finally{h.close();}
 });
 for(const status of ['stopping','unknown'])for(const last of status==='unknown'?[false,true]:[false])test(`${status} snapshot stays locked (${last?'last':'active'} run)`,async()=>{
- const h=await setup({status,last});try{await h.open();assert.equal(control(h.doc,'Send message'),undefined);const b=h.doc.querySelector('.composer-bottom > button:last-child');assert.equal(b.disabled,true);b.click();h.doc.querySelector('.composer').dispatchEvent(new h.win.Event('submit',{cancelable:true}));assert.equal(h.calls.filter(c=>c.o.method==='POST').length,0);}finally{h.close();}
+ const h=await setup({status,last});try{await h.open();assert.equal(control(h.doc,'Send message'),undefined);const b=h.doc.querySelector('.composer-bottom > button:last-child');const input=h.doc.querySelector('textarea');input.value='Never dispatch this draft';input.dispatchEvent(new h.win.Event('input'));
+  // A stopping run still takes a message behind it, so Send asks. An unknown run takes nothing.
+  assert.equal(b.disabled,status==='unknown');b.click();
+  if(status==='stopping'){assert.equal(h.doc.querySelector('.send-choices').hidden,false);assert.equal(control(h.doc,'Guide').disabled,true);}
+  else assert.equal(h.doc.querySelector('.send-choices').hidden,true);
+  h.doc.querySelector('.composer').dispatchEvent(new h.win.Event('submit',{cancelable:true}));assert.equal(h.calls.filter(c=>c.o.method==='POST').length,0);assert.equal(input.value,'Never dispatch this draft');}finally{h.close();}
 });
 for(const status of ['completed','failed','cancelled'])test(`${status} restores Send and clears old stop dispatch`,async()=>{
  const h=await setup({status:'running',request:(p,o)=>p==='/runs'?{id:'new',status:'queued',input:o.body.input}:undefined});try{await h.open();h.streams[0].emit('done',{status});const b=control(h.doc,'Send message');assert.equal(b.disabled,false);h.doc.querySelector('textarea').value='New turn';h.doc.querySelector('.composer').dispatchEvent(new h.win.Event('submit',{cancelable:true}));await tick();assert.equal(h.calls.filter(c=>c.p==='/runs').length,1);assert.equal(h.calls.some(c=>c.p.endsWith('/stop')),false);assert.equal(control(h.doc,'Stop run').disabled,false);}finally{h.close();}

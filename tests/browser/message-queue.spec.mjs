@@ -55,6 +55,8 @@ async function phone(t,{status='running',steering=true,items=[],paused=null,run:
   if(state.run)await page.locator('.live-message').waitFor();
   return {page,state,errors,box:page.getByRole('textbox',{name:'Message Hermes',exact:true}),named:name=>page.getByRole('button',{name,exact:true}),
     async emit(name,data){for(let i=0;i<200 && !state.events;i++)await page.waitForTimeout(20);state.events.write(`id: ${++id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`);},
+    // During a run Send asks how to send.
+    async choose(name){await page.getByRole('button',{name:'Choose how to send',exact:true}).click();const choice=page.getByRole('group',{name:'How to send'}).getByRole('button',{name,exact:true});await choice.waitFor();return choice;},
     async keyboard(){await page.setViewportSize({width:390,height:430});await page.waitForFunction(()=>document.querySelector('[data-keyboard=open]') || document.documentElement.dataset.keyboard==='open');},
     rect:selector=>page.locator(selector).evaluate(node=>{const {x,y,width,height}=node.getBoundingClientRect();return [x,y,width,height].map(Math.round);}),
     left:()=>page.locator('.messages').evaluate(node=>node.scrollHeight-node.scrollTop-node.clientHeight),
@@ -65,36 +67,54 @@ async function phone(t,{status='running',steering=true,items=[],paused=null,run:
 const queued=count=>Array.from({length:count},(_,i)=>({id:`q${i+1}`,input:i?`Queued message ${i+1}`:long,selection:i===1?{model:'synthetic-fast',provider:'maker',reasoning_effort:'low'}:null,idempotency_key:`k${i}`,revision:1,state:'queued',created_at:1}));
 const fixed=['.composer','.composer-bottom','.composer-bottom .send','.composer textarea'];
 
-test('typing offers Queue without moving anything, and the list opens above a composer that stays put',{timeout:60000},async t=>{
-  const {page,state,errors,box,named,rect,left,reachable,proof}=await phone(t);await named('Steer current run').waitFor();
+test('Send asks how to send without moving anything, and the list opens above a composer that stays put',{timeout:60000},async t=>{
+  const {page,state,errors,box,named,rect,left,reachable,choose,proof}=await phone(t);await named('Choose how to send').waitFor();
   const layout=async()=>Object.fromEntries(await Promise.all(fixed.map(async selector=>[selector,await rect(selector)])));
-  await box.click();await box.fill('A');await box.fill('');const before=await layout();await box.fill('And then write the summary');await named('Queue message').waitFor();
-  assert.deepEqual(await layout(),before,'nothing shifts');assert.equal(await reachable(named('Queue message')),true);assert.equal(await reachable(named('Steer current run')),true);assert.equal(await reachable(named('Stop run')),true);
-  await proof('queue-offer.png');await named('Queue message').click();
-  const panel=page.locator('.message-queue');await panel.getByText('And then write the summary').waitFor();
+  await box.click();await box.fill('A');await box.fill('');const before=await layout();await box.fill('And then write the summary');
+  assert.equal(await reachable(named('Choose how to send')),true);assert.equal(await reachable(named('Stop run')),true);
+  const queue=await choose('Queue');assert.equal(await reachable(queue),true);assert.equal(await reachable(named('Guide')),true);assert.deepEqual(await layout(),before,'nothing shifts');
+  assert.equal(await box.evaluate(node=>document.activeElement===node),true,'the keyboard stays open');assert.equal(state.calls.length,0);
+  await proof('send-choices.png');await queue.click();
+  const panel=page.locator('.message-queue');await panel.getByText('And then write the summary').waitFor();assert.equal(await page.locator('.send-choices').isVisible(),false);
   assert.deepEqual(await layout(),before,'the composer stays where it was');assert.equal(await box.inputValue(),'');assert.ok(await left()<=1,'a reader at the bottom stays there');
   const [,top,,height]=await rect('.message-queue');assert.ok(top+height<=before['.composer'][1]);
-  for(const name of ['Send now, queued message 1','Edit queued message 1','Remove queued message 1'])assert.equal(await reachable(named(name)),true,name);
+  for(const name of ['Edit queued message 1','Remove queued message 1'])assert.equal(await reachable(named(name)),true,name);assert.equal(await named('Move to top, queued message 1').count(),0);
   await proof('queue-one.png');assert.equal(state.calls.length,1);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);
 });
 
-for(const width of [320,390])test(`Queue, the model, the effort and Send fit in one line at ${width} px`,{timeout:60000},async t=>{
-  const {page,errors,box,named,rect,reachable,proof}=await phone(t,{models:true});await page.setViewportSize({width,height:780});
-  await page.getByRole('combobox',{name:'Model'}).waitFor();await box.click();await page.getByRole('combobox',{name:'Model'}).selectOption({index:1});
-  await box.fill('Next');await named('Queue message').waitFor();
-  const [,y,,height]=await rect('.composer-bottom .send'),bar=await rect('.composer-bottom');assert.equal(bar[3],height,'one line');
-  const places=await page.locator('.composer-bottom').evaluate(node=>[...node.querySelectorAll('button,select')].filter(item=>item.getClientRects().length).map(item=>{const {left,right,top}=item.getBoundingClientRect();return {left,right,top};}).sort((a,b)=>a.left-b.left));
+for(const width of [320,390])test(`the model, the effort, Send and its choices fit at ${width} px`,{timeout:60000},async t=>{
+  const {page,errors,box,named,rect,reachable,choose,proof}=await phone(t,{models:true,items:queued(2)});await page.setViewportSize({width,height:780});
+  await page.getByRole('combobox',{name:'Model'}).waitFor();await box.click();await page.getByRole('combobox',{name:'Model'}).selectOption({index:1});await box.fill('Next');
+  const [,,,height]=await rect('.composer-bottom .send'),bar=await rect('.composer-bottom');assert.equal(bar[3],height,'one line');
+  const places=await page.locator('.composer-bottom').evaluate(node=>[...node.querySelectorAll('button,select')].filter(item=>item.getClientRects().length).map(item=>{const {left,right}=item.getBoundingClientRect();return {left,right};}).sort((a,b)=>a.left-b.left));
   assert.ok(places.length>=3);places.forEach((place,i)=>{assert.ok(place.left>=0 && place.right<=width);if(i)assert.ok(place.left>=places[i-1].right-1,'no overlap');});
-  for(const name of ['Queue message','Steer current run'])assert.equal(await reachable(named(name)),true,name);
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await proof(`queue-models-${width}.png`);assert.ok(y>0);assert.deepEqual(errors,[]);
+  assert.equal(await reachable(named('Move to top, queued message 2')),true);
+  const queue=await choose('Queue');for(const choice of [queue,named('Guide'),named('Choose how to send')])assert.equal(await reachable(choice),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await proof(`send-choices-${width}.png`);assert.deepEqual(errors,[]);
 });
 
-test('Queue sits beside a Send that stays put while an approval is waiting',{timeout:60000},async t=>{
-  const {page,errors,box,named,rect,reachable,proof}=await phone(t,{status:'waiting_for_approval',steering:false});
-  await box.click();const send=await rect('.composer-bottom .send'),bar=await rect('.composer-bottom');await box.fill('Next');await named('Queue message').waitFor();
-  const [x,y,width,height]=await rect('.queue-message');assert.ok(x+width<=send[0]);assert.deepEqual([y,height],[send[1],send[3]]);
-  assert.deepEqual(await rect('.composer-bottom .send'),send);assert.deepEqual(await rect('.composer-bottom'),bar);
-  assert.equal(await reachable(named('Queue message')),true);await proof('queue-approval.png');assert.deepEqual(errors,[]);
+test('while an approval is waiting only Queue can be chosen, and Send stays put',{timeout:60000},async t=>{
+  const {page,errors,box,named,rect,reachable,choose,proof}=await phone(t,{status:'waiting_for_approval'});
+  await box.click();await box.fill('Next');const send=await rect('.composer-bottom .send'),queue=await choose('Queue');
+  assert.equal(await reachable(queue),true);assert.equal(await named('Guide').isDisabled(),true);assert.match(await named('Guide').textContent(),/Answer the approval first/);
+  // The reason must be readable, so only the name of the choice is dimmed.
+  const look=await named('Guide').evaluate(node=>{const why=node.querySelector('span');return {opacity:getComputedStyle(node).opacity,weight:getComputedStyle(why).fontWeight,same:getComputedStyle(why).color===getComputedStyle(document.querySelector('.send-choices button span')).color};});
+  assert.deepEqual(look,{opacity:'1',weight:'400',same:true});
+  assert.deepEqual(await rect('.composer-bottom .send'),send);await proof('send-choices-approval.png');assert.deepEqual(errors,[]);
+});
+
+test('with a keyboard the choice opens on Queue, and Escape returns to Send without sending',{timeout:60000},async t=>{
+  const {page,state,errors,box,named}=await phone(t);await box.fill('Next');await named('Choose how to send').focus();await page.keyboard.press('Enter');
+  const label=()=>page.evaluate(()=>document.activeElement.getAttribute('aria-label'));assert.equal(await label(),'Queue');
+  await page.keyboard.press('Escape');assert.equal(await label(),'Choose how to send');assert.equal(await page.locator('.send-choices').isVisible(),false);
+  await page.keyboard.press('Enter');await page.keyboard.press('Enter');await page.locator('.queue-text',{hasText:'Next'}).waitFor();assert.equal(state.calls.length,1);assert.deepEqual(errors,[]);
+});
+
+test('an approval that arrives while Guide has the focus moves it to Queue, and Escape still returns to Send',{timeout:60000},async t=>{
+  const {page,state,errors,box,named,emit}=await phone(t);await box.fill('Next');await named('Choose how to send').focus();await page.keyboard.press('Enter');await page.keyboard.press('Tab');
+  const label=()=>page.evaluate(()=>document.activeElement.getAttribute('aria-label'));assert.equal(await label(),'Guide');
+  await emit('approval',{id:'a'});await page.waitForFunction(()=>document.querySelector('.send').dataset.state==='waiting_for_approval');assert.equal(await label(),'Queue');
+  await page.keyboard.press('Escape');assert.equal(await label(),'Choose how to send');assert.equal(state.calls.length,0);assert.deepEqual(errors,[]);
 });
 
 test('a full queue scrolls inside itself and a pause can be resumed',{timeout:60000},async t=>{
@@ -108,17 +128,18 @@ test('a full queue scrolls inside itself and a pause can be resumed',{timeout:60
 });
 
 test('with the on-screen keyboard open the list leaves the composer and the chat usable',{timeout:60000},async t=>{
-  const {page,state,errors,box,named,rect,reachable,keyboard,proof}=await phone(t,{items:queued(3)});
-  await named('Edit queued message 1').waitFor();await box.click();await keyboard();await box.fill('One more');await named('Queue message').waitFor();
+  const {page,state,errors,box,named,rect,reachable,keyboard,choose,proof}=await phone(t,{items:queued(3)});
+  await named('Edit queued message 1').waitFor();await box.click();await keyboard();await box.fill('One more');
   const [,top,,height]=await rect('.message-queue'),[,composer,,tall]=await rect('.composer');
   assert.ok(top+height<=composer && composer+tall<=430,'no overlap and nothing below the keyboard edge');assert.ok((await rect('.messages'))[3]>=80);
-  for(const name of ['Queue message','Steer current run','Send now, queued message 1','Edit queued message 1','Remove queued message 1'])assert.equal(await reachable(named(name)),true,name);
+  for(const name of ['Choose how to send','Edit queued message 1','Remove queued message 1'])assert.equal(await reachable(named(name)),true,name);
   await proof('queue-keyboard.png');
-  await named('Queue message').click();await page.locator('.queue-text',{hasText:'One more'}).waitFor({state:'attached'});
-  await named('Send now, queued message 1').click();await page.locator('.queue-head',{hasText:'now first'}).waitFor();
+  const queue=await choose('Queue');for(const choice of [queue,named('Guide')])assert.equal(await reachable(choice),true);await proof('send-choices-keyboard.png');
+  await queue.click();await page.locator('.queue-text',{hasText:'One more'}).waitFor({state:'attached'});
+  const second=named('Move to top, queued message 2');await second.scrollIntoViewIfNeeded();assert.equal(await reachable(second),true);await second.click();await page.locator('.queue-head',{hasText:'now first'}).waitFor();
   assert.equal(await box.evaluate(node=>document.activeElement===node),true,'the keyboard stays open');assert.equal(await page.locator('[data-keyboard=open]').count(),1);
   assert.ok((await rect('.composer'))[1]+(await rect('.composer'))[3]<=430);await proof('queue-keyboard-note.png');
-  await named('Edit queued message 1').click();const editor=page.getByRole('textbox',{name:'Queued message',exact:true});assert.equal(await editor.inputValue(),long);
+  await page.locator('.queue-list').evaluate(node=>{node.scrollTop=0;});await named('Edit queued message 1').click();const editor=page.getByRole('textbox',{name:'Queued message',exact:true});assert.equal(await editor.inputValue(),'Queued message 2');
   assert.equal(await reachable(named('Save')),true);assert.equal(await reachable(named('Cancel')),true);await proof('queue-edit.png');
   await editor.fill('Changed');await named('Save').click();await page.locator('.queue-text',{hasText:'Changed'}).waitFor();
   assert.equal(await page.locator('.queue-editor').count(),0);assert.equal(state.items[0].input,'Changed');assert.deepEqual(errors,[]);
@@ -128,7 +149,7 @@ test('with a keyboard the focus follows the message, then goes to its neighbour'
   const {page,errors,named,box}=await phone(t,{items:queued(3)});await named('Edit queued message 1').waitFor();
   const focused=()=>page.evaluate(()=>document.activeElement.getAttribute('aria-label')),press=async(name,expected)=>{
     await named(name).focus();await page.keyboard.press('Enter');await page.waitForFunction(label=>document.activeElement?.getAttribute('aria-label')===label,expected);assert.equal(await focused(),expected);};
-  await press('Send now, queued message 3','Send now, queued message 1');assert.match(await page.locator('.queue-list li').first().textContent(),/Queued message 3/);
+  await press('Move to top, queued message 3','Edit queued message 1');assert.match(await page.locator('.queue-list li').first().textContent(),/Queued message 3/);
   await press('Remove queued message 3','Remove queued message 2');await press('Remove queued message 1','Remove queued message 1');
   await press('Remove queued message 1','Message Hermes');assert.equal(await box.evaluate(node=>node===document.activeElement),true);assert.deepEqual(errors,[]);
 });

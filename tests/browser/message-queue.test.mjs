@@ -65,7 +65,9 @@ async function open(s,{storage={}}={}) {
     texts:()=>[...doc.querySelectorAll('.messages .user-message .markdown')].map(node=>node.textContent.trim()),
     status:()=>doc.querySelector('.photo-status').hidden?'':doc.querySelector('.photo-status').textContent,
     stream:()=>streams.findLast(stream=>stream.url.includes('/runs/')),
-    async queue(text){h.type(text);h.click('Queue message');await tick();},
+    // During a run Send asks how. Between two queued messages it can only mean Queue.
+    send(choice){if(choice==='Queue' && h.named('Queue message'))return h.click('Queue message');h.click('Choose how to send');h.click(choice);},
+    async queue(text){h.type(text);h.send('Queue');await tick();},
     focus:async()=>{win.dispatchEvent(new win.Event('focus'));await tick();},
     async done(status='completed',output='Answer'){h.stream().on.done({data:JSON.stringify({status,output,updated_at:150}),lastEventId:'9'});await tick();},
     end(){app.destroy();win.close();}};
@@ -73,22 +75,89 @@ async function open(s,{storage={}}={}) {
 }
 const using=(name,options,run)=>test(name,async()=>{const s=server(options),h=await open(s);try{await run(h,s);}finally{h.end();}});
 
-using('Queue is beside Steer only while there is text, and Steer stays the main action',{},async(h,s)=>{
-  assert.equal(h.named('Queue message'),null);assert.ok(h.named('Add photos'));assert.ok(h.named('Stop run'));
-  h.type('A later thought');
-  assert.ok(h.named('Queue message'));assert.equal(h.named('Queue message').textContent,'Queue');
-  assert.equal(h.named('Steer current run').disabled,false);assert.ok(h.named('Stop run'));
-  assert.equal(h.named('Add photos'),null,'it takes the place of the photo button, which guidance cannot use');
-  h.click('Queue message');await tick();
-  assert.deepEqual(h.rows(),['A later thought']);assert.equal(h.box().value,'');assert.equal(h.named('Queue message'),null);assert.ok(h.named('Add photos'));
+using('during a run Send asks to queue or to guide, and each choice does only that',{},async(h,s)=>{
+  const choices=()=>h.doc.querySelector('.send-choices'),send=h.doc.querySelector('.send');
+  assert.equal(h.named('Queue'),null);assert.ok(h.named('Add photos'));assert.ok(h.named('Stop run'));assert.equal(h.named('Send message'),null);
+  h.click('Choose how to send');assert.equal(choices().hidden,true,'nothing to send yet');assert.equal(h.doc.activeElement,h.box());
+  h.type('A later thought');assert.ok(h.named('Add photos'),'nothing takes the place of the photo button');
+  h.click('Choose how to send');assert.equal(send.getAttribute('aria-expanded'),'true');assert.equal(s.posts.length,0,'nothing is sent before a choice');
+  assert.deepEqual([...choices().querySelectorAll('button')].map(node=>node.textContent),['QueueSend after this run ends','GuideSend to this run now']);
+  h.click('Queue');await tick();assert.equal(choices().hidden,true);assert.equal(send.getAttribute('aria-expanded'),'false');
+  assert.deepEqual(h.rows(),['A later thought']);assert.equal(h.box().value,'');
   assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);assert.ok(s.posts[0][1].idempotency_key);
-  h.type('Guide it');h.click('Steer current run');await tick();assert.equal(s.posts.at(-1)[0],'steer');assert.equal(h.named('Queue message'),null);
+  h.type('Guide it');h.send('Guide');await tick();assert.equal(s.posts.at(-1)[0],'steer');assert.equal(s.posts.length,2);assert.deepEqual(h.rows(),['A later thought']);
 });
 
-for(const status of ['queued','waiting_for_approval'])using(`Queue is the way to send while a run is ${status}`,{run:{...running,status},steering:false},async(h,s)=>{
-  assert.ok(h.named('Run in progress'));h.type('Afterwards');
-  assert.equal(h.named('Run in progress').disabled,true);assert.equal(h.named('Add photos'),null);h.click('Queue message');await tick();
-  assert.deepEqual(h.rows(),['Afterwards']);assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);assert.ok(h.named('Run in progress'));assert.ok(h.named('Add photos'));
+using('the choice closes without sending: outside, Escape, Send again, typing, and when the run ends',{},async(h,s)=>{
+  const open=()=>!h.doc.querySelector('.send-choices').hidden,show=()=>{h.click('Choose how to send');assert.equal(open(),true);};
+  const escape=()=>h.doc.activeElement.dispatchEvent(new h.win.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  h.type('Keep me');show();h.doc.querySelector('.messages').click();assert.equal(open(),false);
+  show();escape();assert.equal(open(),false);show();h.click('Choose how to send');assert.equal(open(),false);
+  show();h.type('Keep me too');assert.equal(open(),false);
+  show();h.named('Guide').focus();escape();assert.equal(h.doc.activeElement,h.doc.querySelector('.send'),'focus goes back to Send');
+  show();s.run=null;s.last={...running,status:'completed'};await h.done();assert.equal(open(),false);assert.ok(h.named('Send message'));
+  assert.equal(h.box().value,'Keep me too');assert.equal(s.posts.length,0);
+});
+
+// The server reports no steering for every run that is not running, so the status explains more.
+for(const [status,reason] of [['queued',/has not started yet/],['waiting_for_approval',/Answer the approval first/],['waiting_for_clarification',/Answer the question first/],['stopping',/is stopping/],['running',/Not available for this run/]])using(`only Queue can be chosen while a run is ${status} and cannot be guided`,{run:{...running,status},steering:false},async(h,s)=>{
+  h.type('Afterwards');h.click('Choose how to send');assert.equal(h.named('Guide').disabled,true);assert.match(h.named('Guide').textContent,reason);
+  h.click('Queue');await tick();assert.deepEqual(h.rows(),['Afterwards']);assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);
+});
+
+using('a choice made with the keyboard leaves the focus in the message box',{},async(h,s)=>{
+  for(const choice of ['Queue','Guide']){
+    h.type(`With a key: ${choice}`);h.named('Choose how to send').focus();h.click('Choose how to send');assert.equal(h.doc.activeElement,h.named('Queue'));
+    h.named(choice).focus();h.click(choice);assert.equal(h.doc.activeElement,h.box(),choice);await tick();assert.equal(h.doc.activeElement,h.box(),choice);
+  }
+  h.type('Not sent');h.named('Choose how to send').focus();h.click('Choose how to send');s.run=null;s.last={...running,status:'completed'};await h.done();
+  assert.equal(h.doc.activeElement,h.doc.querySelector('.send'),'the run ended while the choice had the focus');
+});
+
+using('the focus goes to the message box when the choice closes and Send cannot be used',{},async(h,s)=>{
+  h.type('Keep me');h.named('Choose how to send').focus();h.click('Choose how to send');assert.equal(h.doc.activeElement,h.named('Queue'));
+  s.run={...running,status:'unknown'};h.stream().on.status({data:JSON.stringify({status:'unknown'}),lastEventId:'5'});await tick();
+  assert.equal(h.doc.querySelector('.send').disabled,true);assert.equal(h.doc.querySelector('.send-choices').hidden,true);
+  assert.equal(h.doc.activeElement,h.box());assert.equal(h.box().value,'Keep me');assert.equal(s.posts.length,0);
+});
+
+using('the second message can still go to the top while the first one is starting',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');s.items[0].state='sending';s.revision++;await h.focus();
+  assert.equal(h.named('Move to top, queued message 1'),null);assert.equal(h.named('Edit queued message 1').disabled,true);
+  h.click('Move to top, queued message 2');await tick();assert.deepEqual(h.rows(),['Three','Two']);
+});
+
+using('Send is an ordinary button again when a run ends while the choice is open',{},async(h,s)=>{
+  const send=h.doc.querySelector('.send');h.type('Keep me');h.click('Choose how to send');assert.equal(send.getAttribute('aria-expanded'),'true');
+  s.run=null;s.last={...running,status:'completed'};await h.done();
+  assert.ok(h.named('Send message'));assert.equal(send.hasAttribute('aria-expanded'),false);assert.equal(send.hasAttribute('aria-controls'),false);
+});
+
+using('the focus moves from Guide to Queue when an approval arrives',{},async(h,s)=>{
+  h.type('Keep me');h.click('Choose how to send');h.named('Guide').focus();
+  h.stream().on.approval({data:JSON.stringify({id:'a'}),lastEventId:'3'});assert.equal(h.named('Guide').disabled,true);assert.equal(h.doc.activeElement,h.named('Queue'));
+});
+
+using('the choice opens on Guide while another message is still being queued',{},async(h,s)=>{
+  const held=holdPost(s);await h.queue('Two');h.type('Three');h.click('Choose how to send');
+  assert.equal(h.named('Queue').disabled,true);assert.equal(h.doc.activeElement,h.named('Guide'));held.stop();await held[0].accept();await tick();
+});
+
+using('a press on Send keeps the on-screen keyboard open, also between two queued messages',{},async(h,s)=>{
+  const kept=()=>{const event=new h.win.MouseEvent('mousedown',{bubbles:true,cancelable:true});h.doc.querySelector('.send').dispatchEvent(event);return event.defaultPrevented;};
+  await h.queue('Two');h.type('Three');assert.equal(kept(),true);
+  s.run=null;s.last={...running,status:'completed'};await h.done();assert.ok(h.named('Queue message'));assert.equal(kept(),true);
+});
+
+for(const waits of ['waiting_for_approval','waiting_for_clarification','queued'])using(`Guide can be chosen once a run that was ${waits} goes on`,{run:{...running,status:waits},steering:false},async(h,s)=>{
+  h.type('Which way');h.click('Choose how to send');assert.equal(h.named('Guide').disabled,true);h.click('Choose how to send');
+  s.steering=true;s.run={...running};h.stream().on.status({data:JSON.stringify({status:'running'}),lastEventId:'4'});await tick();await tick();
+  h.click('Choose how to send');assert.equal(h.named('Guide').disabled,false);assert.match(h.named('Guide').textContent,/Send to this run now/);
+});
+
+using('an approval that arrives while the choice is open takes Guide away',{},async(h,s)=>{
+  h.type('Which way');h.click('Choose how to send');assert.equal(h.named('Guide').disabled,false);
+  h.stream().on.approval({data:JSON.stringify({id:'a'}),lastEventId:'3'});assert.equal(h.named('Guide').disabled,true);assert.equal(h.named('Queue').disabled,false);
 });
 
 using('an idle chat sends as before',{run:null},async(h,s)=>{
@@ -98,14 +167,14 @@ using('an idle chat sends as before',{run:null},async(h,s)=>{
 
 using('the message box folds back to one row after its text was queued',{},async(h,s)=>{
   const box=h.doc.querySelector('.composer');h.type('Two');assert.equal(box.hasAttribute('data-ready'),true);assert.equal(box.hasAttribute('data-row'),false);
-  h.click('Queue message');await tick();assert.equal(h.box().value,'');assert.equal(box.hasAttribute('data-ready'),false,'Send does not look ready without text');
+  h.send('Queue');await tick();assert.equal(h.box().value,'');assert.equal(box.hasAttribute('data-ready'),false,'Send does not look ready without text');
   h.doc.body.click();assert.equal(box.hasAttribute('data-row'),true);
 });
 
 using('photos stay with their text and are not queued',{run:{...running,status:'waiting_for_approval'},steering:false},async(h,s)=>{
   const input=h.doc.querySelector('input[type=file]');
   Object.defineProperty(input,'files',{configurable:true,value:[new h.win.File(['synthetic'],'a.png',{type:'image/png'})]});input.dispatchEvent(new h.win.Event('change'));
-  h.type('Look at this');h.click('Queue message');await tick();
+  h.type('Look at this');h.send('Queue');await tick();
   assert.match(h.status(),/Photos cannot be queued yet/);assert.equal(h.box().value,'Look at this');assert.equal(h.doc.querySelectorAll('.photo-preview').length,1);assert.equal(s.posts.length,0);
 });
 
@@ -114,7 +183,7 @@ using('a refused message keeps its text, and a lost reply is retried with the sa
   assert.equal(h.box().value,'Keep me');assert.match(h.status(),/was not queued.*queue is full/);
   s.fail=new Error('Network');await h.queue('Keep me');assert.match(h.status(),/Not confirmed/);assert.equal(h.box().value,'Keep me');
   const key=newest(h).idempotency_key;
-  h.click('Queue message');await tick();assert.equal(s.posts.at(-1)[1].idempotency_key,key);assert.deepEqual(h.rows(),['Keep me']);assert.equal(h.box().value,'');assert.equal(h.status(),'');
+  h.send('Queue');await tick();assert.equal(s.posts.at(-1)[1].idempotency_key,key);assert.deepEqual(h.rows(),['Keep me']);assert.equal(h.box().value,'');assert.equal(h.status(),'');
   s.lose=true;await h.queue('Arrived anyway');assert.equal(h.box().value,'Arrived anyway');await h.focus();
   assert.equal(h.box().value,'','the list shows that it arrived');assert.deepEqual(h.rows(),['Keep me','Arrived anyway']);assert.equal(h.status(),'');
 });
@@ -125,8 +194,9 @@ test('after a reload the list is back and a lost reply does not leave a second c
   try{assert.deepEqual(h.rows(),['Waiting']);assert.equal(h.box().value,'');assert.equal(h.win.sessionStorage.getItem('hermes:u:queue:s1'),null);assert.equal(h.win.sessionStorage.getItem('hermes:u:draft:s1'),null);}finally{h.end();}
 });
 
-using('Send now moves an item first and says that the run goes on; Remove takes one away',{},async(h,s)=>{
-  await h.queue('Two');await h.queue('Three');h.click('Send now, queued message 2');await tick();
+using('Move to top puts a message first and says that the run goes on; Remove takes one away',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');assert.equal(h.named('Move to top, queued message 1'),null,'it is at the top already');assert.equal(h.named('Move to top, queued message 2').textContent,'Move to top');
+  h.click('Move to top, queued message 2');await tick();
   assert.deepEqual(h.rows(),['Three','Two']);assert.match(h.panel().querySelector('.queue-head').textContent,/^2 queued · .*now first.*current run finishes/);
   assert.equal(s.calls.some(call=>call.includes('/stop')),false);
   h.click('Remove queued message 1');await tick();assert.deepEqual(h.rows(),['Two']);assert.deepEqual(s.posts.at(-1),['DELETE q2',{revision:1}]);
@@ -289,10 +359,10 @@ for(const state of ['sent','removed'])test(`a lost reply is settled by its key w
 test('an unconfirmed message cannot go out again by ordinary Send, only by Queue with its own key',async()=>{
   const s=server({run:null}),h=await open(s,{storage:lost('Maybe accepted')});
   try{
-    assert.equal(h.box().value,'Maybe accepted');assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));assert.match(h.status(),/Not confirmed/);
+    assert.equal(h.box().value,'Maybe accepted');assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));assert.match(h.status(),/Not confirmed/);assert.match(h.status(),/Send it again/,'there is no separate Queue button');
     h.doc.querySelector('.composer').dispatchEvent(new h.win.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(s.posts.length,0);
     h.type('Another message');assert.ok(h.named('Send message'),'other text is a message of its own');
-    h.type('Maybe accepted');h.click('Queue message');await tick();
+    h.type('Maybe accepted');h.send('Queue');await tick();
     assert.equal(s.posts.length,1);assert.equal(s.posts[0][1].idempotency_key,'k');assert.equal(h.box().value,'');assert.equal(stored(h),null);assert.equal(h.status(),'');
   }finally{h.end();}
 });
@@ -301,9 +371,9 @@ using('Send stays blocked while the outcome is open, and an expired sign-in does
   s.fail=new Error('Network');await h.queue('Keep me');const key=newest(h).idempotency_key;
   s.run=null;s.last={...running,status:'completed'};await h.done();
   assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));
-  s.fail=failure(403,'Request origin could not be checked');h.click('Queue message');await tick();
+  s.fail=failure(403,'Request origin could not be checked');h.send('Queue');await tick();
   assert.equal(newest(h).idempotency_key,key,'this answer says nothing about the first try');assert.equal(h.named('Send message'),null);
-  s.fail=failure(409,'The queue is full. A chat can hold 20 queued messages.');h.click('Queue message');await tick();
+  s.fail=failure(409,'The queue is full. A chat can hold 20 queued messages.');h.send('Queue');await tick();
   assert.equal(stored(h),null);assert.match(h.status(),/was not queued/);assert.ok(h.named('Send message'),'refused for certain, so it is an ordinary draft again');
 });
 
@@ -329,7 +399,7 @@ test('deleting a chat removes its unconfirmed copy',async()=>{
 using('nothing is sent when the browser cannot keep the request',{},async(h,s)=>{
   const set=h.win.Storage.prototype.setItem;h.win.Storage.prototype.setItem=function(name,value){if(name===queueKey)throw new Error('Quota');return set.call(this,name,value);};
   await h.queue('Keep me');assert.equal(s.posts.length,0);assert.equal(h.box().value,'Keep me');assert.match(h.status(),/was not queued.*text is kept/i);
-  h.win.Storage.prototype.setItem=set;h.click('Queue message');await tick();assert.equal(s.posts.length,1);assert.deepEqual(h.rows(),['Keep me']);assert.equal(h.status(),'');
+  h.win.Storage.prototype.setItem=set;h.send('Queue');await tick();assert.equal(s.posts.length,1);assert.deepEqual(h.rows(),['Keep me']);assert.equal(h.status(),'');
 });
 
 for(const outcome of ['accept','refuse'])using(`a reply to an earlier request (${outcome}) leaves a newer one alone`,{},async(h,s)=>{
@@ -337,7 +407,7 @@ for(const outcome of ['accept','refuse'])using(`a reply to an earlier request ($
   assert.equal(held.length,2);const newer=held[1].body.idempotency_key;assert.notEqual(newer,held[0].body.idempotency_key);
   if(outcome==='accept')await held[0].accept();else held[0].fail(failure(409,'The queue is full.'));await tick();
   assert.equal(newest(h).idempotency_key,newer);assert.equal(h.box().value,'Newer');assert.equal(stored(h,draftKey),'Newer');
-  held[1].fail(new Error('Response lost'));await tick();held.stop();h.click('Queue message');await tick();
+  held[1].fail(new Error('Response lost'));await tick();held.stop();h.send('Queue');await tick();
   assert.equal(s.posts.at(-1)[1].idempotency_key,newer,'the retry has the key of the request it repeats');
 });
 
@@ -391,7 +461,7 @@ test('an idle chat that is opened again asks for every open outcome by itself, f
 test('a late success removes the stored text of a chat that was closed',async()=>{
   const s=server(),held=holdPost(s),h=await open(s,{storage:lost('Private words')});
   try{
-    h.click('Queue message');h.click('Sessions');await tick();await held[0].accept();await tick();
+    h.send('Queue');h.click('Sessions');await tick();await held[0].accept();await tick();
     assert.equal(stored(h),null);assert.equal(stored(h,draftKey),null);
   }finally{h.end();}
 });
@@ -440,7 +510,7 @@ using('a list from before the queue was deleted cannot bring it back',{},async(h
 for(const steering of [true,false])using(`a message can be queued while the run is stopping (steering ${steering})`,{steering},async(h,s)=>{
   s.run={...running,status:'stopping'};h.stream().on.status({data:JSON.stringify({status:'stopping'}),lastEventId:'3'});await tick();
   await h.queue('After the stop');assert.deepEqual(h.rows(),['After the stop']);assert.equal(s.posts.length,1);assert.equal(s.posts[0][0],'POST ');
-  assert.equal(h.doc.querySelector('.send').hidden,false,'Send keeps its place');assert.equal(h.doc.querySelector('.send').disabled,true);
+  h.type('More');h.click('Choose how to send');assert.equal(h.named('Guide').disabled,true);
 });
 
 using('a queued message that Hermes refused is only in the queue again',{},async(h,s)=>{
@@ -458,19 +528,19 @@ using('a queued message that Hermes refused is only in the queue again',{},async
 using('keyboard focus stays on the action, or goes to one beside it',{},async(h,s)=>{
   for(const text of ['One','Two','Three'])await h.queue(text);
   const press=async name=>{const node=h.named(name);node.focus();assert.equal(h.doc.activeElement,node);node.click();assert.equal(h.doc.activeElement,h.doc.body,'the busy list has nothing to focus');await tick();return h.doc.activeElement.getAttribute('aria-label');};
-  assert.equal(await press('Send now, queued message 3'),'Send now, queued message 1','the same message at its new place');assert.deepEqual(h.rows(),['Three','One','Two']);
+  assert.equal(await press('Move to top, queued message 3'),'Edit queued message 1','the same message at its new place');assert.deepEqual(h.rows(),['Three','One','Two']);
   assert.equal(await press('Remove queued message 2'),'Remove queued message 2','the next message');
   assert.equal(await press('Remove queued message 2'),'Remove queued message 1','the last one that is left');
   s.paused={code:'failed',reason:'Paused because the last run failed.'};s.revision++;await h.focus();
-  assert.equal(await press('Resume queued messages'),'Send now, queued message 1');
+  assert.equal(await press('Resume queued messages'),'Edit queued message 1');
   h.named('Edit queued message 1').focus();h.click('Edit queued message 1');h.type('Changed',h.doc.querySelector('.queue-editor textarea'));h.click('Save');await tick();
   assert.equal(h.doc.activeElement.getAttribute('aria-label'),'Edit queued message 1');
   assert.equal(await press('Remove queued message 1'),h.box().getAttribute('aria-label'),'nothing is left in the list');
 });
 
 using('focus that moved elsewhere while a queue action ran is left there',{},async(h,s)=>{
-  await h.queue('One');const real=s.request;let release;s.request=(path,options)=>options?.method==='POST'?new Promise(resolve=>{release=()=>resolve(real(path,options));}):real(path,options);
-  const node=h.named('Send now, queued message 1');node.focus();node.click();h.box().focus();release();await tick();assert.equal(h.doc.activeElement,h.box());
+  await h.queue('One');await h.queue('Two');const real=s.request;let release;s.request=(path,options)=>options?.method==='POST'?new Promise(resolve=>{release=()=>resolve(real(path,options));}):real(path,options);
+  const node=h.named('Move to top, queued message 2');node.focus();node.click();h.box().focus();release();await tick();assert.equal(h.doc.activeElement,h.box());
 });
 
 using('a message queued elsewhere appears when a run starts and when it ends, also after an empty list',{run:null},async(h,s)=>{

@@ -18,10 +18,11 @@ export function createMessageQueue({doc,win,api,h,button,icon,root,sessionId,cur
     const starting=item.state==='sending',number=index+1,url=`${path}/${encodeURIComponent(item.id)}`;
     const detail=starting?'Starting…':modelLabel(item);
     const actions=[
-      press('Send now',()=>api.request(`${url}/next`,{method:'POST',body:{revision:item.revision}}),`Send now, queued message ${number}`,`next ${item.id}`),
+      // The first message is at the top already. Another one can pass it until its run exists.
+      index?press('Move to top',()=>api.request(`${url}/next`,{method:'POST',body:{revision:item.revision}}),`Move to top, queued message ${number}`,`next ${item.id}`):null,
       button(icon('edit'),()=>edit(item),'quiet',{'aria-label':`Edit queued message ${number}`,title:'Edit','data-queue-action':`edit ${item.id}`}),
       press('Remove',()=>api.request(url,{method:'DELETE',body:{revision:item.revision}}),`Remove queued message ${number}`,`remove ${item.id}`,icon('trash')),
-    ];
+    ].filter(Boolean);
     if(starting || busy)for(const action of actions)action.disabled=true;
     return h('li',{'data-queue-item':item.id,'data-state':item.state},h('div',{class:'queue-text'},h('p',{},item.input),detail?h('p',{class:'caption'},detail):null),actions);
   };

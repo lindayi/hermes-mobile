@@ -180,6 +180,12 @@ async function fixture({steering = false} = {}) {
   } catch (error) {await close(); throw error;}
 }
 
+// Opens the choice that Send gives during a run, reads Guide, and closes it again.
+async function canGuide(page) {
+  const send = page.getByRole('button', {name:'Choose how to send', exact:true}), guide = page.getByRole('button', {name:'Guide', exact:true});
+  await send.click(); await guide.waitFor(); const ready = await guide.isEnabled(); await send.click(); return ready;
+}
+
 test('parallel session navigation keeps two runs, drafts and away completion isolated', {timeout:90000}, async () => {
   const f = await fixture();
   try {
@@ -237,25 +243,25 @@ test('parallel session reconnect and late controls never steer, stop or overwrit
     f.state.holdNext.add(`/runs/${runId('A')}/controls`);
     await f.open('A');
     await eventually(() => f.state.held.length === 1, 'A controls request held');
-    await f.open('B'); await f.page.getByRole('button', {name:'Steer current run', exact:true}).waitFor();
+    await f.open('B'); await f.page.getByRole('button', {name:'Choose how to send', exact:true}).waitFor();
     const controlsResponse = f.page.waitForResponse(response => response.url().endsWith(`/runs/${runId('A')}/controls`));
     f.state.release(); await (await controlsResponse).finished();
     await f.active('B', draft('B'));
-    assert.equal(await f.page.getByRole('button', {name:'Steer current run', exact:true}).isEnabled(), true, 'late A controls cannot disable B guidance');
+    assert.equal(await canGuide(f.page), true, 'late A controls cannot disable B guidance');
 
     f.record('A').steering = true;
-    await f.open('A'); await f.page.getByRole('button', {name:'Steer current run', exact:true}).waitFor();
+    await f.open('A'); await f.page.getByRole('button', {name:'Choose how to send', exact:true}).waitFor();
     const guidance = 'Synthetic explicit guidance only for A.';
     await f.editor().fill(guidance);
     f.state.holdNext.add(`/runs/${runId('A')}/steer`);
-    await f.page.getByRole('button', {name:'Steer current run', exact:true}).click();
+    await f.page.getByRole('button', {name:'Choose how to send', exact:true}).click(); await f.page.getByRole('button', {name:'Guide', exact:true}).click();
     await eventually(() => f.state.held.length === 1, 'A guidance receipt held');
     await f.open('B'); await f.active('B', draft('B'));
     const steerResponse = f.page.waitForResponse(response => response.url().endsWith(`/runs/${runId('A')}/steer`));
     f.state.release(); await (await steerResponse).finished();
     await f.active('B', draft('B'));
     assert.equal(await f.page.getByText(guidance, {exact:true}).count(), 0, 'late A receipt does not append into B');
-    assert.equal(await f.page.getByRole('button', {name:'Steer current run', exact:true}).isEnabled(), true);
+    assert.equal(await canGuide(f.page), true);
 
     await f.open('A'); await f.page.getByRole('button', {name:'Stop run', exact:true}).waitFor();
     f.state.holdNext.add(`/runs/${runId('A')}/stop`);
@@ -267,7 +273,7 @@ test('parallel session reconnect and late controls never steer, stop or overwrit
     await f.active('B', draft('B'));
     assert.equal(f.record('A').run.status, 'stopping');
     assert.equal(f.record('B').run.status, 'running', 'only A was stopped');
-    assert.equal(await f.page.getByRole('button', {name:'Steer current run', exact:true}).isEnabled(), true, 'late A Stop must not lock B');
+    assert.equal(await canGuide(f.page), true, 'late A Stop must not lock B');
     f.verify(['/runs', '/runs', `/runs/${runId('A')}/steer`, `/runs/${runId('A')}/stop`]);
     const guidanceWrite = f.writes().find(call => call.path.endsWith('/steer'));
     assert.equal(guidanceWrite.body.input, guidance); assert.ok(guidanceWrite.body.idempotency_key);
