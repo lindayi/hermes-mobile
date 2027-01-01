@@ -44,7 +44,32 @@ def _public_body(role, content, provenance, sidecar):
     return _visible(content) + '\n' + '\n'.join(item['content'] for item in public_commentary_items(sidecar))
 
 
-def search_filter(connection, columns, *, kind, q, excluded_ids=()):
+def _file_messages(connection, messages, turns, processes, visible, params):
+    """Messages that the chat shows without their text about files, as the chat shows them.
+
+    The same projection as the history, so search finds what is on the page: the
+    typed text and the names of the files, but not the hidden text or a path.
+    """
+    from .attached_files import BLOCK_END
+    from .native_catalog import compression_line, typed_messages
+    by_session, shown = {}, {}
+    for turn in turns:
+        by_session.setdefault(turn['anchor']['canonical_session_id'], []).append(turn)
+    rows = connection.execute('SELECT id,session_id FROM messages WHERE role IN (\'user\',\'assistant\')' + visible
+                              + ' AND instr(CAST(content AS BLOB),?)>0', (*params, BLOCK_END.encode())).fetchall()
+    for session_id in {row['session_id'] for row in rows}:
+        try:
+            line = compression_line(connection, session_id)
+        except ValueError:
+            line = [session_id]
+        owned = [turn for source in line for turn in by_session.get(source, ())]
+        if owned:
+            shown.update(typed_messages(connection, session_id, messages, owned, processes))
+    return [(row['id'], row['session_id'], '\n'.join([text, *(turn['run']['_sent']['names'] if turn else ())]))
+            for row in rows if row['id'] in shown for text, turn in [shown[row['id']]]]
+
+
+def search_filter(connection, columns, *, kind, q, excluded_ids=(), file_turns=None):
     from .session_visibility import session_filter
     where, params = session_filter(columns, kind=kind)
     if excluded_ids:
@@ -127,6 +152,15 @@ def search_filter(connection, columns, *, kind, q, excluded_ids=()):
                     _budget_exceeded()
             visible += ' AND id NOT IN (SELECT value FROM json_each(?))'
             body_params = (json.dumps(sorted(processes)), *params)
+            turns = file_turns() if file_turns else ()
+            if turns:
+                eligible = ' AND session_id IN (SELECT id FROM sessions ' + where + ')'
+                files = _file_messages(connection, messages, turns, processes, visible + eligible, body_params)
+                check_deadline()
+                matches = [session_id for _, session_id, text in files
+                           if connection.execute("SELECT ? LIKE ? ESCAPE '\\'", (text, term)).fetchone()[0]]
+                visible += ' AND id NOT IN (SELECT value FROM json_each(?))'
+                body_params = (body_params[0], json.dumps([row[0] for row in files]), *params)
         else:
             body_params = params
         provenance = ' OR '.join(f"COALESCE({name},'')!=''" for name in
@@ -140,7 +174,7 @@ def search_filter(connection, columns, *, kind, q, excluded_ids=()):
                  + ' AND (CASE WHEN ' + size + '>' + str(MAX_SEARCH_FIELD_BYTES)
                  + ' THEN catalog_search_overflow() ELSE catalog_public_body(role,content,('
                  + provenance + '),' + sidecar + ") END) LIKE ? ESCAPE '\\' LIMIT ?")
-        matches = [row[0] for row in connection.execute(query, (*body_params, term, MAX_MATCHED_SESSIONS + 1))]
+        matches += [row[0] for row in connection.execute(query, (*body_params, term, MAX_MATCHED_SESSIONS + 1))]
         if len(matches) > MAX_MATCHED_SESSIONS or time.monotonic() > deadline:
             raise sqlite3.OperationalError('Catalogue search budget exceeded')
     where += (" AND (COALESCE(title,'') LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\'"

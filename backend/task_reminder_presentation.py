@@ -10,6 +10,8 @@ from bisect import bisect_right
 from collections import Counter
 from math import isfinite
 
+from .attached_files import plain_forms, run_text, split_parts
+
 HEADER = '[Your active task list was preserved across context compression]'
 _SKILL_HEAD = ('[Skills pruned during compression — reload before acting on these tasks]\n'
     'The task list above crossed the compression boundary verbatim, but the skill instructions that governed it were pruned. Before '
@@ -144,12 +146,15 @@ def reminder_projections(connection, session_id, columns, snapshot, compressions
                 first = _first_turn_row(iter([row]), processes)
                 if first is None:
                     continue
-                reminder = suffix(first['content'], run['input'])
+                # A message with files is saved with the text about them.
+                forms = plain_forms(run) if '_sent' in run else [run['input']]
+                form, reminder = next(((form, found) for form in forms
+                                       if (found := suffix(first['content'], form)) is not None), (None, None))
                 if (first['role'] != 'user' or first['conflict'] or reminder is None
                         or not _time(first['timestamp'])
                         or not run['created_at'] <= first['timestamp'] <= compression_time):
                     break
-                row['content'] = run['input']
+                row['content'] = form
             if meta['role'] == 'tool' and 'tool_call_id' in columns:
                 row['tool_call_id'] = connection.execute('SELECT tool_call_id FROM messages WHERE id=?', (meta['id'],)).fetchone()[0]
             rows.append(row)
@@ -200,41 +205,19 @@ def reminder_projections(connection, session_id, columns, snapshot, compressions
 
 
 def matches_user(row, run, reminders=()):
+    """Whether this saved message is exactly what the run sent, never what it looks like."""
     if row is None or row['role'] != 'user':
         return False
-    attachment_ids = (run['attachment_ids']
-                      if 'attachment_ids' in run.keys() else [])
-    if isinstance(attachment_ids, list) and attachment_ids:
+    text, photos = run_text(run)
+    if photos:
         content = row['content']
-        if isinstance(content, str) and content.startswith('\x00json:'):
-            try:
-                parts = json.loads(content[len('\x00json:'):])
-            except (ValueError, TypeError):
-                return False
-            if not isinstance(parts, list):
-                return False
-            text, images = [], 0
-            for part in parts:
-                if not isinstance(part, dict):
-                    return False
-                if part.get('type') == 'text' and isinstance(part.get('text'), str):
-                    if part['text'] == '[screenshot] [photo attachment omitted after processing]':
-                        images += 1
-                    else:
-                        text.append(part['text'])
-                elif part.get('type') in {'image_url', 'input_image', 'image'}:
-                    images += 1
-                else:
-                    return False
-            return text == [run['input']] and images == len(attachment_ids)
         if not isinstance(content, str):
             return False
-        markers = '\n[screenshot]' * len(attachment_ids)
-        omitted = '\n[screenshot] [photo attachment omitted after processing]' * len(attachment_ids)
-        return content in (run['input'] + markers, run['input'] + omitted)
-    if row['content'] == run['input']:
+        if content.startswith('\x00json:'):
+            return split_parts(content) == ([text], photos)
+        if content in plain_forms(run):
+            return True
+    elif row['content'] == text:
         return True
-    if (row['id'] in reminders and reminders[row['id']]['run_id'] == run['id']
-            and reminders[row['id']]['content'] == run['input']):
-        return True
-    return False
+    return bool(row['id'] in reminders and reminders[row['id']]['run_id'] == run['id']
+                and reminders[row['id']]['content'] == run['input'])

@@ -539,6 +539,46 @@ class RunJournal:
             steps.setdefault(approval_id, {'id': row['id'], 'approval_id': approval_id})
         return list(steps.values())
 
+    @staticmethod
+    def sent_files(c, run_ids):
+        """What Hermes received beside the typed text: the saved text about files, and the number of photos.
+
+        Names a path, so it is for matching saved history only and never for a reply.
+        """
+        ids = json.dumps(list(run_ids))
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_file_blocks'").fetchone():
+            return {}
+        sent = {row[0]: {'block': row[1], 'photos': 0, 'names': []} for row in c.execute(
+            'SELECT run_id,block FROM run_file_blocks WHERE run_id IN (SELECT value FROM json_each(?))', (ids,))}
+        if sent:
+            for run_id, kind, name in c.execute("""SELECT run_id,kind,name FROM attachments
+                    WHERE run_id IN (SELECT value FROM json_each(?)) AND state IN ('bound','expired','releasing')
+                    ORDER BY position,id""", (json.dumps(list(sent)),)):
+                if kind == 'file':
+                    sent[run_id]['names'].append(name)
+                elif run_id in sent:
+                    sent[run_id]['photos'] += 1
+        return sent
+
+    def file_turns(self, user_id, profile, session_ids=None):
+        """This user's messages with files, each with its admission, as snapshot_state gives them."""
+        with closing(self.connect()) as c:
+            c.execute('BEGIN')
+            rows = c.execute("""SELECT r.*,a.message_id AS anchor_message_id,a.session_id AS anchor_session_id,
+                a.canonical_session_id FROM run_file_blocks b JOIN runs r ON r.id=b.run_id
+                JOIN run_history_anchors a ON a.run_id=r.id WHERE r.user_id=? AND r.profile=?
+                AND (? IS NULL OR a.canonical_session_id IN (SELECT value FROM json_each(?)))
+                ORDER BY r.rowid""", (user_id, profile, *(
+                    [None if session_ids is None else json.dumps(list(session_ids))] * 2))).fetchall()
+            sent, turns = self.sent_files(c, [row['id'] for row in rows]) if rows else {}, []
+            for row in rows:
+                run = dict(row, _sent=sent[row['id']])
+                anchor = dict(message_id=run.pop('anchor_message_id'), session_id=run.pop('anchor_session_id'),
+                              canonical_session_id=run.pop('canonical_session_id'))
+                ids = self._attachment_ids(c, run['id'])
+                turns.append({'run': dict(run, attachment_ids=ids), 'anchor': anchor})
+            return turns
+
     def snapshot_state(self, user_id, profile, session_id):
         """Owned admissions and latest tool replay share one read transaction."""
         with closing(self.connect()) as c:
@@ -563,6 +603,7 @@ class RunJournal:
                         AND a.state IN ('bound','expired','releasing')
                         ORDER BY a.run_id,a.position,a.id''', (user_id, profile, *batch)):
                         attachments_by_run.setdefault(attachment['run_id'], []).append(attachment['id'])
+            sent_files = self.sent_files(c, attachments_by_run) if attachments_by_run else {}
             for row in rows[:-1]:
                 if c.execute("SELECT 1 FROM events WHERE run_id=? AND name IN ('steering','clarification') LIMIT 1",
                              (row['id'],)).fetchone():
@@ -577,6 +618,8 @@ class RunJournal:
             attachments = attachments_by_run.get(run['id'], [])
             if attachments:
                 run['attachment_ids'] = attachments
+            if run['id'] in sent_files:
+                run['_sent'] = sent_files[run['id']]
             anchor = {key: run.pop('anchor_' + key) for key in ('message_id', 'session_id', 'canonical_session_id')}
             entries.append({'run': run, 'anchor': anchor if anchor['message_id'] is not None else None})
             if run['id'] in prior_replays:

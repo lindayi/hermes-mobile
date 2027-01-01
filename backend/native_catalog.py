@@ -7,6 +7,7 @@ from pathlib import Path
 import json
 import re
 import sqlite3
+from backend.attached_files import BLOCK_END, typed_text, without_block
 from backend.tool_presentation import tool_summary
 from backend.context_compression_presentation import compression_ids
 from backend.runtime_notice_presentation import runtime_notice_ids
@@ -401,6 +402,74 @@ def _visible(columns):
     return ' AND active=1' if 'active' in columns else ''
 
 
+def compression_line(connection, session_id):
+    """This session, then the sessions it continues after compression. The last one is its root.
+
+    Mirror SessionDB's turn-lease parent walk: compression-ended parents
+    only, with branch/delegate markers bound to that exact parent (copied
+    markers on a later compression child do not make it a new fork).
+    """
+    available = {row[1] for row in connection.execute('PRAGMA table_info(sessions)')}
+    fields = ','.join(name for name in ('id', 'parent_session_id', 'end_reason', 'source', 'model_config')
+                      if name in available)
+
+    def row_for(sid):
+        row = connection.execute('SELECT ' + fields + ' FROM sessions WHERE id=?', (sid,)).fetchone()
+        return dict(row) if row else {}
+
+    line, row = [], row_for(session_id)
+    while True:
+        if session_id in line or len(line) >= 100:
+            raise ValueError('Ambiguous native compression lineage')
+        line.append(session_id)
+        parent = row.get('parent_session_id')
+        if not parent or row.get('source') == 'tool':
+            return line
+        config = json.loads(row.get('model_config') or '{}')
+        if not isinstance(config, dict):
+            raise ValueError('Invalid native compression provenance')
+        row = row_for(parent)
+        if (any(config.get(marker) == parent for marker in ('_branched_from', '_delegate_from', '_reset_from'))
+                or row.get('end_reason') != 'compression'):
+            return line
+        session_id = parent
+
+
+def typed_messages(connection, session_id, columns, turns, processes):
+    """Saved rows that carry the exact text about a run's files: what the chat shows, and the turn.
+
+    A row is the message of a run if it is the first one after its admission, or
+    a copy of that one. Compression keeps the time of what it copies, here and in
+    the next session. A later message with the same text has another time, so it
+    stays as it is. In a record that Hermes wrote itself only that text is left out.
+    """
+    if not turns:
+        return {}
+    base = ('SELECT id,role,content,' + ('timestamp' if 'timestamp' in columns else 'NULL AS timestamp')
+            + ' FROM messages WHERE session_id=?' + _visible(columns))
+    rows = connection.execute(base + " AND role IN ('user','assistant') AND instr(CAST(content AS BLOB),?)>0",
+                              (session_id, BLOCK_END.encode())).fetchall()
+    shown = {}
+    for turn in turns if rows else ():
+        run, anchor = turn['run'], turn['anchor']
+        first = _first_turn_row(iter(connection.execute(
+            base + ' AND id>? ORDER BY id', (anchor['canonical_session_id'], anchor['message_id']))), processes)
+        if first is not None and typed_text(first['content'], run) is None:
+            first = None
+        ended = run['updated_at'] if run['status'] in ('completed', 'failed', 'cancelled') else float('inf')
+        for row in rows:
+            typed = typed_text(row['content'], run) if row['role'] == 'user' and row['id'] not in shown else None
+            at = row['timestamp'] if isinstance(row['timestamp'], (int, float)) else None
+            if typed is not None and (first is not None and (row['id'] == first['id'] or at is not None and at == first['timestamp'])
+                                      or at is not None and run['created_at'] <= at <= ended):
+                shown[row['id']] = typed, turn
+                continue
+            text = without_block(shown[row['id']][0] if row['id'] in shown else row['content'], run)
+            if text is not None:
+                shown[row['id']] = text, None
+    return shown
+
+
 class NativeCatalog:
     def __init__(self, profiles):
         self.profiles = {name: Path(path).resolve() for name, path in profiles.items()}
@@ -412,7 +481,8 @@ class NativeCatalog:
         connection.execute('PRAGMA query_only=ON')
         return connection
 
-    def sessions(self, profile, limit=50, offset=0, q='', kind='chats', *, excluded_ids=(), first=()):
+    def sessions(self, profile, limit=50, offset=0, q='', kind='chats', *, excluded_ids=(), first=(),
+                 file_turns=None):
         """Newest first. Each group of IDs in `first` comes before the rest, on every page."""
         import json
         from contextlib import closing
@@ -421,7 +491,8 @@ class NativeCatalog:
         with closing(self._connect(profile)) as c:
             c.execute('BEGIN')
             columns = {row[1] for row in c.execute('PRAGMA table_info(sessions)')}
-            where, params, check_deadline = search_filter(c, columns, kind=kind, q=q, excluded_ids=excluded_ids)
+            where, params, check_deadline = search_filter(c, columns, kind=kind, q=q, excluded_ids=excluded_ids,
+                                                          file_turns=file_turns)
             groups = [json.dumps(list(ids)) for ids in first]
             rank = ''.join('id IN (SELECT value FROM json_each(?)) DESC,' for _ in groups)
             total = c.execute('SELECT count(*) FROM sessions ' + where, params).fetchone()[0]
@@ -446,46 +517,22 @@ class NativeCatalog:
     def conversation_roots(self, profile, session_ids):
         """Current compression identity, not an admission/history watermark.
 
-        Mirror SessionDB's turn-lease parent walk: compression-ended parents
-        only, with branch/delegate markers bound to that exact parent (copied
-        markers on a later compression child do not make it a new fork).
         One read-only snapshot is closed before admission can dispatch upstream.
         """
         from contextlib import closing
         with closing(self._connect(profile)) as c:
             c.execute('BEGIN')
-            available = {row[1] for row in c.execute('PRAGMA table_info(sessions)')}
-            fields = ','.join(name for name in ('id', 'parent_session_id', 'end_reason', 'source', 'model_config')
-                              if name in available)
-            rows, roots = {}, {}
+            return {sid: compression_line(c, sid)[-1] for sid in session_ids}
 
-            def row_for(sid):
-                if sid not in rows:
-                    row = c.execute('SELECT ' + fields + ' FROM sessions WHERE id=?', (sid,)).fetchone()
-                    rows[sid] = dict(row) if row else {}
-                return rows[sid]
-
-            for sid in session_ids:
-                current, seen = sid, set()
-                while True:
-                    if current in seen or len(seen) >= 100:
-                        raise ValueError('Ambiguous native compression lineage')
-                    seen.add(current)
-                    row = row_for(current)
-                    parent = row.get('parent_session_id')
-                    if not parent or row.get('source') == 'tool':
-                        break
-                    config = json.loads(row.get('model_config') or '{}')
-                    if not isinstance(config, dict):
-                        raise ValueError('Invalid native compression provenance')
-                    if any(config.get(marker) == parent for marker in
-                           ('_branched_from', '_delegate_from', '_reset_from')):
-                        break
-                    if row_for(parent).get('end_reason') != 'compression':
-                        break
-                    current = parent
-                roots[sid] = current
-            return roots
+    def compression_line(self, profile, session_id):
+        """As above, with every session between. An unclear line says nothing about earlier sessions."""
+        from contextlib import closing
+        with closing(self._connect(profile)) as c:
+            c.execute('BEGIN')
+            try:
+                return compression_line(c, session_id)
+            except ValueError:
+                return [session_id]
 
     def history_anchor(self, profile, session_id, canonical_session_id=None):
         """Capture an ID boundary, including hidden rows; never a text heuristic."""
@@ -562,6 +609,11 @@ class NativeCatalog:
             notices.update(new for old, new in rewrites.items() if old in notices)
             processes = compressions | notices
             reminders = reminder_projections(c, session_id, columns, snapshot, compressions, processes, rewrites)
+            file_turns = [entry for entry in ([*snapshot.get('prior', ()), snapshot] if snapshot else ())
+                          if entry['run'] and '_sent' in entry['run'] and entry['anchor']
+                          and entry['anchor']['canonical_session_id'] == session_id]
+            typed = typed_messages(c, session_id, columns,
+                                   [*file_turns, *(snapshot.get('inherited', ()) if snapshot else ())], processes)
             process_keep = (' OR id IN (' + ','.join(str(value) for value in sorted(processes)) + ')'
                                 if processes else '')
             visibility = _visible(columns)
@@ -726,6 +778,11 @@ class NativeCatalog:
                     run_id, attachment_ids = native_attachments[item['id']]
                     item['run_id'] = run_id
                     item['attachment_ids'] = attachment_ids
+                if item['id'] in typed:
+                    item['content'], turn = typed[item['id']]
+                    if turn and turn['anchor']['canonical_session_id'] != session_id:
+                        # A copy from an earlier session. Its files stay with that session.
+                        item.update(attachment_ids=list(turn['run']['attachment_ids']), session_id=turn['run']['session_id'])
                 if item['id'] in reminders:
                     item.update({key: value for key, value in reminders[item['id']].items() if key != 'run_id'})
                 compression = item['id'] in compressions
@@ -783,6 +840,9 @@ class NativeCatalog:
             if children:
                 overlay = dict(overlay, runtime_reminders=children)
         if snapshot is not None:
+            # The text about files is for matching only. It names a private path.
+            overlay, run = ({key: value for key, value in entry.items() if key != '_sent'} if entry else entry
+                            for entry in (overlay, run))
             mode = 'overlay' if overlay else ('legacy-unanchored' if run and not anchor else 'history')
             page.update(run=overlay, last_run=overlay or run, snapshot={'mode': mode, 'anchored': anchor is not None})
             # Named only when this page holds the proven answer. Equal text is not proof.

@@ -791,9 +791,15 @@ def create_app(settings=None, *, gateway_client=None):
         owners.extend(run for key in ('run','last_run')
                       if (run := result.get(key)) and run.get('attachment_ids'))
         if owners:
-            ids = [attachment_id for owner in owners for attachment_id in owner['attachment_ids']]
-            metadata = await asyncio.to_thread(
-                attachments.metadata_for_history_batch, user, sid, ids)
+            # A message that compression copied here keeps its files in the session it was sent in.
+            sources = {id(item): item['session_id'] for item in result.get('items', []) if item.get('session_id')}
+            metadata = {}
+            for source in {sid, *sources.values()}:
+                ids = [attachment_id for owner in owners if sources.get(id(owner), sid) == source
+                       for attachment_id in owner['attachment_ids']]
+                if ids:
+                    metadata.update(await asyncio.to_thread(
+                        attachments.metadata_for_history_batch, user, source, ids))
             for owner in owners:
                 owner['attachments'] = [
                     metadata.get(attachment_id, {'id': attachment_id, 'status': 'expired'})
