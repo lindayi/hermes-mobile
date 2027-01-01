@@ -38,6 +38,9 @@ async def serve(config_path):
         raise ValueError('Owner controls entrypoint cannot launch member profiles')
     settings = listener_settings(config)
     os.environ['HERMES_HOME'] = str(OWNER_HOME)
+    # The owner can answer an approval in the app. Without this, Hermes takes each run for one
+    # that nobody watches, and decides from approvals.unattended_mode instead of asking.
+    os.environ['HERMES_EXEC_ASK'] = '1'
     sys.path.insert(0, '/usr/local/lib/hermes-agent')
     from dotenv import load_dotenv
     load_dotenv(OWNER_HOME/'.env', override=False)

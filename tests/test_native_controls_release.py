@@ -192,6 +192,7 @@ def fixture(tmp_path):
                                         _PRE_ROUTING_CONTROL_HASHES, _PREVIOUS_CONTROL_HASHES)
     (paths.source / 'backend/model_controls.py').write_text(
         '_CONTROL_HASHES = ' + repr(_CONTROL_HASHES)
+        + '\n_PRE_ASK_CONTROL_HASHES = ' + repr(release.PRE_ASK_CONTROL_HASHES)
         + '\n_PRE_STATUS_CONTROL_HASHES = ' + repr(release.PRE_STATUS_CONTROL_HASHES)
         + '\n_PRE_V108_CONTROL_HASHES = ' + repr(release.PRE_V108_CONTROL_HASHES)
         + '\n_PRE_MODEL_CONTROL_HASHES = ' + repr(release.PRE_MODEL_CONTROL_HASHES)
@@ -966,6 +967,7 @@ def test_authorized_controls_delta_allowed_but_legacy_still_protected(tmp_path, 
     monkeypatch.setattr(release, 'APPROVED_CONTROL_HASHES', approved)
     (paths.source / 'backend/model_controls.py').write_text(
         '_CONTROL_HASHES = ' + repr(approved)
+        + '\n_PRE_ASK_CONTROL_HASHES = ' + repr(release.PRE_ASK_CONTROL_HASHES)
         + '\n_PRE_STATUS_CONTROL_HASHES = ' + repr(release.PRE_STATUS_CONTROL_HASHES)
         + '\n_PRE_V108_CONTROL_HASHES = ' + repr(release.PRE_V108_CONTROL_HASHES)
         + '\n_PRE_MODEL_CONTROL_HASHES = ' + repr(release.PRE_MODEL_CONTROL_HASHES)

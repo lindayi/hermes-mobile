@@ -25,6 +25,16 @@ Live public interim callback emits `message.commentary` with `{event,run_id,time
 
 No model/provider selection changes, no manually injected conversation messages, no native history/cache/role rewrites, no claim of exactly-once delivery.
 
+## Who answers an approval
+
+Hermes takes an API run for one that nobody watches, unless the process sets
+`HERMES_EXEC_ASK=1`. Without it, `approvals.unattended_mode` decides: `deny` blocks
+each risky command and `approve` runs it, and the app gets no approval request in
+either case. The owner listener therefore sets it at startup. `approvals.mode` still
+applies, so in `smart` mode a model can approve a command without a request. The
+same variable makes the native scheduling tool available in chats. Member listeners
+do not set it.
+
 ## Approval timeout recovery (issue #22)
 
 Baseline: `4767372f205b0809d980f47945ecd3ac318107f6`. Native timeout removes
