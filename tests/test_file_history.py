@@ -173,6 +173,7 @@ def test_a_copy_inside_a_compression_record_does_not_show_the_path(tmp_path, bef
     with chat_with(tmp_path) as chat:
         run, sent = chat.send()
         chat.write(('user', sent, None), ('assistant', ANSWER, None))
+        compact((None, None, None, chat.database))
         [copy] = chat.write(('user', before + sent + after, None))
         page = chat.read()
         assert no_trace(page)
@@ -180,6 +181,16 @@ def test_a_copy_inside_a_compression_record_does_not_show_the_path(tmp_path, bef
         assert [entry for entry in said(page) if entry[0] == TYPED] == [(TYPED, run['attachments'])]
         for value in HIDDEN:
             assert chat.search(value) == []
+
+
+@pytest.mark.parametrize('start', [PRIOR, LEGACY + '\n\n', RESTATED])
+def test_the_first_words_alone_do_not_make_a_message_a_record(tmp_path, start):
+    with chat_with(tmp_path) as chat:
+        run, sent = chat.send()
+        chat.write(('user', sent, None), ('assistant', ANSWER, None))
+        [typed] = chat.write(('user', start + sent, None))
+        assert next(row['content'] for row in chat.read()['items'] if row['id'] == typed) == start + sent
+        assert chat.search(HIDDEN[1]) == ['wa-1']
 
 
 def test_a_chat_that_continues_in_a_new_session_keeps_its_files(tmp_path):
@@ -278,6 +289,56 @@ def test_search_finds_what_the_chat_shows_and_nothing_else(tmp_path):
         assert no_trace(chat.client.get(BASE + '/sessions').json())
         # Without a known run of this user it is ordinary text.
         assert chat.search('Open them with your tools', id='another') == ['wa-1']
+
+
+def test_search_in_a_record_with_a_file_keeps_private_thoughts_out_and_public_notes_in(tmp_path):
+    with chat_with(tmp_path) as chat:
+        with closing(sqlite3.connect(chat.database)) as db, db:
+            db.execute('ALTER TABLE messages ADD COLUMN codex_message_items TEXT')
+        run, sent = chat.send()
+        chat.write(('user', sent, None), ('assistant', ANSWER, None))
+        compact((None, None, None, chat.database))
+        [record] = chat.write(('assistant', PRIOR + sent + '\n<think>secretneedle</think>Visible words' + DELIMITER + LEGACY, None))
+        notes = [{'type': 'message', 'phase': 'commentary', 'content': [{'type': 'output_text', 'text': 'Visible note'}]}]
+        with closing(sqlite3.connect(chat.database)) as db, db:
+            db.execute('UPDATE messages SET codex_message_items=? WHERE id=?', (json.dumps(notes), record))
+        assert chat.search('secretneedle') == []
+        assert chat.search('Visible words') == ['wa-1'] and chat.search('Visible note') == ['wa-1']
+        for value in HIDDEN:
+            assert chat.search(value) == []
+
+
+@pytest.mark.parametrize('status', ['running', 'unknown', 'completed'])
+@pytest.mark.parametrize('outside', [False, True])
+def test_a_later_message_that_quotes_the_sent_text_stays_as_written(tmp_path, status, outside):
+    with chat_with(tmp_path) as chat:
+        run, sent = chat.send()
+        start = run['created_at']
+        with closing(chat.app.state.journal.connect()) as db, db:
+            db.execute('UPDATE runs SET status=?,updated_at=? WHERE id=?', (status, start + 60, run['id']))
+        if outside:     # Another client wrote first, so the message is not the first one after its admission.
+            chat.write(('user', 'From another client', None), at=start)
+        [own] = chat.write(('user', sent, None), at=start + 1)
+        quote = sent + '\nWhat does this text mean?'
+        [later] = chat.write(('user', quote, None), at=start + 20)
+        shown = {row['id']: row['content'] for row in chat.read()['items']}
+        assert shown[later] == quote
+        assert shown.get(own, TYPED) == TYPED
+        assert chat.search('What does this text mean?') == ['wa-1'] and chat.search(HIDDEN[1]) == ['wa-1']
+
+
+def test_the_work_grows_with_the_messages_and_not_with_their_square(tmp_path, monkeypatch):
+    from backend import native_catalog
+    with chat_with(tmp_path) as chat:
+        for number in range(12):
+            _, sent = chat.send((f'{number}.txt',), key=f'run-{number}')
+            chat.write(('user', sent, None), ('assistant', ANSWER, None))
+        calls = []
+        compare = native_catalog.typed_text
+        monkeypatch.setattr(native_catalog, 'typed_text', lambda *args: calls.append(1) or compare(*args))
+        assert len(said(chat.read())) == 12 and len(calls) <= 36
+        calls.clear()
+        assert chat.search('11.txt') == ['wa-1'] and len(calls) <= 36
 
 
 def test_search_reads_no_file_turns_without_a_query_or_without_files(tmp_path, monkeypatch):

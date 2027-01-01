@@ -44,29 +44,35 @@ def _public_body(role, content, provenance, sidecar):
     return _visible(content) + '\n' + '\n'.join(item['content'] for item in public_commentary_items(sidecar))
 
 
-def _file_messages(connection, messages, turns, processes, visible, params):
-    """Messages that the chat shows without their text about files, as the chat shows them.
+def _file_messages(connection, messages, turns, visible, params, fields):
+    """Messages that the chat shows without their text about files, as search reads them.
 
-    The same projection as the history, so search finds what is on the page: the
-    typed text and the names of the files, but not the hidden text or a path.
+    The same projection as the history, then the same public body as every other
+    message: the typed text and the names of the files, but no hidden text or path.
     """
     from .attached_files import BLOCK_END
     from .native_catalog import compression_line, typed_messages
-    by_session, shown = {}, {}
+    by_session, by_chat, result = {}, {}, []
     for turn in turns:
         by_session.setdefault(turn['anchor']['canonical_session_id'], []).append(turn)
-    rows = connection.execute('SELECT id,session_id FROM messages WHERE role IN (\'user\',\'assistant\')' + visible
-                              + ' AND instr(CAST(content AS BLOB),?)>0', (*params, BLOCK_END.encode())).fetchall()
-    for session_id in {row['session_id'] for row in rows}:
+    for row in connection.execute(
+            'SELECT id,session_id,role,' + fields + " FROM messages WHERE role IN ('user','assistant')" + visible
+            + ' AND instr(CAST(content AS BLOB),?)>0', (*params, BLOCK_END.encode())):
+        by_chat.setdefault(row['session_id'], []).append(row)
+    for session_id, rows in by_chat.items():
         try:
             line = compression_line(connection, session_id)
         except ValueError:
             line = [session_id]
         owned = [turn for source in line for turn in by_session.get(source, ())]
-        if owned:
-            shown.update(typed_messages(connection, session_id, messages, owned, processes))
-    return [(row['id'], row['session_id'], '\n'.join([text, *(turn['run']['_sent']['names'] if turn else ())]))
-            for row in rows if row['id'] in shown for text, turn in [shown[row['id']]]]
+        shown = typed_messages(connection, session_id, messages, owned)
+        for row in rows:
+            if row['id'] in shown:
+                text, turn = shown[row['id']]
+                result.append((row['id'], session_id, '\n'.join([
+                    _public_body(row['role'], text, row['provenance'], row['sidecar']),
+                    *(turn['run']['_sent']['names'] if turn else ())])))
+    return result
 
 
 def search_filter(connection, columns, *, kind, q, excluded_ids=(), file_turns=None):
@@ -114,6 +120,10 @@ def search_filter(connection, columns, *, kind, q, excluded_ids=(), file_turns=N
             visible += ' AND active=1'
         if 'display_kind' in messages:
             visible += " AND COALESCE(display_kind,'')!='hidden'"
+        provenance = ' OR '.join(f"COALESCE({name},'')!=''" for name in
+                                 ('display_kind', 'display_metadata', 'platform_message_id') if name in messages) or '0'
+        sidecar = 'codex_message_items' if 'codex_message_items' in messages else 'NULL'
+        size = 'max(COALESCE(length(CAST(content AS BLOB)),0),COALESCE(length(CAST(' + sidecar + ' AS BLOB)),0))'
         # Recognize raw process rows using the history projector, BEFORE public
         # block normalization. Candidate lookup returns only session IDs and a
         # structural flag; tool arguments never enter Python or public search.
@@ -155,7 +165,9 @@ def search_filter(connection, columns, *, kind, q, excluded_ids=(), file_turns=N
             turns = file_turns() if file_turns else ()
             if turns:
                 eligible = ' AND session_id IN (SELECT id FROM sessions ' + where + ')'
-                files = _file_messages(connection, messages, turns, processes, visible + eligible, body_params)
+                fields = ('(' + provenance + ') AS provenance,CASE WHEN ' + size + '>' + str(MAX_SEARCH_FIELD_BYTES)
+                          + ' THEN catalog_search_overflow() ELSE ' + sidecar + ' END AS sidecar')
+                files = _file_messages(connection, messages, turns, visible + eligible, body_params, fields)
                 check_deadline()
                 matches = [session_id for _, session_id, text in files
                            if connection.execute("SELECT ? LIKE ? ESCAPE '\\'", (text, term)).fetchone()[0]]
@@ -163,10 +175,6 @@ def search_filter(connection, columns, *, kind, q, excluded_ids=(), file_turns=N
                 body_params = (body_params[0], json.dumps([row[0] for row in files]), *params)
         else:
             body_params = params
-        provenance = ' OR '.join(f"COALESCE({name},'')!=''" for name in
-                                 ('display_kind', 'display_metadata', 'platform_message_id') if name in messages) or '0'
-        sidecar = 'codex_message_items' if 'codex_message_items' in messages else 'NULL'
-        size = 'max(COALESCE(length(CAST(content AS BLOB)),0),COALESCE(length(CAST(' + sidecar + ' AS BLOB)),0))'
         # One body scan for the complete eligible catalogue, not one per row or
         # one per count/page. Only deduplicated IDs cross the SQLite boundary.
         query = ("SELECT DISTINCT session_id FROM messages WHERE role IN ('user','assistant')"

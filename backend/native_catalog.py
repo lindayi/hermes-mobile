@@ -7,7 +7,7 @@ from pathlib import Path
 import json
 import re
 import sqlite3
-from backend.attached_files import BLOCK_END, typed_text, without_block
+from backend.attached_files import BLOCK_END, FILE_ID, typed_text, without_block
 from backend.tool_presentation import tool_summary
 from backend.context_compression_presentation import compression_ids
 from backend.runtime_notice_presentation import runtime_notice_ids
@@ -435,38 +435,52 @@ def compression_line(connection, session_id):
         session_id = parent
 
 
-def typed_messages(connection, session_id, columns, turns, processes):
+def typed_messages(connection, session_id, columns, turns):
     """Saved rows that carry the exact text about a run's files: what the chat shows, and the turn.
 
-    A row is the message of a run if it is the first one after its admission, or
-    a copy of that one. Compression keeps the time of what it copies, here and in
-    the next session. A later message with the same text has another time, so it
-    stays as it is. In a record that Hermes wrote itself only that text is left out.
+    The text names its files by their IDs, so a row leads straight to its run. The
+    message of a run is the first one after its admission that starts with what was
+    sent. Compression keeps the time of what it copies, here and in the next session,
+    so only a row with that same time is a copy. Any later message stays as written.
+    In a record that Hermes wrote when it compressed the chat only that text is left out.
     """
     if not turns:
         return {}
-    base = ('SELECT id,role,content,' + ('timestamp' if 'timestamp' in columns else 'NULL AS timestamp')
-            + ' FROM messages WHERE session_id=?' + _visible(columns))
-    rows = connection.execute(base + " AND role IN ('user','assistant') AND instr(CAST(content AS BLOB),?)>0",
-                              (session_id, BLOCK_END.encode())).fetchall()
-    shown = {}
-    for turn in turns if rows else ():
-        run, anchor = turn['run'], turn['anchor']
-        first = _first_turn_row(iter(connection.execute(
-            base + ' AND id>? ORDER BY id', (anchor['canonical_session_id'], anchor['message_id']))), processes)
-        if first is not None and typed_text(first['content'], run) is None:
-            first = None
-        ended = run['updated_at'] if run['status'] in ('completed', 'failed', 'cancelled') else float('inf')
-        for row in rows:
-            typed = typed_text(row['content'], run) if row['role'] == 'user' and row['id'] not in shown else None
-            at = row['timestamp'] if isinstance(row['timestamp'], (int, float)) else None
-            if typed is not None and (first is not None and (row['id'] == first['id'] or at is not None and at == first['timestamp'])
-                                      or at is not None and run['created_at'] <= at <= ended):
-                shown[row['id']] = typed, turn
-                continue
-            text = without_block(shown[row['id']][0] if row['id'] in shown else row['content'], run)
+    owners = {file_id: turn for turn in turns for file_id in FILE_ID.findall(turn['run']['_sent']['block'])}
+    sessions = {session_id, *(turn['anchor']['canonical_session_id'] for turn in turns)}
+    rows = connection.execute(
+        'SELECT id,session_id,role,content,' + ('timestamp' if 'timestamp' in columns else 'NULL AS timestamp')
+        + ' FROM messages WHERE session_id IN (SELECT value FROM json_each(?))' + _visible(columns)
+        + " AND role IN ('user','assistant') AND instr(CAST(content AS BLOB),?)>0 ORDER BY id",
+        (json.dumps(sorted(sessions)), BLOCK_END.encode()))
+    first, found, records, shown = {}, [], [], {}
+    for row in rows:
+        content = row['content'] if isinstance(row['content'], str) else ''
+        named = {id(owners[key]): owners[key] for key in FILE_ID.findall(content) if key in owners}.values()
+        for turn in named:
+            text = (typed_text(content, turn['run'])
+                    if row['role'] == 'user' and row['id'] > turn['anchor']['message_id'] else None)
             if text is not None:
-                shown[row['id']] = text, None
+                own = first.setdefault(turn['run']['id'], row)
+                if row['session_id'] == session_id and (row['id'] == own['id'] or (
+                        own['timestamp'] is not None and row['timestamp'] == own['timestamp'])):
+                    found.append((row['id'], text, turn))
+        if named and row['session_id'] == session_id:
+            records.append((row['id'], content, named))
+    for message_id, text, turn in found:
+        shown.setdefault(message_id, (text, turn))
+    # Words at its start do not prove such a record. The chat must have been compressed too.
+    if len(sessions) > 1 or 'compacted' in columns and connection.execute(
+            'SELECT 1 FROM messages WHERE session_id=? AND compacted=1 LIMIT 1', (session_id,)).fetchone():
+        for message_id, content, named in records:
+            if message_id in shown:
+                continue
+            text = None
+            for turn in named:
+                less = without_block(content if text is None else text, turn['run'])
+                text = text if less is None else less
+            if text is not None:
+                shown[message_id] = text, None
     return shown
 
 
@@ -613,7 +627,7 @@ class NativeCatalog:
                           if entry['run'] and '_sent' in entry['run'] and entry['anchor']
                           and entry['anchor']['canonical_session_id'] == session_id]
             typed = typed_messages(c, session_id, columns,
-                                   [*file_turns, *(snapshot.get('inherited', ()) if snapshot else ())], processes)
+                                   [*file_turns, *(snapshot.get('inherited', ()) if snapshot else ())])
             process_keep = (' OR id IN (' + ','.join(str(value) for value in sorted(processes)) + ')'
                                 if processes else '')
             visibility = _visible(columns)

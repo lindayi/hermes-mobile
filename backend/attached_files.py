@@ -13,6 +13,7 @@ from urllib.parse import quote, unquote_to_bytes
 MAX_NAME = 200
 ENDING = re.compile(r'[a-z0-9]{1,16}')
 BLOCK_END = '[/Attached files]'
+FILE_ID = re.compile(r'/([0-9a-f]{32})\.')    # In the path of a stored file.
 PICTURE = '[screenshot]'
 OMITTED_PICTURE = '[screenshot] [photo attachment omitted after processing]'
 _JSON = '\x00json:'
