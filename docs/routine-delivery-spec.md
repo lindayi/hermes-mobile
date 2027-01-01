@@ -44,8 +44,8 @@ Always sensitive, with no broad fallback:
   credential/device revocation), `frontend/app.js` (bootstrap and service-worker
   registration), `frontend/index.html` (auth markup), `frontend/api.mjs`,
   `frontend/webauthn.mjs`, `frontend/sw.js`, `frontend/manifest.webmanifest`,
-  `frontend/markdown.mjs` (link rendering), `frontend/tool-details.mjs` (secret
-  redaction), `frontend/model-controls.mjs` (API calls, per-user storage),
+  `frontend/markdown.mjs` (link rendering), `frontend/tool-details.mjs` (tool
+  step text), `frontend/model-controls.mjs` (API calls, per-user storage),
   `frontend/background-placement.mjs` (cross-session placement) and SVG icons.
   A file joins the routine list only by a reviewed change to both classifiers
   (itself a sensitive change). `ui.mjs` stays sensitive until authentication and

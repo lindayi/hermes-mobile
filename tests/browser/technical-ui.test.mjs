@@ -47,8 +47,8 @@ for(const [name,data] of [
 for(const context of [{used_tokens:0,source:'live'},{used_tokens:42,estimated:true},{limit_tokens:1000},{used_tokens:17,limit_tokens:0}])test(`partial context stays truthful: ${JSON.stringify(context)}`,async()=>{
  const h=await setup(p=>p.endsWith('/telemetry')?{context}:undefined);try{await h.open();const strip=facts(h);assert.ok(strip && !strip.hidden);assert.doesNotMatch(strip.textContent,/unknown|Not available|%|\//i);if(context.used_tokens!=null)assert.match(strip.textContent,new RegExp(String(context.used_tokens)));else assert.match(strip.textContent,/Context capacity 1000/);if(context.estimated)assert.match(strip.textContent,/Estimated context/);if(context.source==='live')assert.match(strip.textContent,/Current context/);}finally{h.close();}
 });
-test('saved assistant tool arguments reach bounded detail instead of a bare name',async()=>{
- const h=await setup(p=>p.includes('/messages')?{items:[{role:'assistant',content:null,tool_calls:[{id:'saved',function:{name:'terminal',arguments:JSON.stringify({command:'pytest tests/test_auth.py -q'})}}]}],run:null}:undefined);
+test('a saved assistant step shows its recorded line instead of a bare name',async()=>{
+ const h=await setup(p=>p.includes('/messages')?{items:[{role:'assistant',content:null,tool_calls:[{id:'saved',summary:'terminal: pytest tests/test_auth.py -q',function:{name:'terminal',arguments:JSON.stringify({command:'pytest tests/test_auth.py -q'})}}]}],run:null}:undefined);
  try{await h.open();assert.equal(h.doc.querySelector('.tool-summary')?.textContent,'pytest tests/test_auth.py -q');assert.equal(h.doc.querySelector('.tool-activity').open,false);}finally{h.close();}
 });
 test('Expand belongs beside the textarea at its top-right and restores the same editor slot',async()=>{

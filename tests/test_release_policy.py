@@ -53,7 +53,7 @@ SENSITIVE_PATHS = [
     'frontend/login.html', 'frontend/README.md', 'frontend/vendor/lib.js', 'frontend/app.JS',
     'frontend/icons/icon.ico',
     # Authentication/credential/account monolith, bootstrap, auth markup and other audited
-    # security-relevant modules (link rendering, secret redaction, API calls, session placement).
+    # security-relevant modules (link rendering, tool step text, API calls, session placement).
     'frontend/ui.mjs', 'frontend/app.js', 'frontend/index.html', 'frontend/markdown.mjs',
     'frontend/tool-details.mjs', 'frontend/model-controls.mjs', 'frontend/background-placement.mjs',
     'frontend/icons/hermes.svg',

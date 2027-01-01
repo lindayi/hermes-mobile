@@ -1,6 +1,6 @@
 # Expanded tool detail integration contract
 
-Current contract: see `activity-detail-spec.md` and `tool-summary-presentation.md`. The worker receipt below is historical evidence, not the current size limit or test status. Both current preview layers use a 360-character bound after full-value privacy screening; named collapsed previews and recorded durations use the shared helpers.
+Current contract: see `activity-detail-spec.md` and `tool-summary-presentation.md`. The worker receipt below is historical evidence, not the current size limit or test status. The screening for secrets and command shapes that this page describes was removed on 1 January 2027. Both current preview layers use a 360-character bound; named collapsed previews and recorded durations use the shared helpers.
 
 ## Findings / release implication
 
