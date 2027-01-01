@@ -1,0 +1,97 @@
+// The wide view in real Chromium: sizes, separate scrolling, turning the iPad, and the keyboard.
+import {generatedAssets} from './generated-assets.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {createRequire} from 'node:module';
+import {withoutValidatedPresence} from './push-fixture-contract.mjs';
+
+const {chromium}=createRequire('/usr/local/lib/hermes-agent/package.json')('playwright');
+const now=Math.floor(Date.now()/1000);
+const run={id:'r',session_id:'s0',status:'running',input:'Go',created_at:now-60};
+const words='A paragraph with enough words to wrap differently when the width of the chat changes on an iPad that is turned. ';
+
+async function tablet(t,{width=1180,height=820}={}) {
+  const temporary=await mkdtemp((process.env.TMPDIR || '/tmp')+'/w-');let server,browser;
+  t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(done=>server.close(done));}await rm(temporary,{recursive:true,force:true});});
+  const assets=generatedAssets(temporary),state={calls:[],streams:0,errors:[]};
+  server=createServer(async(req,res)=>{
+    const url=new URL(req.url,'http://fixture'),path=url.pathname;
+    if(path.startsWith('/hermes/app-api/')){
+      const api=path.slice('/hermes/app-api'.length);let raw='';for await(const chunk of req)raw+=chunk;
+      if(api.endsWith('/events')){state.streams++;res.writeHead(200,{'Content-Type':'text/event-stream'});res.write(': open\n\n');return;}
+      state.calls.push({path:api,method:req.method,body:raw?JSON.parse(raw):null,csrf:req.headers['x-csrf-token']});let data={items:[]};
+      if(api==='/auth/me')data={user:{id:'owner',status:'ready'},csrf_token:'fixture'};
+      if(api==='/sessions')data={deletion_available:true,total:30,items:Array.from({length:30},(_,i)=>({id:`s${i}`,title:`Session number ${i} with a title of a real length`,updated_at:now-i*9000,run_status:i?'completed':'running'}))};
+      if(api==='/inbox')data={read_count:1,items:[{id:'n1',title:'Morning brief',body:'Body',read:true,created_at:now-90},{id:'n2',title:'Price watch',body:'Body',read:false,created_at:now-50}]};
+      if(api.endsWith('/messages'))data={items:Array.from({length:24},(_,i)=>({id:i+1,role:i%2?'assistant':'user',content:i%2?Array.from({length:4},(_,k)=>`Mark ${i}-${k}. ${words.repeat(3)}`).join('\n\n'):`Question ${i}`,timestamp:now-9000+i*60})),offset:0,total:24,run:api.includes('/s0/')?run:null,last_run:null};
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(data));return;
+    }
+    const file=path.replace(/^\/hermes\//,'') || 'index.html';if(file.includes('..')){res.writeHead(400).end();return;}
+    const type={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',webmanifest:'application/manifest+json'}[file.split('.').pop()] || 'application/octet-stream';
+    try{const body=await readFile(join(assets,file));res.writeHead(200,{'Content-Type':type}).end(body);}catch{res.writeHead(404).end();}
+  });
+  await new Promise(done=>server.listen(0,'127.0.0.1',done));
+  browser=await chromium.launch({executablePath:process.env.HERMES_BROWSER || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage'],env:{...process.env,TMPDIR:temporary}});
+  const page=await browser.newPage({viewport:{width,height},hasTouch:true,serviceWorkers:'block',reducedMotion:'reduce'});page.setDefaultTimeout(6000);page.on('pageerror',error=>state.errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);await page.locator('.session-row').first().waitFor();
+  const h={page,state,named:name=>page.getByRole('button',{name,exact:true}),rect:selector=>page.locator(selector).first().evaluate(node=>{const {left,top,right,bottom,width}=node.getBoundingClientRect();return {left,top,right,bottom,width};}),
+    top:selector=>page.locator(selector).first().evaluate(node=>node.scrollTop),scroll:(selector,value)=>page.locator(selector).first().evaluate((node,value)=>{node.scrollTop=value;},value),
+    settle:()=>page.evaluate(()=>new Promise(done=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(done)),250))),
+    async chat(i=0){await page.locator(`.session-row[data-session-id=s${i}]`).click();await page.locator('.messages:not(.saved-view)').waitFor();await page.locator('.composer .photo-input').waitFor({state:'attached'});await h.settle();},
+    // The paragraph at the top edge of the chat.
+    reading:()=>page.locator('.messages').evaluate(node=>{const top=node.getBoundingClientRect().top;return [...node.querySelectorAll('.markdown p')].find(p=>p.getBoundingClientRect().bottom>top+1).textContent.slice(0,12);}),
+    wide:()=>page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)};
+  return h;
+}
+
+for(const width of [900,1024,1280])test(`both sides fit and scroll by themselves at ${width} px`,{timeout:60000},async t=>{
+  const h=await tablet(t,{width}),{page,state,named,rect}=h;assert.equal(await page.locator('.no-chat').isVisible(),true);await h.chat();
+  for(const theme of ['light','dark']){
+    await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
+    const side=await rect('.side'),tabs=await rect('.bottom-nav'),main=await rect('#main'),box=await rect('.composer');
+    assert.equal(side.left,0);assert.equal(side.width,336);assert.deepEqual([tabs.left,tabs.right],[0,336]);assert.equal(main.left,336);assert.equal(main.right,width);assert.ok(side.bottom<=tabs.top+1);assert.equal(tabs.bottom,820);
+    assert.ok(box.left>=336 && box.right<=width && box.bottom<=820);assert.equal(await named('Back to chats').count(),0);assert.equal(await h.wide(),0);
+    for(const name of ['Sessions','Scheduled','New chat'])for(const control of await named(name).all()){const size=await control.boundingBox();assert.ok(size.width>=44 && size.height>=44,name);}
+    // The open session is marked, and its words stay readable on that color.
+    const look=await page.locator('.session-row[aria-current=true]').evaluate(row=>{
+      const light=color=>{const [r,g,b]=color.match(/[\d.]+/g).map(Number).map(v=>v/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*r+.7152*g+.0722*b;};
+      const back=getComputedStyle(row).backgroundColor,other=getComputedStyle(document.querySelector('.session-row:not([aria-current])')).backgroundColor,ratio=node=>{const a=light(getComputedStyle(node).color),b=light(back);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);};
+      return {differs:back!==other,title:ratio(row.querySelector('strong')),meta:ratio(row.querySelector('.session-meta'))};});
+    assert.equal(look.differs,true);assert.ok(look.title>=4.5 && look.meta>=4.5,JSON.stringify({theme,look}));
+  }
+  await h.scroll('.messages',300);await h.scroll('.side',400);await h.settle();assert.equal(await h.top('.messages'),300);assert.equal(await h.top('.side'),400);
+  await h.scroll('.messages',900);await h.settle();assert.equal(await h.top('.side'),400);assert.equal(await page.evaluate(()=>scrollY),0);assert.deepEqual(state.errors,[]);
+});
+
+test('Scheduled and Settings fit in the left column, and the chat does not move',{timeout:60000},async t=>{
+  const h=await tablet(t),{page,state,named}=h;await h.chat();await h.scroll('.messages',500);await h.settle();
+  await named('Scheduled').click();await page.locator('.inbox-heading').waitFor();
+  const inside=async(selector,least)=>{const controls=await page.locator(selector).evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>{const {left,right,top,bottom}=node.getBoundingClientRect();return {name:node.textContent,left,right,top,bottom};}));assert.ok(controls.length>=least);for(const {name,left,right} of controls)assert.ok(left>=0 && right<=336-8,`${name}: ${left}-${right}`);return controls;};
+  const bar=await inside('.inbox-heading button',3);for(const [i,a] of bar.entries())for(const b of bar.slice(i+1))assert.ok(a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top,`${a.name} covers ${b.name}`);
+  await named('Sessions').click();await named('Settings').click();await page.getByRole('heading',{name:'Settings'}).waitFor();await inside('.side button,.side select',3);
+  assert.equal(await page.locator('.side').evaluate(node=>node.scrollWidth-node.clientWidth),0);assert.equal(await h.top('.messages'),500);assert.equal(state.streams,1);assert.deepEqual(state.errors,[]);
+});
+
+for(const [from,to] of [[[1180,820],[820,1180]],[[820,1180],[1180,820]]])test(`turning the iPad from ${from[0]} to ${to[0]} px keeps the paragraph, the draft and the run`,{timeout:60000},async t=>{
+  const h=await tablet(t,{width:from[0],height:from[1]}),{page,state}=h;await h.chat();await page.getByRole('textbox',{name:'Message Hermes'}).fill('Keep me');
+  await page.locator('.messages').evaluate(node=>{const p=[...node.querySelectorAll('.markdown p')].find(p=>p.textContent.startsWith('Mark 11-2'));node.scrollTop+=p.getBoundingClientRect().top-node.getBoundingClientRect().top+p.getBoundingClientRect().height*.4;});await h.settle();
+  const before=await h.reading();assert.match(before,/^Mark 11-2/);
+  for(const [width,height] of [to,from,to]){
+    await page.setViewportSize({width,height});await h.settle();assert.equal(await h.reading(),before,`at ${width} px`);
+    assert.equal(await page.locator('.side').count(),width>=900?1:0);assert.equal(await page.locator('.composer textarea').inputValue(),'Keep me');assert.equal(await h.wide(),0);
+  }
+  await page.locator('.messages').evaluate(node=>{node.scrollTop=node.scrollHeight;});await h.settle();await page.setViewportSize({width:from[0],height:from[1]});await h.settle();
+  assert.ok(await page.locator('.messages').evaluate(node=>node.scrollHeight-node.clientHeight-node.scrollTop)<2,'a reader at the end stays there');
+  assert.equal(state.streams,1);assert.deepEqual(withoutValidatedPresence(state.calls).filter(call=>!['GET','PUT'].includes(call.method)),[]);assert.deepEqual(state.errors,[]);
+});
+
+test('with the keyboard open the message box stays visible and the list keeps its place',{timeout:60000},async t=>{
+  const h=await tablet(t),{page,state,rect}=h;await h.chat();await h.scroll('.side',300);await h.settle();
+  await page.getByRole('textbox',{name:'Message Hermes'}).click();await page.setViewportSize({width:1180,height:410});await h.settle();
+  assert.equal(await page.locator('#app').getAttribute('data-keyboard'),'open');const box=await rect('.composer'),head=await rect('.conversation-head'),messages=await rect('.messages');
+  assert.ok(box.bottom<=410 && box.top>=messages.bottom-1);assert.ok(head.top>=0);assert.ok(messages.bottom-messages.top>=80);assert.equal(await h.top('.side'),300);assert.equal(await h.wide(),0);
+  await page.setViewportSize({width:1180,height:820});await h.settle();assert.equal(await h.top('.side'),300);assert.deepEqual(state.errors,[]);
+});

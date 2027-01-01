@@ -41,15 +41,15 @@ test('compact chat header preserves space, title editing, draft and connection s
   await mkdir(artifactURL(),{recursive:true});
   for(const theme of ['light','dark'])for(const viewport of [{width:320,height:568},{width:390,height:844},{width:844,height:390},{width:1280,height:900}]){
    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-   await page.setViewportSize(viewport);const box=await header.boundingBox(),b=await back.boundingBox(),e=await edit.boundingBox(),main=await page.locator('#main').boundingBox();
+   await page.setViewportSize(viewport);const wide=viewport.width>=900,box=await header.boundingBox(),b=wide?null:await back.boundingBox(),e=await edit.boundingBox(),main=await page.locator('#main').boundingBox();
    assert.ok(box.height<=60,`single compact header at ${viewport.width}: ${box.height}`);
    assert.ok(box.y>=0 && box.y<=4,`header is at top, not an implicit grid row: ${box.y}`);
    assert.ok(Math.abs(box.x-main.x)<1 && Math.abs(box.width-main.width)<1,`edge-to-edge header at ${viewport.width}: ${JSON.stringify({box,main})}`);
    if(viewport.width<760)assert.equal(box.width,viewport.width,'mobile header reaches viewport edges');
    const paint=await header.evaluate(el=>({background:getComputedStyle(el).backgroundColor,border:getComputedStyle(el).borderBottomWidth}));assert.notEqual(paint.background,'rgba(0, 0, 0, 0)');assert.equal(paint.border,'1px');
-   assert.ok(b.x>=box.x+8 && e.x+e.width<=box.x+box.width-8,'header controls keep inner padding');
-   assert.ok(b.width>=44&&b.height>=44&&e.width>=44&&e.height>=44,'touchable back/edit');
-   assert.ok(b.x<e.x,'back stays left of edit');
+   if(wide)assert.equal(await back.count(),0,'the list is beside the chat, so there is no Back');
+   else{assert.ok(b.x>=box.x+8,'header controls keep inner padding');assert.ok(b.width>=44&&b.height>=44,'touchable back');assert.ok(b.x<e.x,'back stays left of edit');}
+   assert.ok(e.x+e.width<=box.x+box.width-8,'header controls keep inner padding');assert.ok(e.width>=44&&e.height>=44,'touchable edit');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow');
    const messages=await page.locator('.messages').boundingBox();assert.ok(messages.y>=box.y+box.height-1 && messages.y<=box.y+box.height+12,'messages start directly below header');
    const send=await page.getByRole('button',{name:'Send message'}).boundingBox();assert.ok(send.y>=messages.y+messages.height-1 && send.y+send.height<=viewport.height,'composer stays below messages and inside viewport');

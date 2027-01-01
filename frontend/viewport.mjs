@@ -6,6 +6,22 @@ export function observeViewport(root) {
  const previous=properties.map(name=>[name,root.style.getPropertyValue(name),root.style.getPropertyPriority(name)]);
  const attributes=['data-viewport','data-keyboard'].map(name=>[name,root.getAttribute(name)]);
  let frame=0,baseline=win.innerHeight,width=win.innerWidth,active=false,disposed=false,reading;
+ // The text at the top edge, as a part of its own height, so new line breaks keep it there.
+ function markReading(messages){
+  const top=messages.getBoundingClientRect().top;let nodes=messages.children,mark=null;
+  for(let depth=0;depth<6 && nodes.length;depth++){
+   const node=[...nodes].find(node=>{const box=node.getBoundingClientRect();return box.height && box.bottom>top+1;});
+   if(!node)break;
+   const box=node.getBoundingClientRect();mark={node,part:(top-box.top)/box.height,gap:top-box.top};
+   if(box.top>=top)break;
+   nodes=node.children;
+  }
+  return mark;
+ }
+ function toMark(messages,{node,part,gap}){
+  const box=node.getBoundingClientRect();
+  messages.scrollTop+=box.top+(gap>0?part*box.height:gap)-messages.getBoundingClientRect().top;
+ }
  function rememberReading(event){
   const node=event.target;
   if(!node.matches?.('.messages'))return;
@@ -13,7 +29,7 @@ export function observeViewport(root) {
   // Keep the pre-reflow intent until update applies the new viewport rectangle.
   // Height-only changes must still accept a newer intentional reader scroll.
   if(reading?.node===node && reading.width!==node.clientWidth)return;
-  reading={node,width:node.clientWidth,height:node.clientHeight,follow:node.scrollHeight-node.clientHeight-node.scrollTop<100};
+  reading={node,width:node.clientWidth,height:node.clientHeight,follow:node.scrollHeight-node.clientHeight-node.scrollTop<100,mark:markReading(node)};
  }
  function update() {
   frame=0;
@@ -47,9 +63,12 @@ export function observeViewport(root) {
   if(messages){
    // Focus can schedule an update between pointerdown and pointerup. Reconcile
    // reading position only for real geometry changes, not a focus-only frame.
-   if(heightChanged || topChanged || reading?.node!==messages || reading.width!==messages.clientWidth || reading.height!==messages.clientHeight)
-    messages.scrollTop=follow?messages.scrollHeight:scrollTop;
-   reading={node:messages,width:messages.clientWidth,height:messages.clientHeight,follow};
+   const turned=reading?.node===messages && reading.width!==messages.clientWidth && messages.contains(reading.mark?.node);
+   if(heightChanged || topChanged || reading?.node!==messages || reading.width!==messages.clientWidth || reading.height!==messages.clientHeight){
+    if(turned && !follow)toMark(messages,reading.mark);
+    else messages.scrollTop=follow?messages.scrollHeight:scrollTop;
+   }
+   reading={node:messages,width:messages.clientWidth,height:messages.clientHeight,follow,mark:markReading(messages)};
   }
   // Only the bounded app scroller may move; never scrollIntoView/the document.
   // Do not pull a user who scrolled up to safety notices back to the composer.

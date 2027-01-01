@@ -256,7 +256,7 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
     await cappedBody(card,card.locator(body),page,`${viewport.width}x${viewport.height} ${label}`);
     if(label!=='tools')assert.match(await card.locator(body).textContent(),new RegExp(`END ${label}`),'report tail is preserved verbatim');
    }
-   await page.getByRole('button',{name:'Back to chats'}).click();
+   if(viewport.width<900)await page.getByRole('button',{name:'Back to chats'}).click();
    await page.getByRole('button',{name:'Scheduled',exact:true}).click();
    const toolbar=await page.locator('.inbox-heading button').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}));
    const heading=await page.locator('.inbox-heading h2').boundingBox();

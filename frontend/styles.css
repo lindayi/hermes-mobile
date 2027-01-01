@@ -362,6 +362,7 @@ button{font-size:var(--m)}
 @media(min-width:900px){
 .app-shell[data-wide],[data-viewport=managed] .app-shell[data-wide]:has(>.conversation){grid-template-columns:336px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"notice notice" "side content" "nav content";overflow:hidden}
 .side{grid-area:side;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:calc(20px + env(safe-area-inset-top)) 16px 28px max(16px,env(safe-area-inset-left));border-right:1px solid var(--border)}
+.side .inbox-heading{flex-wrap:wrap}.side .inbox-heading>.actions{gap:4px}.side .inbox-heading button:not(.icon-button){padding-inline:4px;font-size:var(--s)}
 .side .settings-grid{grid-template-columns:minmax(0,1fr)}.side .page-heading{margin-bottom:20px}
 .app-shell[data-wide]>.bottom-nav{flex-direction:row;align-items:center;gap:4px;padding:8px 12px calc(8px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));border-top:1px solid var(--border);border-right:1px solid var(--border);background:var(--bg)}
 .app-shell[data-wide] .nav-item{min-height:44px;padding:0 14px}.app-shell[data-wide] .nav-new{order:0;margin:0 0 0 auto;padding:0 12px}.app-shell[data-wide] .nav-new span{display:none}
