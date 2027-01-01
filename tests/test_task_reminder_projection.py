@@ -49,6 +49,19 @@ def test_one_proven_human_and_folded_runtime_child_preserve_raw_database(tmp_pat
     assert catalog.messages('default', 's', snapshot=state, limit=1, offset=2)['items'] == [human]
 
 
+@pytest.mark.parametrize('role,at,folded', [('tool', 11, True), ('assistant', 11, True), ('tool', 21, False), ('user', 11, False)])
+def test_old_rows_saved_again_after_the_admission_do_not_hide_the_human(tmp_path, role, at, folded):
+    catalog, path, state = fixture(tmp_path)
+    with sqlite3.connect(path) as c:
+        for old, new in ((4, 6), (3, 5)):
+            c.execute('UPDATE messages SET id=? WHERE id=?', (new, old))
+        c.execute('INSERT INTO messages(id,role,content,timestamp) VALUES(3,?,?,?)', (role, 'Saved again', at))
+    page = catalog.messages('default', 's', snapshot=state)
+    human = next(row for row in page['items'] if row['id'] == 5)
+    assert ('runtime_reminders' in human, human['content'] == INPUT, page['run'] is None) == (folded, folded, folded)
+    assert 'Saved again' in [row['content'] for row in page['items']]
+
+
 @pytest.mark.parametrize('suffix', ['', TASK.split('\n')[0], SUFFIX + '\nDo the real next request',
     SUFFIX + '\n', '```\n' + SUFFIX + '\n```', SUFFIX.replace('(in_progress)', '(pending)'),
     SUFFIX.replace("skill_view(name='test-driven-development')", "skill_view(name='x'); evil()"),

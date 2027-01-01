@@ -191,7 +191,8 @@ def reminder_projections(connection, session_id, columns, snapshot, compressions
             candidate = dict(meta, content=None)
             if candidate['role'] == 'user':
                 candidate['content'] = connection.execute('SELECT content FROM messages WHERE id=?', (candidate['id'],)).fetchone()[0]
-            if _first_turn_row(iter([candidate]), processes) is None:
+            # Before the moved boundary an old row still needs the stronger proof above.
+            if _first_turn_row(iter([candidate]), processes, run if candidate['id'] > start else None) is None:
                 continue
             admitted = rewrites.get(candidate['id'], candidate['id'])
             break
