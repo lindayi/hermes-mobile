@@ -24,7 +24,7 @@ async function realServer() {
   await next();return {ask,async stop(){await turn;child.stdin.end();assert.equal(await closed,0,errors);}};
 }
 
-async function open(t,{width=390,theme='light'}={}) {
+async function open(t,{width=390,theme='light',home=false}={}) {
   const {ask,stop}=await realServer(),policy=(await readFile(root+'backend/app.py','utf8')).match(/^CSP="([^"]+)"$/m)[1];
   const server=createServer(async(req,res)=>{
     const url=new URL(req.url,'http://fixture');
@@ -46,6 +46,11 @@ async function open(t,{width=390,theme='light'}={}) {
   // The page goes first: it still asks while it is open.
   t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await stop();});
   const context=await browser.newContext({viewport:{width,height:844},serviceWorkers:'block'}),page=await context.newPage();page.setDefaultTimeout(8000);
+  if(home)await page.addInitScript(()=>{
+    window.shared=[];
+    const share=async({files})=>{window.shared.push({name:files[0].name,text:await files[0].text(),tap:navigator.userActivation.isActive});};
+    for(const [name,value] of Object.entries({standalone:true,maxTouchPoints:5,canShare:()=>true,share}))Object.defineProperty(navigator,name,{configurable:true,value});
+  });
   const errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('console',line=>{if(/Content Security|violates/.test(line.text()))errors.push(line.text());});
   t.after(()=>assert.deepEqual(errors,[]));
   await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
@@ -129,4 +134,21 @@ test('a picture that only this browser can read becomes a photo, and one that it
   await send('Look');
   assert.equal(await page.locator('.message-photos img').evaluate(async image=>{await image.decode();return image.naturalWidth;}),2,'the server took the JPEG');
   const {content}=await ask({save:0});assert.match(content,/1\. "IMG_2\.HEIC" \(13 bytes\): .*\.heic\n/);assert.doesNotMatch(content,/IMG_1/);
+});
+
+// The page acts as an iPhone app on the Home Screen. Only a real iPhone can show the real share sheet.
+for(const [width,theme] of [[320,'light'],[390,'dark'],[1180,'light']])test(`Home Screen app: a tap shares the file and the app stays: ${width} ${theme}`,{timeout:60000},async t=>{
+  const {page,pick,send}=await open(t,{width,theme,home:true}),pdf='%PDF-1.7 synthetic';
+  await pick([[LONG,pdf],['a.html','<b>x</b>','text/html']]);await send('Two files');
+  const chips=page.getByRole('button',{name:/^Open /});assert.equal(await chips.count(),2);assert.equal(await page.locator('.message-files a').count(),0);
+  const seen=await page.evaluate(()=>[...document.querySelectorAll('.message-files .file-chip')].map(chip=>{
+    const box=chip.getBoundingClientRect(),end=chip.querySelector('.file-name').lastChild.getBoundingClientRect(),name=getComputedStyle(chip.querySelector('.file-name'));
+    return {inside:box.left>=0 && box.right<=innerWidth && end.right<=box.right,height:box.height,weight:name.fontWeight,align:name.textAlign};}));
+  for(const chip of seen){assert.ok(chip.inside && chip.height>=44,JSON.stringify(chip));assert.equal(chip.weight,'400');assert.equal(chip.align,'left');}
+  const address=page.url();let downloads=0;page.on('download',()=>downloads++);
+  await chips.first().click();await page.waitForFunction(()=>window.shared.length===1);
+  await chips.last().focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>window.shared.length===2);
+  assert.deepEqual(await page.evaluate(()=>window.shared),[{name:LONG,text:pdf,tap:true},{name:'a.html',text:'<b>x</b>',tap:true}]);
+  assert.equal(page.url(),address);assert.equal(downloads,0);assert.equal(await page.locator('.notice').isHidden(),true);
+  if(process.env.HERMES_TEST_ARTIFACT_DIR)await page.screenshot({path:`${process.env.HERMES_TEST_ARTIFACT_DIR}/home-${width}-${theme}.png`});
 });

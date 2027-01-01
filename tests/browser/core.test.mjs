@@ -19,6 +19,16 @@ test('API client uses app base, same-origin cookies, and server-issued CSRF for 
   assert.deepEqual(JSON.parse(calls[1].options.body), {title:'A'});
 });
 
+test('API returns the bytes of a file, and its errors stay readable', async () => {
+  const {createAPI} = await load(), bytes = new Uint8Array([0, 255, 37, 80]);
+  const api = createAPI(async url => url.endsWith('/gone') ? new Response(JSON.stringify({detail:'This file has expired.'}), {status:410}) : new Response(bytes));
+  assert.deepEqual(new Uint8Array(await (await api.request('/file', {blob:true})).arrayBuffer()), bytes);
+  await assert.rejects(api.request('/gone', {blob:true}), error => error.status === 410 && /has expired/.test(error.message));
+  const cut = name => createAPI(async () => ({ok:true, status:200, async blob() {throw Object.assign(new Error('cut'), {name});}})).request('/file', {blob:true});
+  await assert.rejects(cut('TypeError'), /connection was lost/);
+  await assert.rejects(cut('AbortError'), {name:'AbortError'});
+});
+
 test('API rejects HTTP and transport errors honestly and refuses foreign paths', async () => {
   const {createAPI} = await load();
   const api = createAPI(async () => new Response(JSON.stringify({detail:'Native coordination unavailable'}), {status:503}));

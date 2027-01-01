@@ -12,10 +12,15 @@ const problem=(status,code='')=>Object.assign(new Error('Synthetic refusal'),{st
 const MIB=1024*1024;
 const idOf=number=>String(number).padStart(32,'0');
 
-async function open({history=[],run=null,steering=false,post=body=>({id:'r1',session_id:'s1',input:body.input,idempotency_key:body.idempotency_key,status:'completed',created_at:100}),upload,storage={}}={}) {
+async function open({history=[],run=null,steering=false,post=body=>({id:'r1',session_id:'s1',input:body.input,idempotency_key:body.idempotency_key,status:'completed',created_at:100}),upload,storage={},home=null,bytes}={}) {
   const dom=new JSDOM('<div id="app"></div>',{url:'https://fixture.test/hermes/',pretendToBeVisual:true}),win=dom.window,doc=win.document;
   const s={uploads:[],posts:[],deletes:[],queued:[],steered:[],stored:new Map(),history,urls:new Set()};
   win.EventSource=class {addEventListener(){}close(){}};
+  if(home){
+    s.shared=[];s.reads=[];
+    for(const [name,value] of Object.entries({standalone:true,maxTouchPoints:5,canShare:data=>data.files.length===1,share:async data=>{s.shared.push(data.files[0]);await home.share?.(s.shared.length);},...home.navigator}))
+      Object.defineProperty(win.navigator,name,{configurable:true,value});
+  }
   win.URL.createObjectURL=file=>{const url=`blob:${file.name}#${s.urls.size}`;s.urls.add(url);return url;};win.URL.revokeObjectURL=url=>s.urls.delete(url);
   for(const [key,value] of Object.entries(storage))win.sessionStorage.setItem(key,value);
   // The same key is the same upload, as on the real server.
@@ -26,6 +31,7 @@ async function open({history=[],run=null,steering=false,post=body=>({id:'r1',ses
   };
   const app=await mountApp(doc,{clear(){},async request(path,options={}){
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
+    if(options.blob){s.reads.push({path,signal:options.signal});return bytes?bytes(s.reads.length,options.signal):new win.Blob(['%PDF synthetic']);}
     if(path.startsWith('/sessions?'))return {items:[{id:'s1',title:'Chat one'}],total:1};
     if(path.includes('/messages'))return {items:s.history,run};
     if(path.endsWith('/controls'))return {steering,attempts:[]};
@@ -214,6 +220,68 @@ using('a saved message shows its files as downloads, and an expired one by name'
   const [bad,unnamed]=second.querySelectorAll('.file-chip');
   assert.equal(bad.hasAttribute('href'),false);assert.equal(unnamed.getAttribute('aria-label'),'Download File, 2 bytes');
 });
+
+// An iPhone app on the Home Screen has one window. A link to a file replaces it, with no way back.
+const two=[saved([{id:idOf(7),kind:'file',name:'report.pdf',size:14,status:'bound'},{id:idOf(8),kind:'file',name:'notes.txt',size:3,status:'bound'}])];
+const noticed=h=>{const node=h.doc.querySelector('.notice');return node.hidden?'':node.textContent;};
+const named=(name,message='')=>Object.assign(new Error(message || name),{name});
+const atHome=(name,options,run)=>using(`Home Screen app: ${name}`,{history:two,home:{},...options},run);
+
+atHome('a tap gives the file to the share sheet and never follows a link',{},async h=>{
+  assert.equal(h.doc.querySelectorAll('.message-files a,.message-files [href]').length,0,'a long press finds no link either');
+  const chip=h.click('Open report.pdf, 14 bytes');assert.equal(chip.tagName,'BUTTON');
+  assert.match(noticed(h),/Getting report\.pdf/);await settle();
+  assert.deepEqual(h.s.reads.map(item=>item.path),[`/sessions/s1/files/${idOf(7)}`]);
+  assert.deepEqual(h.s.shared.map(file=>[file.name,file.size]),[['report.pdf',14]]);
+  assert.equal(noticed(h),'');
+});
+atHome('closing the share sheet is not an error, and the file opens again',{home:{share(){throw named('AbortError');}}},async h=>{
+  h.click('Open report.pdf, 14 bytes');await settle();assert.equal(noticed(h),'');
+  h.click('Open report.pdf, 14 bytes');await settle();assert.equal(h.s.shared.length,2);
+});
+atHome('a file that took too long asks for a second tap and is not read again',{home:{share(count){if(count===1)throw named('NotAllowedError');}}},async h=>{
+  h.click('Open report.pdf, 14 bytes');await settle();
+  assert.match(noticed(h),/report\.pdf is ready\. Tap it again/);assert.doesNotMatch(noticed(h),/[Pp]asskey/);
+  h.click('Open report.pdf, 14 bytes');assert.equal(h.s.shared.length,2,'at once, while the tap still counts');await settle();
+  assert.equal(h.s.reads.length,1);assert.equal(noticed(h),'');
+});
+let held;
+atHome('a second tap while it loads reads nothing twice, and another file takes over',{bytes:(count,signal)=>count===1?new Promise((resolve,reject)=>{held=resolve;signal.addEventListener('abort',()=>reject(named('AbortError')));}):'x'},async h=>{
+  h.click('Open report.pdf, 14 bytes');h.click('Open report.pdf, 14 bytes');await tick();assert.equal(h.s.reads.length,1);
+  h.click('Open notes.txt, 3 bytes');await settle();
+  assert.equal(h.s.reads[0].signal.aborted,true);assert.deepEqual(h.s.shared.map(file=>file.name),['notes.txt']);assert.equal(noticed(h),'');
+});
+atHome('leaving the chat stops it, and no sheet opens later',{bytes:()=>new Promise(resolve=>{held=resolve;})},async h=>{
+  h.click('Open report.pdf, 14 bytes');await tick();await h.leave();
+  assert.equal(h.s.reads[0].signal.aborted,true);assert.equal(noticed(h),'');
+  held('late');await settle();assert.equal(h.s.shared.length,0);assert.equal(noticed(h),'');
+});
+for(const [what,options,words] of [
+  ['an expired file',{bytes(){throw problem(404);}},/Synthetic refusal/],
+  ['a lost connection',{bytes(){throw Object.assign(new Error('Cannot connect to Hermes.'),{status:0});}},/Cannot connect/],
+  ['a failed share',{home:{share(){throw named('DataError');}}},/report\.pdf could not be opened/],
+  ['a device that shares no files',{home:{navigator:{canShare:()=>false}}},/cannot open files from this app.*Safari/],
+  ['an old device without sharing',{home:{navigator:{canShare:undefined,share:undefined}}},/cannot open files from this app.*Safari/],
+])atHome(`${what} gets a plain message`,options,async h=>{
+  h.click('Open report.pdf, 14 bytes');await settle();
+  assert.match(noticed(h),words);assert.equal(h.doc.querySelector('.notice').classList.contains('error'),true);assert.ok(h.box(),'the chat stays open');
+});
+atHome('an ended session asks for a sign-in',{bytes(){throw problem(401);}},async h=>{
+  h.click('Open report.pdf, 14 bytes');await settle();assert.match(noticed(h),/session expired/);assert.equal(h.box(),null);
+});
+test('Home Screen app: a chat shown from memory keeps its files in place, but they wait for the fresh view',async()=>{
+  const {createChatMemory}=await import('../../frontend/chat-memory.mjs');
+  const h=await open({history:two,home:{}});
+  try{
+    const memory=createChatMemory(h.doc);memory.keep('u','s1',h.doc.querySelector('.messages'));
+    const chips=[...memory.view('u','s1').querySelectorAll('button.file-chip')];
+    assert.equal(chips.length,2);assert.ok(chips.every(chip=>chip.disabled));
+  }finally{h.end();}
+});
+for(const [what,navigator] of [['a browser tab on a phone',{standalone:false}],['an installed app on a computer',{maxTouchPoints:0}]])
+  using(`${what} keeps the normal download`,{history:two,home:{navigator}},async h=>{
+    assert.equal(h.doc.querySelectorAll('.message-files a[download]').length,2);assert.equal(h.doc.querySelectorAll('.message-files button').length,0);
+  });
 
 using('Activity does not show the path of a file that the agent opens',{history:[
   {id:1,role:'user',content:'Read it',timestamp:1},
