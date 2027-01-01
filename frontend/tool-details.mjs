@@ -10,10 +10,10 @@ export function toolDuration(data={}) {
   const seconds=data?.duration;
   return typeof seconds==='number' && Number.isFinite(seconds) && seconds>=0?`${Number(seconds.toFixed(3))}s`:'';
 }
-// The public text of a result, not its other fields.
-function output(value) {
-  if(typeof value==='string' && /^\s*[[{]/.test(value))try{value=JSON.parse(value);}catch{return line(value);}
-  if(value && typeof value==='object')return ['output','content','text','message'].map(key=>line(value[key])).find(Boolean) || '';
+// The public text of a result, not its other fields. Broken JSON can hold those fields, so it is left out.
+function output(value,depth=0) {
+  if(typeof value==='string' && /^\s*([{]|\[\s*[{"])/.test(value))try{value=JSON.parse(value);}catch{return '';}
+  if(value && typeof value==='object')return depth<4?['output','content','text','message'].map(key=>output(value[key],depth+1)).find(Boolean) || '':'';
   return line(value);
 }
 export function toolDetail(data={}) {

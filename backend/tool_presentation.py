@@ -3,7 +3,7 @@ import json
 import re
 
 # The arguments that say what a step did. Bodies, such as file content or typed text, are not here.
-_MAIN = {'terminal': ('command',), 'execute_code': ('code',), 'browser_exec': ('code',),
+_MAIN = {'terminal': ('command',), 'execute_code': ('code',), 'browser_exec': ('code',), 'browser_console': ('expression',),
          'search_files': ('pattern', 'path'), 'web_extract': ('urls',), 'vision_analyze': ('question',),
          'skill_view': ('name', 'file_path'), 'skill_manage': ('action', 'name', 'file_path'),
          'browser_click': ('ref',), 'browser_type': ('ref',), 'browser_press': ('key',), 'browser_scroll': ('direction',),
@@ -24,8 +24,9 @@ def _details(name, args, depth):
         for child in children[:4]:
             call = child.get('function') if isinstance(child, dict) and isinstance(child.get('function'), dict) else child
             if isinstance(call, dict):
-                yield tool_summary(call.get('name') or call.get('recipient_name'),
-                                   call.get('arguments', call.get('parameters', call.get('args'))), depth=depth + 1)
+                # A long step must leave room for the ones after it.
+                yield _line(tool_summary(call.get('name') or call.get('recipient_name'),
+                                         call.get('arguments', call.get('parameters', call.get('args'))), depth=depth + 1), 320 // len(children[:4]))
     if name == 'delegate_task' and isinstance(args.get('tasks'), list):
         for task in args['tasks'][:4]:
             yield _line(task.get('goal'), 96) if isinstance(task, dict) else ''

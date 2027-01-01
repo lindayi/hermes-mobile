@@ -22,6 +22,7 @@ JOINED = 'cd ~/app && git status; echo "token=$TOKEN" | tee out.txt'
     ('delegate_task', {'tasks': [{'goal': 'Inspect UI'}, {'goal': 'Run tests'}]}, 'delegate_task: Inspect UI \u00b7 Run tests'),
     ('tool_call', {'calls': [{'name': 'session_search', 'arguments': {'query': 'wedding'}}]}, 'tool_call: session_search: wedding'),
     ('multi_tool_use.parallel', {'tool_uses': [{'recipient_name': 'functions.terminal', 'parameters': {'command': 'ls | wc -l'}}]}, 'multi_tool_use.parallel: functions.terminal: ls | wc -l'),
+    ('browser_console', {'expression': 'document.title'}, 'browser_console: document.title'),
     ('terminal', {'command': '  '}, 'terminal'), ('terminal', {'command': 7}, 'terminal'), ('unknown_tool', {'other': 'x'}, 'unknown_tool'),
     ('read_file', '{bad', 'read_file'), ('terminal', None, 'terminal'), ('bad name\nX', {}, 'tool'), (None, {}, 'tool'),
 ])
@@ -39,6 +40,14 @@ def test_a_live_step_is_the_short_form_from_hermes(name, preview, expected):
     from backend.tool_presentation import normalize_tool_event
     data = normalize_tool_event({'event': 'tool.started', 'tool': name, 'preview': preview, 'args': {'command': 'RAW'}})
     assert data['summary'] == expected and 'RAW' not in str(data)
+
+
+def test_a_long_step_in_a_wrapper_leaves_room_for_the_others():
+    from backend.tool_presentation import tool_summary
+    calls = [{'name': 'terminal', 'arguments': {'command': 'echo word ' * 90}}, {'name': 'web_search', 'arguments': {'query': 'weather'}},
+             {'name': 'read_file', 'arguments': {'path': 'docs/' + 'a' * 300}}, {'name': 'patch', 'arguments': {'path': 'last.css'}}]
+    line = tool_summary('tool_call', {'calls': calls})
+    assert len(line) <= 360 and 'web_search: weather' in line and line.endswith('patch: last.css')
 
 
 def test_long_lines_are_cut_not_dropped():
