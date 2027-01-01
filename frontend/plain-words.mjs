@@ -107,6 +107,26 @@ export function timeLeft(expires,now=Date.now()) {
   return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')} left`;
 }
 
+// One step as a verb and what it was done to: finished, running, and both without a detail.
+const ACTIONS=new Map(Object.entries({
+  terminal:['Ran','Running','a command'],execute_code:['Ran','Running','a script'],browser_exec:['Ran','Running','a browser script'],
+  read_file:['Read','Reading','a file'],patch:['Edited','Editing','a file'],write_file:['Wrote','Writing','a file'],
+  search_files:['Searched files for','Searching files for','','Searched files','Searching files'],
+  web_search:['Searched the web for','Searching the web for','','Searched the web','Searching the web'],
+  session_search:['Searched sessions for','Searching sessions for','','Searched sessions','Searching sessions'],
+  web_extract:['Read','Reading','a web page'],browser_navigate:['Opened','Opening','a web page'],
+  vision_analyze:['Looked at an image:','Looking at an image:','','Looked at an image','Looking at an image'],
+  skill_view:['Read the skill','Reading the skill','','Read a skill','Reading a skill'],
+  delegate_task:['Asked a subagent:','Asking a subagent:','','Asked a subagent','Asking a subagent'],
+}));
+const OUTCOMES={failed:'did not work',mixed:'did not fully work',cancelled:'stopped',unknown:'result not known'};
+export function stepWords({name,detail,status}) {
+  const words=ACTIONS.get(name),now=status==='running'?1:0,what=typeof detail==='string'?detail.trim():'';
+  const note=Object.hasOwn(OUTCOMES,status)?OUTCOMES[status]:'';
+  if(!words)return {verb:String(name ?? 'tool'),what,note};
+  return what?{verb:words[now],what,note}:{verb:words[3+now] || `${words[now]} ${words[2]}`,what:'',note};
+}
+
 // What the finished steps were. A count of calls, never a claim about different files.
 const KINDS=[
   [/^terminal$/,'Ran 1 command',n=>`Ran ${n} commands`],
