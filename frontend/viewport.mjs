@@ -5,7 +5,52 @@ export function observeViewport(root) {
  const properties=['--app-viewport-height','--app-viewport-top'];
  const previous=properties.map(name=>[name,root.style.getPropertyValue(name),root.style.getPropertyPriority(name)]);
  const attributes=['data-viewport','data-keyboard'].map(name=>[name,root.getAttribute(name)]);
- let frame=0,baseline=win.innerHeight,width=win.innerWidth,active=false,disposed=false,reading;
+ let frame=0,baseline=win.innerHeight,width=win.innerWidth,active=false,disposed=false,reading,pause=0;
+ // The words at the top edge. Line breaks and an answer that grows do not change them.
+ // Headings that float over the text are not what is being read.
+ const floating='.turn-fold,.turn-kinds,.turn-failed,.live-activity-heading,.message-author,summary';
+ const scrolls=node=>node.scrollHeight>node.clientHeight+1 && /auto|scroll/.test(win.getComputedStyle(node).overflowY);
+ function first(count,test){let low=0,high=count;while(low<high){const middle=(low+high)>>1;if(test(middle))high=middle;else low=middle+1;}return low<count?low:-1;}
+ function markWords(node,top){
+  const doc=node.ownerDocument,walker=doc.createTreeWalker(node,4),texts=[],range=doc.createRange();
+  while(walker.nextNode())if(walker.currentNode.length)texts.push(walker.currentNode);
+  // A range that starts at the first word only gets taller, also over hidden spaces.
+  const reaches=(text,end)=>{range.setEnd(text,end);return range.getBoundingClientRect().bottom>top+1;};
+  if(!texts.length)return null;
+  range.setStart(texts[0],0);const index=first(texts.length,k=>reaches(texts[k],texts[k].length));if(index<0)return null;
+  const text=texts[index];range.setStart(text,0);const offset=first(text.length,k=>reaches(text,k+1));if(offset<0)return null;
+  range.setStart(text,offset);return {text,offset,down:top-range.getBoundingClientRect().top};
+ }
+ function markReading(messages){
+  const top=messages.getBoundingClientRect().top;let nodes=messages.children,mark=null;
+  for(let depth=0;depth<6 && nodes.length;depth++){
+   const node=[...nodes].find(node=>{const box=node.getBoundingClientRect();return box.height && box.bottom>top+1 && !node.matches(floating);});
+   if(!node)break;
+   const box=node.getBoundingClientRect();mark={node,part:(top-box.top)/box.height,gap:top-box.top};
+   if(box.top>=top || scrolls(node))break;
+   // Words beside a link or strong text have no element of their own, so their paragraph is the mark.
+   if(node.matches('p,pre,h1,h2,h3,h4,h5,h6') || [...node.childNodes].some(child=>child.nodeType===3 && child.data.trim())){mark.words=markWords(node,top);break;}
+   nodes=node.children;
+  }
+  return mark;
+ }
+ function toMark(messages,{node,part,gap,words}){
+  const top=messages.getBoundingClientRect().top;
+  if(words && node.contains(words.text) && words.offset<words.text.length){
+   const range=node.ownerDocument.createRange();range.setStart(words.text,words.offset);range.setEnd(words.text,words.offset+1);
+   const box=range.getBoundingClientRect();if(box.height){messages.scrollTop+=box.top+words.down-top;return;}
+  }
+  const box=node.getBoundingClientRect();
+  messages.scrollTop+=box.top+(gap>0?part*box.height:gap)-top;
+ }
+ // Finding the words takes too long for each scroll event, so it waits for a pause.
+ function markSoon(){
+  win.clearTimeout(pause);
+  pause=win.setTimeout(()=>{
+   const node=reading?.node;
+   if(active && node?.isConnected && !reading.mark && reading.width===node.clientWidth && reading.at===node.scrollTop)reading.mark=markReading(node);
+  },100);
+ }
  function rememberReading(event){
   const node=event.target;
   if(!node.matches?.('.messages'))return;
@@ -13,7 +58,10 @@ export function observeViewport(root) {
   // Keep the pre-reflow intent until update applies the new viewport rectangle.
   // Height-only changes must still accept a newer intentional reader scroll.
   if(reading?.node===node && reading.width!==node.clientWidth)return;
-  reading={node,width:node.clientWidth,height:node.clientHeight,follow:node.scrollHeight-node.clientHeight-node.scrollTop<100};
+  // Our own correction also sends a scroll event. The same words stay the mark, so turning back and forth does not drift.
+  const same=reading?.node===node && reading.at===node.scrollTop && reading.mark;
+  reading={node,width:node.clientWidth,height:node.clientHeight,follow:node.scrollHeight-node.clientHeight-node.scrollTop<100,at:node.scrollTop,mark:same || null};
+  if(!same)markSoon();
  }
  function update() {
   frame=0;
@@ -32,7 +80,7 @@ export function observeViewport(root) {
   const messages=root.querySelector('.messages'),scrollTop=messages?.scrollTop;
   const follow=messages && (reading?.node===messages && (reading.width!==messages.clientWidth || reading.height!==messages.clientHeight)
    ? reading.follow : messages.scrollHeight-messages.clientHeight-scrollTop<100);
-  const shell=root.querySelector('.app-shell'),composer=editable?focused.closest('.composer'):null;
+  const shell=root.querySelector('.app-shell[data-wide]>.conversation') || root.querySelector('.app-shell'),composer=editable?focused.closest('.composer'):null;
   const composerBox=composer?.getBoundingClientRect(),shellBox=shell?.getBoundingClientRect();
   const revealComposer=composer && shell && (shell.scrollHeight-shell.clientHeight<2 ||
    (composerBox.top>=shellBox.top-1 && composerBox.bottom<=shellBox.bottom+1));
@@ -47,9 +95,14 @@ export function observeViewport(root) {
   if(messages){
    // Focus can schedule an update between pointerdown and pointerup. Reconcile
    // reading position only for real geometry changes, not a focus-only frame.
-   if(heightChanged || topChanged || reading?.node!==messages || reading.width!==messages.clientWidth || reading.height!==messages.clientHeight)
-    messages.scrollTop=follow?messages.scrollHeight:scrollTop;
-   reading={node:messages,width:messages.clientWidth,height:messages.clientHeight,follow};
+   const turned=reading?.node===messages && reading.width!==messages.clientWidth && messages.contains(reading.mark?.node);
+   if(heightChanged || topChanged || reading?.node!==messages || reading.width!==messages.clientWidth || reading.height!==messages.clientHeight){
+    if(turned && !follow)toMark(messages,reading.mark);
+    else messages.scrollTop=follow?messages.scrollHeight:scrollTop;
+   }
+   const same=turned && !follow || reading?.node===messages && reading.at===messages.scrollTop && reading.mark;
+   reading={node:messages,width:messages.clientWidth,height:messages.clientHeight,follow,at:messages.scrollTop,mark:same?reading.mark:null};
+   if(!same)markSoon();
   }
   // Only the bounded app scroller may move; never scrollIntoView/the document.
   // Do not pull a user who scrolled up to safety notices back to the composer.
@@ -69,7 +122,7 @@ export function observeViewport(root) {
   schedule();
  }
  function suspend(){
-  active=false;win.cancelAnimationFrame(frame);frame=0;
+  active=false;win.cancelAnimationFrame(frame);frame=0;win.clearTimeout(pause);
   root.removeEventListener('scroll',rememberReading,true);
   for(const [target,name] of events)target?.removeEventListener(name,schedule);
  }

@@ -122,7 +122,31 @@ arguments, results or private text are added.
 
 At 900 px and wider, the list stays beside the open chat. Each side scrolls by
 itself. Changing the width keeps the draft, the open chat and the run. Only one
-chat is live at a time.
+chat is live at a time. Below 900 px the places and controls do not change. At every
+width, a new width of the chat keeps the words that are being read, also while an
+answer grows below them.
+
+Acceptance cases at 900 px and wider:
+
+1. The left column is 336 px wide and has the list, the two tabs and New chat. The
+   chat has the rest of the width and no Back button.
+2. Sessions, Scheduled and Settings open in the left column. The chat stays open with
+   its run, draft and reading place.
+3. Another session replaces the chat. The list keeps its place, search and filter,
+   and marks the open session, also for screen readers.
+4. Without an open chat, the right side says so in one line.
+5. An approval of the open chat has its card in the chat only. Its row stays in the
+   list under Needs you. An approval of another chat keeps its card in the list.
+6. Crossing 900 px in either direction keeps the open chat, its draft, its reading
+   place and its run. It sends nothing and opens no second event stream.
+7. Deletion of the open session closes it on the right. Sign out, an expired session
+   and a change of account clear both sides.
+8. With the keyboard open, the message box stays visible and the list keeps its place.
+9. Clear local drafts also empties the message box of the chat beside Settings. The
+   chat opens again and its run continues.
+10. When a notification could not be opened, its message on the right goes away as
+    soon as a place opens on the left. A late answer then opens nothing. When the
+    screen gets wide or narrow, the message stays and the list still opens.
 
 ## Out of scope
 

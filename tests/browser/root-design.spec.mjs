@@ -169,7 +169,8 @@ test('generated root routes share the calm design and retain their controls', {t
    assert.doesNotMatch(await page.locator('.conversation-head h1').evaluate(element=>getComputedStyle(element).fontFamily),/Georgia/);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px ${theme} active chat has no horizontal overflow`);
    await screenshot(page,`chat-${width}-${theme}`);
-   await page.getByRole('button',{name:'Back to chats',exact:true}).click();
+   // From 900 px there is no Back button, and the browser's own Back closes the chat.
+   if(width<900)await page.getByRole('button',{name:'Back to chats',exact:true}).click();else{await page.goBack();await page.locator('.no-chat').waitFor();}
    await page.getByRole('heading',{name:'Sessions',exact:true}).waitFor();
   }
   await page.emulateMedia({colorScheme:'dark'});

@@ -45,7 +45,7 @@ test('generated toolbar, swipe and folded process layout at 320/390/768/1280 in 
  const h=await fixture(),{page,state}=h,proof=process.env.HERMES_TEST_ARTIFACT_DIR || process.env.HERMES_REFINEMENT_PROOF || '/tmp/hermes-refinement-proof';await mkdir(proof,{recursive:true,mode:0o700});
  try{
  for(const width of [320,390,768,1280])for(const theme of ['light','dark']){
-  await page.setViewportSize({width,height:844});await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+  await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
   const targets=await Promise.all(['Settings','Filter sessions','Search sessions'].map(name=>page.getByRole('button',{name,exact:true}).boundingBox()));
   assert.ok(targets.every(b=>b.width>=44&&b.height>=44));assert.ok(targets.every(b=>Math.abs(b.y-targets[0].y)<1),'three actions on one row');assert.ok(targets.every(b=>b.x>=0&&b.x+b.width<=width),'toolbar stays inside viewport');
   const heading=await page.locator('.conversation-list-heading').boundingBox();assert.ok(heading.height<=100,'compact heading plus one action row, no permanent segments');
@@ -62,7 +62,8 @@ test('generated toolbar, swipe and folded process layout at 320/390/768/1280 in 
   for(const summary of [bg.locator('summary'),process.locator('summary')]){const b=await summary.boundingBox();assert.ok(b.height>=44&&b.height<=68,'compact accessible process header');}
   await page.getByRole('textbox',{name:'Message Hermes'}).focus();const model=page.getByRole('combobox',{name:'Model',exact:true});await model.waitFor();const b=await model.boundingBox();assert.ok(b.width>=44&&b.height>=44&&b.height<=48&&b.x+b.width<=width);assert.equal(await model.evaluate(e=>getComputedStyle(e).appearance),'auto');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.locator('.messages').evaluate(e=>e.scrollTop=e.scrollHeight);await page.screenshot({path:`${proof}/process-${width}-${theme}.png`});
-  await page.getByRole('button',{name:'Back to chats'}).click();
+  // From 900 px there is no Back button, and the browser's own Back closes the chat.
+  if(width<900)await page.getByRole('button',{name:'Back to chats'}).click();else{await page.goBack();await page.locator('.no-chat').waitFor();}
  }
  assert.equal(withoutValidatedPresence(state.calls).some(c=>c.method!=='GET'),false);assert.deepEqual(state.errors,[]);
  }finally{await h.close();}
