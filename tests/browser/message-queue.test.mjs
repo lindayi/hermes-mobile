@@ -99,9 +99,31 @@ using('the choice closes without sending: outside, Escape, Send again, typing, a
   assert.equal(h.box().value,'Keep me too');assert.equal(s.posts.length,0);
 });
 
-for(const [status,reason] of [['queued',/Not available for this run/],['waiting_for_approval',/Answer the approval first/]])using(`only Queue can be chosen while a run is ${status}`,{run:{...running,status},steering:status!=='queued'},async(h,s)=>{
+// The server reports no steering for every run that is not running, so the status explains more.
+for(const [status,reason] of [['queued',/has not started yet/],['waiting_for_approval',/Answer the approval first/],['waiting_for_clarification',/Answer the question first/],['stopping',/is stopping/],['running',/Not available for this run/]])using(`only Queue can be chosen while a run is ${status} and cannot be guided`,{run:{...running,status},steering:false},async(h,s)=>{
   h.type('Afterwards');h.click('Choose how to send');assert.equal(h.named('Guide').disabled,true);assert.match(h.named('Guide').textContent,reason);
   h.click('Queue');await tick();assert.deepEqual(h.rows(),['Afterwards']);assert.deepEqual(s.posts.map(([kind])=>kind),['POST ']);
+});
+
+using('a choice made with the keyboard leaves the focus in the message box',{},async(h,s)=>{
+  for(const choice of ['Queue','Guide']){
+    h.type(`With a key: ${choice}`);h.named('Choose how to send').focus();h.click('Choose how to send');assert.equal(h.doc.activeElement,h.named('Queue'));
+    h.named(choice).focus();h.click(choice);assert.equal(h.doc.activeElement,h.box(),choice);await tick();assert.equal(h.doc.activeElement,h.box(),choice);
+  }
+  h.type('Not sent');h.named('Choose how to send').focus();h.click('Choose how to send');s.run=null;s.last={...running,status:'completed'};await h.done();
+  assert.equal(h.doc.activeElement,h.doc.querySelector('.send'),'the run ended while the choice had the focus');
+});
+
+using('a press on Send keeps the on-screen keyboard open, also between two queued messages',{},async(h,s)=>{
+  const kept=()=>{const event=new h.win.MouseEvent('mousedown',{bubbles:true,cancelable:true});h.doc.querySelector('.send').dispatchEvent(event);return event.defaultPrevented;};
+  await h.queue('Two');h.type('Three');assert.equal(kept(),true);
+  s.run=null;s.last={...running,status:'completed'};await h.done();assert.ok(h.named('Queue message'));assert.equal(kept(),true);
+});
+
+for(const waits of ['waiting_for_approval','waiting_for_clarification','queued'])using(`Guide can be chosen once a run that was ${waits} goes on`,{run:{...running,status:waits},steering:false},async(h,s)=>{
+  h.type('Which way');h.click('Choose how to send');assert.equal(h.named('Guide').disabled,true);h.click('Choose how to send');
+  s.steering=true;s.run={...running};h.stream().on.status({data:JSON.stringify({status:'running'}),lastEventId:'4'});await tick();await tick();
+  h.click('Choose how to send');assert.equal(h.named('Guide').disabled,false);assert.match(h.named('Guide').textContent,/Send to this run now/);
 });
 
 using('an approval that arrives while the choice is open takes Guide away',{},async(h,s)=>{

@@ -2862,7 +2862,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const activate=event=>{if(version===routeVersion && send.isConnected)return dispatch===choose?choose(event):action(send,()=>between()?enqueue():dispatch?.());};
     const send = button(icon('send'),activate,'send',{'aria-label':'Send message',title:'Send message'});
     const composerAction={activity(heading,place){stopHeading=heading;placeGuidance=place;},receive(attempt,previouslyAccepted=false){if(version!==routeVersion || state.user?.id!==steeringOwner || attempt.run_id && attempt.run_id!==steeringRun || attempt.session_id && attempt.session_id!==session.id || attempt.user_id && attempt.user_id!==steeringOwner || !attempt.idempotency_key || !attempt.input)return;displayAttempt(reconcileSteering(attempt),previouslyAccepted,true);renderSteerRetries();},attach(run){currentSteer=null;steeringOutcomes.clear();steerRetries.replaceChildren();steeringRun=run.id;steeringEnabled=false;steeringBusy=false;clearedSteer=null;steerStatus.hidden=true;void refreshSteering();},refresh:refreshSteering,set(status,stop){
-      steeringStatus=status;steeringStop=stop;renderSteerRetries();
+      // The server allows guidance only while a run is running, so ask again when it starts or goes on.
+      const goesOn=status==='running' && ['queued','submitted','waiting_for_approval','waiting_for_clarification'].includes(steeringStatus);
+      steeringStatus=status;steeringStop=stop;renderSteerRetries();if(goesOn)void refreshSteering();
       const active=['queued','submitted','running','waiting_for_approval','waiting_for_clarification','stopping'].includes(status);
       const idle=['idle','completed','done','failed','cancelled','stopped'].includes(status);
       const supported=steeringEnabled && (active || status==='unknown');
@@ -2880,15 +2882,18 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     let queue=null,queueBusy=false,runActive=false,showQueued=async()=>{};
     const queueKey=key(`queue:${session.id}`),queueOwner=state.user?.id;
     // During a run Send asks how: behind this run, or to it. Nothing is sent before a choice.
-    const option=(name,run)=>{const why=h('span',{id:`send-${name.toLowerCase()}-help`}),node=button('',()=>{if(choices.hidden)return;closeChoices();void run();},'quiet',{'aria-label':name,'aria-describedby':why.id});node.append(h('strong',{},name),why);return node;};
+    const option=(name,run)=>{const why=h('span',{id:`send-${name.toLowerCase()}-help`}),node=button('',()=>{if(choices.hidden)return;closeChoices(textarea);void run();},'quiet',{'aria-label':name,'aria-describedby':why.id});node.append(h('strong',{},name),why);return node;};
     const queueOption=option('Queue',()=>enqueue()),guideOption=option('Guide',()=>steer());
     const choices=h('div',{class:'send-choices',id:'send-choices',role:'group','aria-label':'How to send',hidden:true},queueOption,guideOption);
-    for(const node of [choices,send])node.addEventListener('mousedown',event=>{if(dispatch===choose)event.preventDefault();}); // Keep the keyboard open.
+    for(const node of [choices,send])node.addEventListener('mousedown',event=>{if(dispatch===choose || between())event.preventDefault();}); // Keep the keyboard open.
     const outside=event=>{if(!choices.contains(event.target) && !send.contains(event.target))closeChoices();};
-    const escape=event=>{if(event.key!=='Escape')return;event.preventDefault();const back=choices.contains(doc.activeElement);closeChoices();if(back)send.focus({preventScroll:true});};
-    function closeChoices(){
+    const escape=event=>{if(event.key!=='Escape')return;event.preventDefault();closeChoices();};
+    // A hidden button cannot keep the focus, so it goes back to where the owner can go on.
+    function closeChoices(next=send){
       if(choices.hidden)return;
+      const held=choices.contains(doc.activeElement);
       choices.hidden=true;send.setAttribute('aria-expanded','false');doc.removeEventListener('click',outside);doc.removeEventListener('keydown',escape);
+      if(held)next.focus({preventScroll:true});
     }
     function choose(event){
       if(!choices.hidden){closeChoices();return;}
@@ -2914,8 +2919,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(asks){send.setAttribute('aria-controls',choices.id);send.setAttribute('aria-expanded',String(!choices.hidden));}
       else{send.removeAttribute('aria-controls');send.removeAttribute('aria-expanded');}
       if(!asks || !textarea.value.trim() && !selectedPhotos.length)closeChoices();
-      const refused=!steeringEnabled?'Not available for this run':steeringBusy?'Sending guidance…':status==='running'?'':
-        status==='waiting_for_approval'?'Answer the approval first':status==='waiting_for_clarification'?'Answer the question first':status==='stopping'?'This run is stopping':'This run has not started yet';
+      // The server offers steering only for a running run, so what the run waits for comes first.
+      const refused=status==='waiting_for_approval'?'Answer the approval first':status==='waiting_for_clarification'?'Answer the question first':status==='stopping'?'This run is stopping':
+        status!=='running'?'This run has not started yet':!steeringEnabled?'Not available for this run':steeringBusy?'Sending guidance…':'';
       queueOption.disabled=queueBusy;queueOption.lastChild.textContent='Send after this run ends';
       guideOption.disabled=!!refused;guideOption.lastChild.textContent=refused || 'Send to this run now';
     };
