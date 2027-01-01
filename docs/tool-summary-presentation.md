@@ -16,7 +16,8 @@ Each step has one line of at most 360 characters, including the tool name. The o
 
 - A saved step shows its main argument: the command, the script, the path, the query, the question or the goal. Line breaks become spaces. Steps inside a wrapper show as "tool: detail", at most four.
 - File content, patch text and typed text are not the main argument, so a saved step does not show them.
-- Without a recorded line, the step shows the public text of its output, or "Arguments/output not recorded".
+- On screen a step is a verb and this line, such as "Ran git status" or "Edited gallery.css" (`stepWords` in `frontend/plain-words.mjs`). An unknown tool shows its own name. The places and folding are in "PR 4: steps of a turn" in `attention-first-spec.md`.
+- Without a recorded line, the step shows a general form, such as "Ran a command", and then the public text of its output when there is one.
 
 The line is set as text, never as HTML. This is presentation only: it does not change what runs, what Hermes stores or what an approval shows.
 
