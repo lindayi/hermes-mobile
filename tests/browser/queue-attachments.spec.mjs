@@ -143,7 +143,7 @@ test('the editor works with the keyboard alone on a small screen, and four attac
   await page.keyboard.press('Escape');await editor.waitFor({state:'detached'});assert.equal(await label(),'Edit queued message 1');
 });
 
-for(const [width,theme] of [[320,'light'],[390,'light'],[390,'dark'],[1180,'light']])test(`without photo support the queue pauses at that message, says why and sends nothing: ${width} ${theme}`,{timeout:90000},async t=>{
+for(const [width,theme] of [[320,'light'],[320,'dark'],[390,'light'],[390,'dark'],[1180,'light']])test(`without photo support the queue pauses at that message, says why and sends nothing: ${width} ${theme}`,{timeout:90000},async t=>{
   const view=await open(t,{width,theme}),{page,ask,named,rows,photo}=view;await view.start();
   await view.pick([['garden.png',photo,'image/png'],['notes.csv','a,b\n']]);await view.queue('What grows here?',1);await view.box.fill('And then write a short summary');await view.queue('',2);
   await ask({photos:false});await ask({end:1});
