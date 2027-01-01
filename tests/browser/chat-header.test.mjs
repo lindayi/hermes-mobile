@@ -40,7 +40,7 @@ for(const terminal of ['unknown','completed','failed'])for(const offline of [fal
   const entry=[...h.timers.entries()].at(-1);assert.ok(entry,'next reconciliation remains scheduled');h.timers.delete(entry[0]);entry[1].fn();await tick();
   assert.equal(reads,2);assert.equal(stream.closed,true,'fresh terminal must finish the run');
   assert.equal(h.doc.querySelector('.live-message .message-body').textContent,'Fresh final');
-  assert.equal(h.doc.querySelector('.live-message [role=status]').textContent,terminal);
+  assert.equal(h.doc.querySelector('.run-line').hidden,true);
   assert.equal(h.doc.querySelector('.send').disabled,terminal==='unknown');
   assert.equal(status.dataset.state,offline?'disconnected':terminal==='completed'?'idle':terminal);
  }finally{h.close();}
@@ -55,7 +55,7 @@ test('stale 404 cannot close approval stream; fresh 404 finishes missing run',as
   assert.equal(h.doc.querySelector('.run-step').textContent,'Paused');assert.equal(h.doc.querySelector('[aria-label="Send message"]'),null);assert.equal(h.doc.querySelector('[aria-label="Stop run"]').disabled,false);
   assert.match(h.doc.querySelector('.approval-notice').textContent,/needs your review/);
   const entry=[...h.timers.entries()].at(-1);assert.ok(entry);h.timers.delete(entry[0]);entry[1].fn();await tick();
-  assert.equal(reads,2);assert.equal(stream.closed,true);assert.equal(h.doc.querySelector('.live-message [role=status]').textContent,'failed');assert.equal(h.doc.querySelector('.send').disabled,false);
+  assert.equal(reads,2);assert.equal(stream.closed,true);assert.equal(h.doc.querySelector('.run-line').hidden,true);assert.equal(h.doc.querySelector('.send').disabled,false);
   assert.match(h.doc.querySelector('.notice').textContent,/no longer available/);
  }finally{h.close();}
 });

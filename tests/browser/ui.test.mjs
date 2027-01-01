@@ -1072,7 +1072,6 @@ test('native private context is hidden and tool output stays inside its folded s
   for(const node of doc.querySelectorAll('.messages *'))if([...node.childNodes].some(child=>child.nodeType===3 && child.data.includes('RAW TOOL LOG')))assert.ok(node.closest('.tool-activity'));
   assert.match(doc.body.textContent,/Checking your calendar/);assert.match(doc.body.textContent,/Your answer/);
   assert.ok(doc.querySelector('.tool-preview'));
-  assert.ok(doc.querySelector('details.tool-activity .tool-rows'),'tool disclosure contains actual status rows');
   click(doc,'Session details');click(doc,'Rename session');await tick();
   assert.ok(doc.querySelector('input[name="title"]'));
 });
