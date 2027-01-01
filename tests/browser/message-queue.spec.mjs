@@ -110,6 +110,13 @@ test('with a keyboard the choice opens on Queue, and Escape returns to Send with
   await page.keyboard.press('Enter');await page.keyboard.press('Enter');await page.locator('.queue-text',{hasText:'Next'}).waitFor();assert.equal(state.calls.length,1);assert.deepEqual(errors,[]);
 });
 
+test('an approval that arrives while Guide has the focus moves it to Queue, and Escape still returns to Send',{timeout:60000},async t=>{
+  const {page,state,errors,box,named,emit}=await phone(t);await box.fill('Next');await named('Choose how to send').focus();await page.keyboard.press('Enter');await page.keyboard.press('Tab');
+  const label=()=>page.evaluate(()=>document.activeElement.getAttribute('aria-label'));assert.equal(await label(),'Guide');
+  await emit('approval',{id:'a'});await page.waitForFunction(()=>document.querySelector('.send').dataset.state==='waiting_for_approval');assert.equal(await label(),'Queue');
+  await page.keyboard.press('Escape');assert.equal(await label(),'Choose how to send');assert.equal(state.calls.length,0);assert.deepEqual(errors,[]);
+});
+
 test('a full queue scrolls inside itself and a pause can be resumed',{timeout:60000},async t=>{
   const {page,state,errors,named,rect,reachable,proof}=await phone(t,{run:false,items:queued(20),paused:{code:'failed',reason:'Paused because the last run failed.',item_id:null}});
   await named('Resume queued messages').waitFor();const [,,,height]=await rect('.message-queue');assert.ok(height<=250,`the list is ${height}px high`);

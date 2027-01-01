@@ -2899,7 +2899,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(!choices.hidden){closeChoices();return;}
       if(!textarea.value.trim() && !selectedPhotos.length){textarea.focus({preventScroll:true});return;}
       choices.hidden=false;send.setAttribute('aria-expanded','true');doc.addEventListener('click',outside);doc.addEventListener('keydown',escape);
-      if(!event?.detail)queueOption.focus({preventScroll:true}); // Opened with a key, not with a finger.
+      if(!event?.detail)[queueOption,guideOption].find(node=>!node.disabled)?.focus({preventScroll:true}); // Opened with a key, not with a finger.
     }
     const beforeChoices=stopExtras;stopExtras=()=>{closeChoices();beforeChoices?.();};
     // Every Queue request without a known outcome, oldest first. None is ever dropped to
@@ -2909,20 +2909,22 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // This text may already be in the queue. Until that is known only Queue may repeat
     // it, because Queue uses the same key and the server adds one key only once.
     const unconfirmed=()=>selectedPhotos.length?null:queueAttempts().find(attempt=>attempt.input===textarea.value.trim());
-    const askAgain='Not confirmed. Your text is kept. Press Queue again; it will be added only once.';
+    const askAgain='Not confirmed. Your text is kept. Send it again; it will be added only once.';
     const showSend=()=>{
       if(version!==routeVersion)return;
       const asks=dispatch===choose,behind=between(),status=steeringStatus;
       const label=asks?'Choose how to send':behind?'Queue message':dispatch===submit || status==='sending'?'Send message':'Run outcome unknown';
       send.disabled=!dispatch || behind && queueBusy;send.dataset.locked=String(send.disabled);
       send.setAttribute('aria-label',label);send.title=label;
+      if(!asks || !textarea.value.trim() && !selectedPhotos.length)closeChoices();
       if(asks){send.setAttribute('aria-controls',choices.id);send.setAttribute('aria-expanded',String(!choices.hidden));}
       else{send.removeAttribute('aria-controls');send.removeAttribute('aria-expanded');}
-      if(!asks || !textarea.value.trim() && !selectedPhotos.length)closeChoices();
       // The server offers steering only for a running run, so what the run waits for comes first.
       const refused=status==='waiting_for_approval'?'Answer the approval first':status==='waiting_for_clarification'?'Answer the question first':status==='stopping'?'This run is stopping':
         status!=='running'?'This run has not started yet':!steeringEnabled?'Not available for this run':steeringBusy?'Sending guidance…':'';
       queueOption.disabled=queueBusy;queueOption.lastChild.textContent='Send after this run ends';
+      // A disabled button loses the focus, so move it first.
+      if(refused && doc.activeElement===guideOption)(queueOption.disabled?send:queueOption).focus({preventScroll:true});
       guideOption.disabled=!!refused;guideOption.lastChild.textContent=refused || 'Send to this run now';
     };
     const queueSaid=text=>{photoStatus.hidden=!text;photoStatus.textContent=text;};

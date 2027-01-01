@@ -121,6 +121,28 @@ using('the focus goes to the message box when the choice closes and Send cannot 
   assert.equal(h.doc.activeElement,h.box());assert.equal(h.box().value,'Keep me');assert.equal(s.posts.length,0);
 });
 
+using('the second message can still go to the top while the first one is starting',{},async(h,s)=>{
+  await h.queue('Two');await h.queue('Three');s.items[0].state='sending';s.revision++;await h.focus();
+  assert.equal(h.named('Move to top, queued message 1'),null);assert.equal(h.named('Edit queued message 1').disabled,true);
+  h.click('Move to top, queued message 2');await tick();assert.deepEqual(h.rows(),['Three','Two']);
+});
+
+using('Send is an ordinary button again when a run ends while the choice is open',{},async(h,s)=>{
+  const send=h.doc.querySelector('.send');h.type('Keep me');h.click('Choose how to send');assert.equal(send.getAttribute('aria-expanded'),'true');
+  s.run=null;s.last={...running,status:'completed'};await h.done();
+  assert.ok(h.named('Send message'));assert.equal(send.hasAttribute('aria-expanded'),false);assert.equal(send.hasAttribute('aria-controls'),false);
+});
+
+using('the focus moves from Guide to Queue when an approval arrives',{},async(h,s)=>{
+  h.type('Keep me');h.click('Choose how to send');h.named('Guide').focus();
+  h.stream().on.approval({data:JSON.stringify({id:'a'}),lastEventId:'3'});assert.equal(h.named('Guide').disabled,true);assert.equal(h.doc.activeElement,h.named('Queue'));
+});
+
+using('the choice opens on Guide while another message is still being queued',{},async(h,s)=>{
+  const held=holdPost(s);await h.queue('Two');h.type('Three');h.click('Choose how to send');
+  assert.equal(h.named('Queue').disabled,true);assert.equal(h.doc.activeElement,h.named('Guide'));held.stop();await held[0].accept();await tick();
+});
+
 using('a press on Send keeps the on-screen keyboard open, also between two queued messages',{},async(h,s)=>{
   const kept=()=>{const event=new h.win.MouseEvent('mousedown',{bubbles:true,cancelable:true});h.doc.querySelector('.send').dispatchEvent(event);return event.defaultPrevented;};
   await h.queue('Two');h.type('Three');assert.equal(kept(),true);
@@ -337,7 +359,7 @@ for(const state of ['sent','removed'])test(`a lost reply is settled by its key w
 test('an unconfirmed message cannot go out again by ordinary Send, only by Queue with its own key',async()=>{
   const s=server({run:null}),h=await open(s,{storage:lost('Maybe accepted')});
   try{
-    assert.equal(h.box().value,'Maybe accepted');assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));assert.match(h.status(),/Not confirmed/);
+    assert.equal(h.box().value,'Maybe accepted');assert.equal(h.named('Send message'),null);assert.ok(h.named('Queue message'));assert.match(h.status(),/Not confirmed/);assert.match(h.status(),/Send it again/,'there is no separate Queue button');
     h.doc.querySelector('.composer').dispatchEvent(new h.win.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(s.posts.length,0);
     h.type('Another message');assert.ok(h.named('Send message'),'other text is a message of its own');
     h.type('Maybe accepted');h.send('Queue');await tick();
