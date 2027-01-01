@@ -32,3 +32,6 @@ deploy/native_controls_release.py:generic-api-key:96
 # The retained first v1.0.8 family moved these verified native source SHA-256 constants.
 backend/model_controls.py:generic-api-key:64
 deploy/native_controls_release.py:generic-api-key:107
+# The retained v1.0.8 family that never asked for approval moved these verified native source SHA-256 constants.
+backend/model_controls.py:generic-api-key:74
+deploy/native_controls_release.py:generic-api-key:118

@@ -113,6 +113,32 @@ def test_live_v020_family_stays_rollback_attestable_after_v108(tmp_path, monkeyp
     assert release.attested_controls(tmp_path) == hashes
 
 
+def test_family_that_never_asked_stays_attestable_for_drain_and_rollback(tmp_path, monkeypatch):
+    from deploy import native_controls_release as release
+    family = controls._PRE_ASK_CONTROL_HASHES
+    assert family == release.PRE_ASK_CONTROL_HASHES
+    assert family == {**release.APPROVED_CONTROL_HASHES, 'backend/native_controls_service.py':
+        'be448901e5fdb3c2388ebb4119804a6a33580eb6f6ea58652f4d686460960523'}
+    assert family != release.APPROVED_CONTROL_HASHES
+    assert (release._clarification_version(family), release._photo_version(family),
+            release._model_controls_version(family)) == (1, 1, 1)
+    assert release.required_runtime(family) == 'v1.0.8'
+    # Its gateway status is correct, so it gets no exception for a degraded gateway.
+    fault = {'status': 'degraded', 'readiness': {'checks': {
+        name: {'status': status, 'state': 'starting'} for name, status in release.STATUS_FAULT.items()}}}
+    assert release.healthy(fault, release.PRE_STATUS_CONTROL_HASHES) is True
+    assert release.healthy(fault, family) is False
+    hashes = {}
+    for name in family:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('pre-ask:' + name)
+        hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(controls, '_PRE_ASK_CONTROL_HASHES', hashes)
+    monkeypatch.setattr(release, 'PRE_ASK_CONTROL_HASHES', hashes)
+    assert release.attested_controls(tmp_path) == hashes
+
+
 def test_first_v108_family_stays_attestable_on_v108_for_drain_and_rollback(tmp_path, monkeypatch):
     from deploy import native_controls_release as release
     family = controls._PRE_STATUS_CONTROL_HASHES
@@ -162,6 +188,7 @@ def test_pre_model_source_activates_new_family_and_rolls_back_without_mixing(tmp
     monkeypatch.setattr(release, 'PRE_MODEL_CONTROL_HASHES', maps['pre-model'])
     literal_maps = {
         '_CONTROL_HASHES': maps['current'],
+        '_PRE_ASK_CONTROL_HASHES': controls._PRE_ASK_CONTROL_HASHES,
         '_PRE_STATUS_CONTROL_HASHES': controls._PRE_STATUS_CONTROL_HASHES,
         '_PRE_V108_CONTROL_HASHES': controls._PRE_V108_CONTROL_HASHES,
         '_PRE_MODEL_CONTROL_HASHES': maps['pre-model'],

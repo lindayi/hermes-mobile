@@ -80,6 +80,17 @@ def _full_sha(value):
 
 
 APPROVED_CONTROL_HASHES = {
+    'backend/native_controls_service.py': '6a6284a4cd8361bc4f46db1ea80871efa7a3097d0d08096c0d3315db95018882',
+    'backend/native_run_controls.py': '07157d58c5db130bca72dae2d52427495d6bf85c4e353e0df597d4916ede7394',
+    'backend/native_api_service.py':
+        '91e94e5b70f617b6711f4f733213034097fa6f267b261b152a181097d5b32f35',
+    'backend/native_maintenance.py': '127bb6da08993fced72aa59aa47f142b5c7a46fe2ac8db84046d9a70060f60f2',
+    'backend/native_session_deletion.py': 'bb8b7a707ebe26ed7d34b5fc67179116608ae4d09f87d068ce8b27c1858330d1',
+    'backend/native_notifications.py': 'e14e54e598ed0a6a3032fa839e733b4c4ef5b7a3b0e75e3ae4545a9bea13b020',
+}
+
+# Exact v1.0.8 family that never asked for approval in a chat; retained for drain/rollback.
+PRE_ASK_CONTROL_HASHES = {
     'backend/native_controls_service.py': 'be448901e5fdb3c2388ebb4119804a6a33580eb6f6ea58652f4d686460960523',
     'backend/native_run_controls.py': '07157d58c5db130bca72dae2d52427495d6bf85c4e353e0df597d4916ede7394',
     'backend/native_api_service.py':
@@ -177,6 +188,7 @@ PREVIOUS_CONTROL_HASHES = {
 def _clarification_version(source_hashes):
     for family, version in (
             (APPROVED_CONTROL_HASHES, 1),
+            (PRE_ASK_CONTROL_HASHES, 1),
             (PRE_STATUS_CONTROL_HASHES, 1),
             (PRE_V108_CONTROL_HASHES, 1),
             (PRE_MODEL_CONTROL_HASHES, 1),
@@ -194,20 +206,21 @@ def _photo_version(source_hashes):
     # Reuse the complete-family allowlist; partial/mixed maps are never old versions.
     _clarification_version(source_hashes)
     return int(source_hashes in (
-        APPROVED_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES, PRE_V108_CONTROL_HASHES,
-        PRE_MODEL_CONTROL_HASHES))
+        APPROVED_CONTROL_HASHES, PRE_ASK_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES,
+        PRE_V108_CONTROL_HASHES, PRE_MODEL_CONTROL_HASHES))
 
 
 def _model_controls_version(source_hashes):
     _clarification_version(source_hashes)
     return int(source_hashes in (
-        APPROVED_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES, PRE_V108_CONTROL_HASHES))
+        APPROVED_CONTROL_HASHES, PRE_ASK_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES,
+        PRE_V108_CONTROL_HASHES))
 
 
 def required_runtime(source_hashes):
     """Never a mixture: v1.0.8 controls need v1.0.8, every older family needs v0.20."""
     return 'v1.0.8' if source_hashes in (
-        APPROVED_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES) else 'v0.20'
+        APPROVED_CONTROL_HASHES, PRE_ASK_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES) else 'v0.20'
 
 
 # One attempt a second. The gateway refreshes its shared status record once a minute.
@@ -256,7 +269,7 @@ def installed_runtimes():
 def attested_controls(root):
     """Runtime/rollback approval accepts only one complete known source set."""
     from backend.model_controls import (
-        _CONTROL_HASHES, _PRE_STATUS_CONTROL_HASHES, _PRE_V108_CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES,
+        _CONTROL_HASHES, _PRE_ASK_CONTROL_HASHES, _PRE_STATUS_CONTROL_HASHES, _PRE_V108_CONTROL_HASHES, _PRE_MODEL_CONTROL_HASHES, _PRE_PHOTO_CONTROL_HASHES,
         _PRE_CLARIFICATION_CONTROL_HASHES, _PRE_ROUTING_CONTROL_HASHES, _PREVIOUS_CONTROL_HASHES,
         _TIMEOUT_BASELINE_CONTROL_HASHES, _control_source_hashes)
     actual = _control_source_hashes(root)
@@ -271,6 +284,8 @@ def attested_controls(root):
                 'backend/native_controls_service.py', 'backend/native_run_controls.py',
                 'backend/native_api_service.py', 'backend/native_maintenance.py'}
             or _CONTROL_HASHES != APPROVED_CONTROL_HASHES
+            or _PRE_ASK_CONTROL_HASHES != PRE_ASK_CONTROL_HASHES
+            or set(PRE_ASK_CONTROL_HASHES) != set(APPROVED_CONTROL_HASHES)
             or _PRE_STATUS_CONTROL_HASHES != PRE_STATUS_CONTROL_HASHES
             or set(PRE_STATUS_CONTROL_HASHES) != set(APPROVED_CONTROL_HASHES)
             or _PRE_V108_CONTROL_HASHES != PRE_V108_CONTROL_HASHES
@@ -283,7 +298,7 @@ def attested_controls(root):
             or _PREVIOUS_CONTROL_HASHES != PREVIOUS_CONTROL_HASHES
             or set(TIMEOUT_BASELINE_CONTROL_HASHES) != set(APPROVED_CONTROL_HASHES)
             or _TIMEOUT_BASELINE_CONTROL_HASHES != TIMEOUT_BASELINE_CONTROL_HASHES
-            or actual not in (APPROVED_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES, PRE_V108_CONTROL_HASHES, PRE_MODEL_CONTROL_HASHES, PRE_PHOTO_CONTROL_HASHES, PRE_CLARIFICATION_CONTROL_HASHES,
+            or actual not in (APPROVED_CONTROL_HASHES, PRE_ASK_CONTROL_HASHES, PRE_STATUS_CONTROL_HASHES, PRE_V108_CONTROL_HASHES, PRE_MODEL_CONTROL_HASHES, PRE_PHOTO_CONTROL_HASHES, PRE_CLARIFICATION_CONTROL_HASHES,
                               PRE_ROUTING_CONTROL_HASHES,
                               TIMEOUT_BASELINE_CONTROL_HASHES, PREVIOUS_CONTROL_HASHES)):
         raise RuntimeError('Native controls do not match approved source version')
@@ -294,6 +309,7 @@ def approved_controls(root):
     try:
         tree = ast.parse((root / 'backend/model_controls.py').read_bytes())
         for name, expected in (('_CONTROL_HASHES', APPROVED_CONTROL_HASHES),
+                               ('_PRE_ASK_CONTROL_HASHES', PRE_ASK_CONTROL_HASHES),
                                ('_PRE_STATUS_CONTROL_HASHES', PRE_STATUS_CONTROL_HASHES),
                                ('_PRE_V108_CONTROL_HASHES', PRE_V108_CONTROL_HASHES),
                                ('_PRE_MODEL_CONTROL_HASHES', PRE_MODEL_CONTROL_HASHES),
