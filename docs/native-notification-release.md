@@ -26,6 +26,14 @@ computed with the paged record snapshot; a merely nonempty or different session
 is not ownership evidence. Lease tokens may rotate during retry and are excluded
 from preservation fingerprints, but final ACK evidence still requires the receipt
 token to match the delivered outbox row.
+A delivered record outlives its chat. Hermes session retention and owner deletion
+remove the native chat row while the outbox keeps the delivered record. When the
+single owner run of a record names a chat with no native row, and every chat named
+by the event is that same chat, a stored owned and delivered record keeps its owner
+binding to that chat. Its exact acknowledged receipt is still required, with a
+`session_id` equal to that chat. An undelivered record of a removed chat, a missing
+or ambiguous run, another owner, another named chat, or a deletion tombstone beside
+a surviving native row still fails closed.
 The append-only outbox retains delivered history, so every snapshot reads all
 records in bounded rowid pages inside one read-only transaction and requires the
 page total to equal the table count; there is no record cap or truncation. Pages
