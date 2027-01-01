@@ -166,7 +166,10 @@ class _RouteSession:
         self.owner_id = owners[0]['id']
 
     def _resolve_keys(self, keys):
-        """Resolve session keys to (root, chain, tip, deleted) or None, in batches."""
+        """Resolve session keys to (root, chain, tip, deleted) or None, in batches.
+
+        ``chain`` is None when the run's own chat no longer exists in Hermes.
+        """
         result = {key: self.cache[key] for key in keys if key in self.cache}
         missing = sorted(keys - set(result))
         if not missing:
@@ -286,6 +289,8 @@ class _RouteSession:
                 if found is not None:
                     chain, tip = found
                     resolved = (root, chain, tip, any(name in deleted for name in chain))
+                elif sessions.get(root, root) is None:
+                    resolved = (root, None, None, False)
             resolved_keys[key] = resolved
         if len(self.cache) + len(resolved_keys) > ROUTE_CACHE_KEYS:
             self.cache.clear()
@@ -332,6 +337,12 @@ class _RouteSession:
             if (event['type'] in ('completion', 'watch_match')
                     and event.get('origin_session_id') not in (None, '', origin)):
                 routes[index] = ('quarantined', None)
+            elif chain is None:
+                # Hermes retention or an owner deletion removed the whole chat.
+                # No lineage is left to walk, so every named chat must be the run's own.
+                named = {origin, *(event.get(name) or root for name in
+                                   ('origin_ui_session_id', 'parent_session_id'))}
+                routes[index] = ('removed', root) if named == {root} else ('quarantined', None)
             elif (not origin or origin not in chain or root not in chain
                   or any(event.get(name) and event[name] not in chain
                          for name in ('origin_ui_session_id', 'parent_session_id'))
@@ -656,6 +667,14 @@ class NativeNotificationCallbacks:
                 raise ValueError()
             values = []
             for row, event, (route, session_id) in zip(page, events, routes):
+                if route == 'removed':
+                    # A delivered result outlives its chat and keeps its owner binding;
+                    # its exact acknowledged receipt is still required. Anything not
+                    # delivered has no chat left to prove a route, as before.
+                    route, session_id = (
+                        ('owned', session_id)
+                        if (row['route'], row['state']) == ('owned', 'delivered')
+                        else ('quarantined', None))
                 record = self._record(row, route, session_id, event)
                 bound = route == 'owned' and record['state'] == 'delivered'
                 values.append((snap, row['event_id'], *(record[name] for name in _RECORD_FIELDS),
