@@ -142,3 +142,36 @@ def test_the_workflow_step_names_the_tested_run_after_a_late_answer(tmp_path, mo
         return copy.deepcopy(api[path])
     assert tested_run.main(get=get, sleep=waits.append) == 0
     assert output.read_text() == 'tested_run=70\n' and len(waits) == 1
+
+
+def test_slow_answers_end_early_enough_to_run_every_suite(tmp_path, monkeypatch):
+    """The job must report before its own limit, or the gate blocks main."""
+    from pathlib import Path
+    import yaml
+    from deploy import tested_run
+    output, clock, limits = tmp_path / 'output', [0.0], []
+    monkeypatch.setenv('GITHUB_OUTPUT', str(output))
+    monkeypatch.setenv('GITHUB_SHA', SHA)
+    monkeypatch.setattr(tested_run.time, 'monotonic', lambda: clock[0])
+
+    def slow(command, *, timeout, **kwargs):
+        limits.append(timeout)
+        clock[0] += timeout  # Every call uses all the time that it may use.
+        raise tested_run.subprocess.TimeoutExpired(command, timeout)
+    monkeypatch.setattr(tested_run.subprocess, 'run', slow)
+    assert tested_run.main(sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)) == 0
+    assert output.read_text() == 'tested_run=\n' and limits
+
+    answers = github()
+
+    def almost_slow(command, *, timeout, **kwargs):
+        clock[0] += timeout - .001
+        path = command[-1].removeprefix('repos/lindayi/hermes-mobile/')
+        answer = {} if path.endswith('artifacts?per_page=100') else answers[path]
+        return type('Answer', (), {'stdout': tested_run.json.dumps(answer)})
+    monkeypatch.setattr(tested_run.subprocess, 'run', almost_slow)
+    start = clock[0]
+    assert tested_run.main(sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)) == 0
+    workflow = yaml.safe_load((Path(__file__).resolve().parents[1] / '.github/workflows/ci.yml').read_text())
+    limit = workflow['jobs']['reuse']['timeout-minutes'] * 60
+    assert clock[0] - start <= limit / 2, 'leave time for the checkout and the runner'

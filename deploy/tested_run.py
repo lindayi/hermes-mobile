@@ -92,14 +92,26 @@ def find_tested_run(sha, get):
         raise NotTested('Unreadable evidence from GitHub') from error
 
 
-def _gh(path):
+def _gh(path, timeout=20):
     answer = subprocess.run(['gh', 'api', '--hostname', 'github.com', f'repos/{REPOSITORY}/{path}'],
-                            check=True, capture_output=True, text=True, timeout=60)
+                            check=True, capture_output=True, text=True, timeout=timeout)
     return json.loads(answer.stdout)
 
 
-def main(*, get=_gh, sleep=time.sleep, attempts=3):
+def _gh_within(seconds):
+    """Read from GitHub until the time is used up, so the job always reports an answer."""
+    end = time.monotonic() + seconds
+
+    def get(path):
+        left = end - time.monotonic()
+        _require(left > 0, 'GitHub answers too slowly')
+        return _gh(path, timeout=min(20, left))
+    return get
+
+
+def main(*, get=None, sleep=time.sleep, attempts=3):
     """Workflow step: name the tested run, or nothing so that every suite runs."""
+    get = get or _gh_within(90)
     found = ''
     for attempt in range(attempts):
         try:
