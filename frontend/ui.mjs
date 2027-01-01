@@ -236,10 +236,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   // and `content` holds the chat. On a narrow screen both are the same node. When a wide
   // screen gets narrow with a chat open, the page is kept aside until Back or a wide screen.
   const wideScreen=win.matchMedia?.('(min-width: 900px)');
-  let wide=false,side=null,page=null,pageVersion=0,pageTop=0,stopPage=null,listChanged=null;
+  let wide=false,side=null,page=null,placed=false,pageVersion=0,pageTop=0,stopPage=null,listChanged=null;
   const apart=()=>page!==content,chatOpen=()=>Boolean(content?.classList.contains('conversation'));
   const openId=()=>apart() && chatOpen()?state.session?.id:null;
   const listShown=()=>state.view==='chats' && Boolean(page?.isConnected) && !page.classList.contains('conversation');
+  // A notification that could not be opened belongs to the chat side, never to the list side.
+  const failedOpen=()=>Boolean(content?.querySelector('.notification-target-retry'));
   const noChat=()=>h('p',{class:'no-chat muted'},state.user?.status==='ready'?'No chat is open. Choose a session or start a new chat.':'No chat is open.');
   const backLabel=()=>apart() && !wide && state.view!=='chats'?'Back':'Back to chats';
   function leavePage(){listChanged=null;reader?.close(false);stopPage?.();stopPage=null;}
@@ -272,12 +274,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   function onWidth(){
     if(destroyed || wide===wideScreen.matches || !content?.isConnected)return;
-    const focused=doc.activeElement,moves=!chatOpen();wide=wideScreen.matches;
+    const focused=doc.activeElement,moves=!chatOpen() && !failedOpen();wide=wideScreen.matches;
     if(wide){
       if(page!==content){placeSides();showPage();}
-      else if(moves){
+      else if(moves && placed){
         pageTop=content.scrollTop;const nodes=[...content.childNodes];placeSides();page=side;side.append(...nodes);content.replaceChildren(noChat());showPage();
-      }else{placeSides();page=side;void navigate('chats',{quiet:true});}
+      }else{placeSides();page=side;if(moves)content.replaceChildren(noChat());void navigate('chats',{quiet:true});}
     }else{
       pageTop=side.scrollTop;const kept=side;placeSides();
       if(moves){side=kept;takePageBack();}
@@ -299,7 +301,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       }),'primary nav-new',{'aria-label':'New chat',hidden:state.user?.status!=='ready'}));
     root.replaceChildren(h('a',{class:'skip-link',href:'#main'},'Skip to content'),h('div',{class:'app-shell'},
       notice,content,nav));
-    wide=Boolean(wideScreen?.matches);side=null;page=content;
+    wide=Boolean(wideScreen?.matches);side=null;page=content;placed=false;
     if(wide){placeSides();page=side;content.replaceChildren(noChat());}
   }
   const markTab=view=>{for(const item of nav.querySelectorAll('[data-view]'))item.setAttribute('aria-current',item.dataset.view===view?'page':'false');};
@@ -320,7 +322,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       disconnect();leaveConversation();routeVersion++;
       content.classList.remove('conversation');
     }else if(!quiet && !chatOpen()){routeVersion++;content.replaceChildren(noChat());}
-    leavePage();if(!wide){side=null;page=content;}
+    leavePage();placed=true;if(!wide){side=null;page=content;}
     if(state.user?.status !== 'ready') view='settings';
     state.view = view;
     const version = ++pageVersion;

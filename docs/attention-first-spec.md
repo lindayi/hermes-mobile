@@ -123,7 +123,8 @@ arguments, results or private text are added.
 At 900 px and wider, the list stays beside the open chat. Each side scrolls by
 itself. Changing the width keeps the draft, the open chat and the run. Only one
 chat is live at a time. Below 900 px the places and controls do not change. At every
-width, a new width of the chat keeps the paragraph that is being read.
+width, a new width of the chat keeps the words that are being read, also while an
+answer grows below them.
 
 Acceptance cases at 900 px and wider:
 
@@ -144,7 +145,8 @@ Acceptance cases at 900 px and wider:
 9. Clear local drafts also empties the message box of the chat beside Settings. The
    chat opens again and its run continues.
 10. When a notification could not be opened, its message on the right goes away as
-    soon as a place opens on the left. A late answer then opens nothing.
+    soon as a place opens on the left. A late answer then opens nothing. When the
+    screen gets wide or narrow, the message stays and the list still opens.
 
 ## Out of scope
 

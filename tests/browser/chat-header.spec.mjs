@@ -41,7 +41,9 @@ test('compact chat header preserves space, title editing, draft and connection s
   await mkdir(artifactURL(),{recursive:true});
   for(const theme of ['light','dark'])for(const viewport of [{width:320,height:568},{width:390,height:844},{width:844,height:390},{width:1280,height:900}]){
    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-   await page.setViewportSize(viewport);const wide=viewport.width>=900,box=await header.boundingBox(),b=wide?null:await back.boundingBox(),e=await edit.boundingBox(),main=await page.locator('#main').boundingBox();
+   // The size can change before the page has placed its two sides.
+   await page.setViewportSize(viewport);const wide=viewport.width>=900;await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,wide);
+   const box=await header.boundingBox(),b=wide?null:await back.boundingBox(),e=await edit.boundingBox(),main=await page.locator('#main').boundingBox();
    assert.ok(box.height<=60,`single compact header at ${viewport.width}: ${box.height}`);
    assert.ok(box.y>=0 && box.y<=4,`header is at top, not an implicit grid row: ${box.y}`);
    assert.ok(Math.abs(box.x-main.x)<1 && Math.abs(box.width-main.width)<1,`edge-to-edge header at ${viewport.width}: ${JSON.stringify({box,main})}`);

@@ -11,7 +11,7 @@ const now=Math.floor(Date.now()/1000);
 const running={id:'r',session_id:'s',status:'running',input:'Go',created_at:now-60};
 const approval=(id,session)=>({id,run_id:`run-${id}`,run_session_id:session,request_id:`q-${id}`,session_id:session,status:'pending',title:'Run a command',command:'synthetic command',action:'terminal',choices:['once','deny'],executable:true,expires_at:now+1500});
 
-async function open({width=1180,run=null,approvals=[],status={},query='',target=null}={}) {
+async function open({width=1180,run=null,approvals=[],status={},query='',target=null,list=true}={}) {
   const dom=new JSDOM('<div id="app"></div>',{url:`https://fixture.test/hermes/${query}`,pretendToBeVisual:true}),win=dom.window,doc=win.document,streams=[],media=new Set();
   const server={user:'owner',run,approvals,requests:[],targets:0,items:[{id:'s',title:'First chat',updated_at:now-5,run_status:status.s || (run?'running':'completed')},{id:'two',title:'Second chat',updated_at:now-9,run_status:status.two || 'completed'}]};
   const h={win,doc,server,streams,width,$:selector=>doc.querySelector(selector),all:selector=>[...doc.querySelectorAll(selector)],
@@ -21,10 +21,10 @@ async function open({width=1180,run=null,approvals=[],status={},query='',target=
     async chat(id){h.row(id).click();await waitFor(()=>h.$('.composer .photo-input'),'the chat opens');await tick();},
     async place(view){h.$(`[data-view="${view}"]`).click();await tick();await tick();},
     async resize(next){h.width=next;for(const fn of [...media])fn({matches:next>=900});win.dispatchEvent(new win.Event('resize'));await tick();await tick();},
-    end(){app.destroy();win.close();}};
+    end(){app?.destroy();win.close();}};
   win.matchMedia=query=>{const wide=/min-width:\s*900px/.test(query);return {media:query,get matches(){return wide?h.width>=900:true;},addEventListener(_,fn){if(wide)media.add(fn);},removeEventListener(_,fn){media.delete(fn);}};};
   win.EventSource=class {constructor(){this.on={};streams.push(this);}addEventListener(name,fn){this.on[name]=fn;}close(){this.closed=true;}};
-  const app=await mountApp(doc,{clear(){},async request(path,options={}){
+  let app;const mounted=mountApp(doc,{clear(){},async request(path,options={}){
     server.requests.push(`${options.method || 'GET'} ${path}`);
     if(!server.user)throw Object.assign(new Error('Signed out'),{status:401});
     if(path==='/auth/me')return {user:{id:server.user,status:'ready',role:'owner',profile:'default'}};
@@ -32,12 +32,14 @@ async function open({width=1180,run=null,approvals=[],status={},query='',target=
     if(path.startsWith('/sessions?'))return {items:structuredClone(server.items),total:server.items.length,deletion_available:true};
     const read=/^\/sessions\/([^/]+)\/messages/.exec(path);
     if(read)return {items:[{id:`${read[1]}-1`,role:'assistant',content:`Answer in ${read[1]}`,timestamp:now-30}],offset:0,total:1,run:read[1]==='s'?server.run:null,last_run:null};
+    const one=/^\/sessions\/([^/?]+)$/.exec(path);if(one && !options.method)return server.items.find(item=>item.id===one[1]);
+    if(path==='/runs/r2')return {id:'r2',session_id:'two',status:'completed',input:'Go',output:'Done',created_at:now-60};
     if(options.method==='DELETE'){const id=path.split('/')[2];server.items=server.items.filter(item=>item.id!==id);return {id,deleted:true};}
     if(path==='/approvals' || path.startsWith('/approvals?'))return {items:server.approvals,complete:true};
     if(path.startsWith('/approvals/'))return server.approvals.find(item=>path.endsWith(item.id));
     return {items:[]};
   }},win);
-  await waitFor(()=>h.row('s'),'the list opens');return h;
+  const ready=mounted.then(value=>{app=value;});if(list){await ready;await waitFor(()=>h.row('s'),'the list opens');}else await tick();return h;
 }
 
 test('below 900 px one place shows at a time, as before',async()=>{
@@ -128,5 +130,19 @@ test('Clear local drafts also empties the box of the chat beside Settings',async
     assert.equal(h.box().value,'');assert.equal(h.heading(),'Settings');assert.match(h.main().textContent,/Answer in s/,'the chat stays open');
     assert.equal(h.streams.filter(stream=>!stream.closed).length,1);assert.deepEqual(h.sent().filter(line=>/runs/.test(line)),[]);
     assert.equal(Object.values({...h.win.sessionStorage}).some(value=>value.includes('Private words')),false);
+  }finally{h.end();}
+});
+test('a failed notification stays on the right when the screen gets wide, and the list opens beside it',async()=>{
+  const h=await open({width:390,query:'?notification=n1',target:n=>n===1?down():{kind:'inbox'},list:false});try{
+    await waitFor(()=>h.$('.notification-target-retry button:not([disabled])'),'the failure shows');await h.resize(1180);
+    await waitFor(()=>h.side()?.contains(h.row('s')),'the list opens');assert.ok(h.main().querySelector('.notification-target-retry'));assert.equal(h.all('.notification-target-retry').length,1);
+    await h.resize(390);assert.ok(h.main().querySelector('.notification-target-retry'),'it stays when the screen gets narrow');await h.resize(1180);
+    h.$('.notification-target-retry button').click();await waitFor(()=>h.heading()==='Scheduled','the retry works');assert.ok(h.main().querySelector('.no-chat'));assert.equal(h.server.targets,2);
+  }finally{h.end();}
+});
+test('a screen that gets wide while a notification is looked up has the list, and then the chat',async()=>{
+  let late;const h=await open({width:390,query:'?notification=n1',target:()=>new Promise(done=>{late=done;}),list:false});try{
+    await waitFor(()=>late,'it is looked up');await h.resize(1180);await waitFor(()=>h.side()?.contains(h.row('s')),'the list opens');assert.ok(h.main().querySelector('.no-chat'));
+    late({kind:'request',session_id:'two',run_id:'r2'});await waitFor(()=>h.$('.composer .photo-input'),'the chat opens');assert.equal(h.row('two').getAttribute('aria-current'),'true');
   }finally{h.end();}
 });
