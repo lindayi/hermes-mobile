@@ -1,6 +1,5 @@
 """Private file attachments: storage, routes and runs. Synthetic bytes only."""
 import errno
-import gc
 import io
 import json
 import os
@@ -24,13 +23,6 @@ from test_photo_attachments import photo_client, photo_operator, photo_operator_
 
 MIB = 1024 * 1024
 FILES = BASE + '/sessions/wa-1/files'
-
-
-@pytest.fixture(autouse=True, scope='module')
-def _collect_garbage():
-    """Descriptors that wait in reference cycles must not close inside a later test that counts them."""
-    yield
-    gc.collect()
 
 
 def archive(*names):

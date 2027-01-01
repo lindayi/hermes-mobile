@@ -215,6 +215,15 @@ using('a saved message shows its files as downloads, and an expired one by name'
   assert.equal(bad.hasAttribute('href'),false);assert.equal(unnamed.getAttribute('aria-label'),'Download File, 2 bytes');
 });
 
+using('Activity does not show the path of a file that the agent opens',{history:[
+  {id:1,role:'user',content:'Read it',timestamp:1},
+  {id:2,role:'assistant',content:'',timestamp:2,tool_calls:[['read_file',{path:`/state/attachments/files/${'0a1b2c3d'.repeat(4)}.pdf`}],['terminal',{command:`du -h /state/attachments/files/${'0a1b2c3d'.repeat(4)}.pdf`}]]
+    .map(([name,args],index)=>({id:`c${index}`,function:{name,arguments:JSON.stringify(args)}}))},
+  {id:3,role:'assistant',content:'Done',timestamp:3}]},async h=>{
+  assert.equal(h.doc.querySelectorAll('.tool-summary').length,2);
+  assert.doesNotMatch(h.doc.querySelector('.messages').textContent,/attachments|0a1b2c3d/);
+});
+
 test('a sent message and the same message from history look equal',async()=>{
   const h=await open();
   try{

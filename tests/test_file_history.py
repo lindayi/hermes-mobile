@@ -315,3 +315,14 @@ def test_a_background_result_finds_the_turn_that_had_files(tmp_path):
             row = db.execute('SELECT * FROM runs WHERE id=?', (run['id'],)).fetchone()
             assert BackgroundDeliveryService._native_origin(
                 chat.user, row, anchor, db, native, {}, _ProofBudget()) == saved
+
+
+def test_the_summary_of_a_tool_that_opens_a_file_does_not_show_its_path(tmp_path):
+    with chat_with(tmp_path) as chat:
+        run, sent = chat.send()
+        path = str(chat.app.state.attachments.files.resolve() / (run['attachment_ids'][0] + '.pdf'))
+        calls = [{'id': name, 'function': {'name': name, 'arguments': json.dumps(arguments)}} for name, arguments in (
+            ('read_file', {'path': path}), ('terminal', {'command': 'du -h ' + path}), ('search_files', {'pattern': 'a', 'path': path}))]
+        chat.write(('user', sent, None), ('assistant', '', json.dumps(calls)), ('assistant', ANSWER, None))
+        shown = [call['summary'] for row in chat.read()['items'] for call in row.get('tool_calls') or ()]
+        assert len(shown) == 3 and not [text for text in shown if 'attachments' in text or run['attachment_ids'][0] in text]
