@@ -116,7 +116,7 @@ def test_attention_foreign_receipt_cannot_hide_or_retarget_owned_notice(attentio
         db.execute('UPDATE background_receipts SET inbox_id=? WHERE inbox_id=?', (notice['id'], foreign_bg))
     service.background_link = lambda *args: 'foreign-chat'
     page = client.get(BASE + '/inbox').json()
-    assert page == {'items': [notice], 'read_count': 0}
+    assert page == {'items': [notice], 'read_count': 0, 'unread_count': 1}
     service.mark_read(owner, notice['id'])
     service.mark_read('foreign', foreign_notice['id'])
     assert client.get(BASE + '/inbox').json()['read_count'] == 1
@@ -169,7 +169,7 @@ def test_attention_receipt_provenance_wins_over_nonbackground_category(attention
     item_id = background(service, user['id'], 'receipt')
     with service._db() as db:
         db.execute('INSERT INTO notification_policy VALUES(?,?,NULL,NULL)', (item_id, 'operational'))
-    assert client.get(BASE + '/inbox').json() == {'items': [], 'read_count': 0}
+    assert client.get(BASE + '/inbox').json() == {'items': [], 'read_count': 0, 'unread_count': 0}
 
 
 def test_request_and_session_approval_rows_are_hidden_without_changing_push_storage(attention_env):
@@ -414,3 +414,18 @@ def test_notification_target_lookup_is_owner_scoped_and_binds_request_or_approva
     assert client.get(BASE + f"/inbox/{request['id']}/target").status_code == 404
     assert client.get(BASE + f"/inbox/{foreign['id']}/target").status_code == 404
     assert client.get(BASE + '/inbox/foreign-notice/target').status_code == 404
+
+
+def test_new_results_are_counted_without_approvals_and_reach_the_session_list(attention_env):
+    service, client, now, user = attention_env
+    owner = user['id']
+    for name in ('one', 'two', 'three'):
+        service.ingest(owner, name, name, 'Result', None, silent=True, category='scheduled')
+    items = client.get(BASE + '/inbox').json()
+    assert items['unread_count'] == 3 and service.unread_count(owner) == 3
+    service.mark_read(owner, items['items'][0]['id'])
+    background(service, owner, 'category', 'hidden')
+    assert service.unread_count(owner) == 2 and client.get(BASE + '/inbox').json()['unread_count'] == 2
+    assert service.unread_count('foreign') == 0
+    service.mark_all_read(owner)
+    assert service.unread_count(owner) == 0

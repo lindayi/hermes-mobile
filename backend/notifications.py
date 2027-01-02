@@ -696,6 +696,13 @@ class NotificationService:
                 AND {_attention_visible_sql(db)}''',
                 (user_id,)).fetchone()[0]
 
+    def unread_count(self, user_id):
+        visible_approvals = self._inbox_approval_ids(user_id)
+        with self._db() as db:
+            self._set_attention_approvals(db, visible_approvals)
+            return db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=0
+                AND {_attention_visible_sql(db)}''', (user_id,)).fetchone()[0]
+
     def inbox_page(self, user_id, limit=100, offset=0):
         visible_approvals = self._inbox_approval_ids(user_id)
         with self._db() as db:
@@ -711,9 +718,9 @@ class NotificationService:
                                       (item['id'],)).fetchone()
                 if metadata:
                     item.update(dict(metadata))
-            read_count = db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=1
-                AND {visible}''', (user_id,)).fetchone()[0]
-            return {'items': items, 'read_count': read_count}
+            counts = dict(db.execute(f'''SELECT read,count(*) FROM inbox WHERE user_id=?
+                AND {visible} GROUP BY read''', (user_id,)).fetchall())
+            return {'items': items, 'read_count': counts.get(1, 0), 'unread_count': counts.get(0, 0)}
 
     def list_inbox(self, user_id, limit=100, offset=0):
         visible_approvals = self._inbox_approval_ids(user_id)

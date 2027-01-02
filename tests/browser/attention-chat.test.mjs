@@ -75,7 +75,7 @@ test('model and context are in details, not in a strip above the message box',as
     assert.equal(h.doc.querySelector('.technical-strip'),null);
     const head=h.doc.querySelector('.conversation-head');assert.ok(h.named('New chat',head));
     h.named('Session details',head).click();await tick();
-    const sheet=h.doc.querySelector('[role=dialog]');assert.match(sheet.textContent,/test-model/);assert.match(sheet.textContent,/100 \/ 1000/);assert.ok(h.named('Rename session',sheet));
+    const sheet=h.doc.querySelector('[role=dialog]');assert.match(sheet.textContent,/test-model/);assert.match(sheet.textContent,/100 of 1,000 tokens/);assert.ok(h.named('Rename session',sheet));
   }finally{h.end();}
 });
 

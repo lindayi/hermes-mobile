@@ -253,3 +253,15 @@ async def test_catalog_status_and_pending_reads_all_run_off_loop(deletion_app, m
     assert seen == ['catalog', 'statuses', 'pending']
     assert page['total'] == 2
     assert [item['id'] for item in page['items']] == ['wa-1']
+
+
+def test_the_list_gives_the_number_of_new_results_and_opens_without_it(deletion_app, monkeypatch):
+    app, client, user, _, _ = deletion_app
+    app.state.notifications.ingest(user['id'], 'one', 'Result', 'Text', None, silent=True, category='scheduled')
+    assert client.get(BASE + '/sessions').json()['unread_results'] == 1
+
+    def broken(_):
+        raise RuntimeError('synthetic')
+    monkeypatch.setattr(app.state.notifications, 'unread_count', broken)
+    page = client.get(BASE + '/sessions')
+    assert page.status_code == 200 and page.json()['items'] and 'unread_results' not in page.json()
