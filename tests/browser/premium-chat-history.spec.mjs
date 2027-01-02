@@ -146,7 +146,7 @@ test('the older messages line keeps its height while it loads, also with large t
   const measure=()=>line.evaluate(node=>({height:node.getBoundingClientRect().height,next:document.querySelector('.messages .message').getBoundingClientRect().top-node.getBoundingClientRect().top,fits:node.scrollWidth<=node.clientWidth}));
   for(const size of [16,20,24,28,32,36,40]){
     await page.evaluate(value=>{document.documentElement.style.fontSize=`${value}px`;},size);await line.scrollIntoViewIfNeeded();const before=await measure();
-    let release;state.hold=new Promise(resolve=>{release=resolve;});await line.click();await page.getByText('Loading older messages…').waitFor();
+    let release;state.hold=new Promise(resolve=>{release=resolve;});await line.click();await line.getByText('Loading older messages…').waitFor();
     assert.deepEqual(await measure(),before,`${size}px text`);assert.equal(before.fits,true);state.hold=null;release();await page.getByText('Load older messages',{exact:true}).waitFor();
   }
   assert.deepEqual(errors,[]);

@@ -1496,8 +1496,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     messages.prepend(turnHint);
     let more,latest=null,renderApprovals=()=>{},settleSavedSend=()=>{},approvalHistoryReader=null;
     // One line at the top. Its height stays the same, so the messages do not move.
+    const olderStatus=h('p',{class:'sr-only',role:'status'});
     const sayOlder=busy=>{
       if(!more)return;
+      olderStatus.textContent=busy?'Loading older messages…':'';
       if(busy)more.setAttribute('aria-busy','true');else more.removeAttribute('aria-busy');
       more.replaceChildren(h('span',{},...(busy?[statusSymbol('running'),'Loading older messages…']:['Load older messages'])));
     };
@@ -3406,7 +3408,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
     // Text has a height only in the page, so a saved draft is measured again here.
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,runLine,composer);rowBox();
+    content.replaceChildren(header,approvalNotice,olderStatus,messages,h('div',{class:'jump-slot'},jump),queue.element,runLine,composer);rowBox();
     if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
     latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;composerAction.steps=folds.steps;

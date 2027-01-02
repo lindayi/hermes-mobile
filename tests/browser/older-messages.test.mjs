@@ -71,8 +71,10 @@ test('the way to older messages is a quiet line that says when it loads',async()
   const h=await open(350);try{
     const line=h.button();assert.equal(line.className,'older-messages','not a boxed button');assert.equal(line.querySelector('svg'),null);line.focus();
     const release=h.pause();line.click();await tick();
+    const said=[...h.doc.querySelectorAll('[role=status].sr-only')].find(node=>node.textContent==='Loading older messages…');
+    assert.ok(said,'a screen reader hears it without moving the focus');assert.equal(h.messages.contains(said),false);
     assert.equal(line.textContent,'Loading older messages…');assert.ok(line.querySelector('.progress-ring'));assert.equal(line.getAttribute('aria-busy'),'true');
-    release();await tick();assert.equal(h.button(),line,'the same line says what it does again');assert.equal(line.querySelector('svg'),null);assert.equal(line.hasAttribute('aria-busy'),false);
+    release();await tick();assert.equal(h.button(),line,'the same line says what it does again');assert.equal(line.querySelector('svg'),null);assert.equal(line.hasAttribute('aria-busy'),false);assert.equal(said.isConnected,true);assert.equal(said.textContent,'');
     h.server.fail=503;await h.wheel(300);assert.equal(h.button(),line,'also after a failure');
   }finally{h.end();}
 });

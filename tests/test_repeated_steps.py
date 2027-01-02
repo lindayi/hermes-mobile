@@ -134,6 +134,36 @@ def test_calls_without_one_clear_identity_all_show(tmp_path, first, second):
     assert ids(body) == [1, 2, 3, 4, 5]
 
 
+@pytest.mark.parametrize('broken', [
+    lambda good: json.dumps({'x': json.loads(good)[0]}), lambda good: json.dumps([*json.loads(good), 5])], ids=['object', 'extra'])
+def test_a_malformed_list_of_calls_never_hides_a_good_one(tmp_path, broken):
+    body = page(tmp_path, [('user', 'Ask', None, 1, 1), ('assistant', '', call('a'), 2, 0), ('tool', FULL, 'a', 3, 0),
+                           ('assistant', '', broken(call('a')), 2, 1), ('tool', SHORT, 'a', 3, 1), ('assistant', 'Answer', None, 4, 1)])
+    assert {2, 4} <= set(ids(body))
+
+
+def test_a_result_belongs_to_the_call_of_its_own_tool(tmp_path):
+    body = page(tmp_path, [('user', 'Ask', None, 1, 0), ('assistant', '', call('a'), 2, 0), ('tool', FULL, 'a', 3, 0),
+                           ('assistant', '', call('a', name='web_search'), 2.5, 0), ('assistant', 'Answer', None, 4, 0),
+                           ('tool', SHORT, 'a', 3, 0)])
+    assert ids(body) == [1, 2, 3, 4, 5]
+
+
+def test_two_live_results_keep_every_row(tmp_path):
+    body = page(tmp_path, [('user', 'Ask', None, 1, 1), ('assistant', '', call('a'), 2, 0), ('tool', FULL, 'a', 3, 1),
+                           ('assistant', '', call('a', arguments='{}'), 2, 1), ('tool', SHORT, 'a', 3, 1), ('assistant', 'Answer', None, 4, 1)])
+    assert ids(body) == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_step_stays_in_its_turn_when_its_live_copy_is_after_a_later_question(tmp_path):
+    turn = [('user', 'Ask', None, 1, 0), ('assistant', '', call('a'), 2, 0), ('tool', FULL, 'a', 3, 0),
+            ('assistant', 'Answer', None, 4, 0), ('user', 'Next', None, 5, 1)]
+    for name, rows in (('pair', [('assistant', '', call('a', arguments='{}'), 2, 1), ('tool', SHORT, 'a', 3, 1)]),
+                       ('result', [('tool', SHORT, 'a', 3, 1)]), ('equal', [('assistant', '', call('a'), 2, 1), ('tool', FULL, 'a', 3, 1)])):
+        (tmp_path / name).mkdir()
+        assert ids(page(tmp_path / name, [*turn, *rows, ('assistant', 'Done', None, 6, 1)])) == [1, 2, 3, 4, 5, 6 + len(rows)], name
+
+
 def test_a_call_id_that_a_later_turn_uses_again_keeps_each_result_in_its_turn(tmp_path):
     body = page(tmp_path, [('user', 'Ask', None, 1, 0), ('assistant', '', call('a'), 2, 0), ('tool', FULL, 'a', 3, 0),
                            ('assistant', 'Answer', None, 4, 0), ('tool', FULL + ' ', 'a', 3, 0), ('user', 'Next', None, 5, 1),
@@ -155,6 +185,9 @@ def test_an_uncertain_effect_stays_uncertain(tmp_path):
         db.execute("UPDATE messages SET effect_disposition='unknown' WHERE id=5")
     body = NativeCatalog({'default': tmp_path}).messages('default', 's')
     assert ids(body) == [1, 2, 3, 4] and body['items'][2]['status'] == 'unknown'
+    with sqlite3.connect(tmp_path / 'state.db') as db:
+        db.execute('UPDATE messages SET content=? WHERE id=3', (FULL,))
+    assert NativeCatalog({'default': tmp_path}).messages('default', 's')['items'][2]['status'] == 'unknown', 'also when the shown one says success'
 
 
 def compressed_chat(chat):  # noqa: F811
@@ -208,3 +241,10 @@ def test_a_different_message_with_equal_words_and_time_is_not_the_anchor(chat): 
         assert _shown_anchor(db, 'wa-1', columns, run, anchor)['message_id'] == old
         db.execute("UPDATE messages SET platform_message_id='one' WHERE id=?", (new,))
         assert _shown_anchor(db, 'wa-1', columns, run, anchor)['message_id'] == new
+        # A question between them may only be one from before the admission, saved again.
+        between = new + 1
+        db.execute('UPDATE messages SET id=? WHERE id=?', (new + 2, new))
+        db.execute("INSERT INTO messages(id,session_id,role,content,timestamp) VALUES(?,'wa-1','user','Other request',500)", (between,))
+        assert _shown_anchor(db, 'wa-1', columns, run, anchor)['message_id'] == old
+        db.execute("UPDATE messages SET content='Earlier question',timestamp=100 WHERE id=?", (between,))
+        assert _shown_anchor(db, 'wa-1', columns, run, anchor)['message_id'] == new + 2
