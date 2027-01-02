@@ -349,7 +349,8 @@ button{font-size:var(--m)}
 .page-top{position:sticky;top:0;z-index:4;margin:0 0 12px;padding:calc(12px + env(safe-area-inset-top)) 0 8px;background:var(--bg);box-shadow:-6px 0 var(--bg),6px 0 var(--bg)}
 .page-top>.page-heading{min-height:44px;margin:0}.page-top>.search{margin:8px 0 0}
 /* A row that gets focus or is looked up does not stop behind the title row. */
-.content:not(.conversation),.side{scroll-padding-top:calc(80px + env(safe-area-inset-top))}
+.content:not(.conversation),.side{--title-row:calc(36px + max(44px,1.5*var(--xxl)) + env(safe-area-inset-top));scroll-padding-top:var(--title-row)}
+:is(.content,.side):has(>.page-top>.search:not([hidden])){scroll-padding-top:calc(var(--title-row) + 32px + max(24px,1.5*var(--l)))}
 .page-tools{display:flex;align-items:center;gap:4px;flex:none}
 .page-heading .icon-button{padding:0;color:var(--text)}.page-heading .icon-button .ui-icon,.conversation-head button .ui-icon{width:20px;height:20px}.conversation-head button{color:var(--text)}.page-heading>.page-back{margin:0 -6px 0 -12px}.page-heading:has(>.page-back){justify-content:flex-start}
 .page-heading .avatar{border-radius:50%;background:var(--sand)}

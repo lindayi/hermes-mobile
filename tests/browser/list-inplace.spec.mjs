@@ -26,6 +26,7 @@ async function fixture(width=390){
     state.calls.push({path:p,method:req.method(),query:url.search});
     if(p==='/auth/me')return json({user:{id:'synthetic-owner',status:'ready'},csrf_token:'fixture'});
     if(p==='/sessions'){
+     if(state.many)return json({items:Array.from({length:40},(_,i)=>({id:`m${i}`,title:`Many fixture ${i}`,updated_at:1700000000-i*60})),total:40});
      if(!state.slow)return json(result('Original fixture'));
      return new Promise(resolve=>state.reads.push({url,async finish(body,status=200){await json(body,status);resolve();}}));
     }
@@ -61,6 +62,25 @@ for(const width of [320,390])test(`generated ${width}px search/filter/page reque
   await search.focus();await search.evaluate(el=>el.setSelectionRange(3,9));await all.finish(result('All body result',97));await page.getByRole('button',{name:'All body result',exact:true}).waitFor();assert.deepEqual(await search.evaluate(el=>[el===document.activeElement,el.selectionStart,el.selectionEnd]),[true,3,9]);
   await page.getByRole('button',{name:'Next',exact:true}).click();const next=await h.read(3);assert.equal(next.url.searchParams.get('offset'),'30');assert.equal(next.url.searchParams.get('q'),'latest body / literal%');await retained(page);assert.equal(await page.getByRole('button',{name:'All body result',exact:true}).count(),1);await next.finish(result('Server page two',97));await page.getByRole('button',{name:'Server page two',exact:true}).waitFor();await retained(page);
   assert.equal(await page.getByRole('button',{name:'Previous',exact:true}).isEnabled(),true);assert.equal(await page.locator('.list-summary').count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(state.errors,[]);assert.ok(state.calls.every(c=>c.method==='GET'));
+ }finally{await h.close();}
+});
+
+test('a session that gets the focus is never behind the title row, also with Search open and large text',{timeout:30000},async()=>{
+ const h=await fixture(390),{page,state}=h;try{
+  state.many=true;await page.locator('nav').getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:'Many fixture 39',exact:true}).waitFor();
+  for(const large of [false,true])for(const search of [false,true]){
+   if(large)await page.evaluate(()=>{for(const [name,size] of [['--s','20px'],['--m','23px'],['--l','26px'],['--xl','30px'],['--xxl','42px']])document.documentElement.style.setProperty(name,size);});
+   if(search!==await page.locator('#conversation-search').isVisible())await page.getByRole('button',{name:'Search sessions',exact:true}).click();
+   await page.locator('#main').evaluate(el=>{el.scrollTop=el.scrollHeight;});await page.getByRole('button',{name:'Many fixture 39',exact:true}).focus();
+   const hidden=[];
+   for(let i=38;i>=0;i--){
+    await page.keyboard.press('Shift+Tab');
+    const gap=await page.evaluate(()=>{const row=document.activeElement;return row.matches('.session-row')?Math.round(row.getBoundingClientRect().top-document.querySelector('.page-top').getBoundingClientRect().bottom):null;});
+    if(gap!==null && gap<0)hidden.push(gap);
+   }
+   assert.deepEqual(hidden,[],`large ${large}, search ${search}`);
+  }
+  assert.deepEqual(state.errors,[]);
  }finally{await h.close();}
 });
 
