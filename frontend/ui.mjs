@@ -323,10 +323,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(wide){placeSides();page=side;content.replaceChildren(noChat());}
   }
   // New results on the Scheduled tab. A reply without the number changes nothing.
-  let newResults=0;
   function countResults(value) {
     if(!Number.isSafeInteger(value) || value<0)return;
-    newResults=value;const tab=nav?.querySelector('[data-view=scheduled]');if(!tab)return;
+    const tab=nav?.querySelector('[data-view=scheduled]');if(!tab)return;
     tab.querySelector('.nav-count')?.remove();
     if(value)tab.append(h('span',{class:'nav-count','aria-hidden':'true'},value>99?'99+':String(value)));
     tab.setAttribute('aria-label',value?`Scheduled, ${value} new result${value===1?'':'s'}`:'Scheduled');
