@@ -88,6 +88,17 @@ test('a finished turn opens to its kinds of steps, then to each step, live and r
     }finally{h.end();}
   }
 });
+test('a saved note looks like a live one, without a date or Copy, and the answer keeps both',async()=>{
+  const items=[{id:1,role:'user',content:'Ask',timestamp:100,run_id:'r',run_status:'completed',run_created_at:100,run_updated_at:163},
+    {id:2,role:'assistant',content:'A note',tool_calls:[call('1','patch','patch: a.css')],timestamp:101},{id:3,role:'tool',tool_call_id:'1',name:'patch',summary:'patch: a.css',status:'success',content:'ok',timestamp:102},
+    {id:4,role:'assistant',content:'The answer',timestamp:162}];
+  const h=await open({items,run:null});try{
+    h.press('Worked for 1m 3s · 1 step');h.press('Show each step');
+    const [note,answer]=['A note','The answer'].map(text=>[...h.messages.children].find(node=>node.textContent.includes(text)));
+    assert.equal(note.querySelector('time,button'),null);assert.equal(note.dataset.historyTime,'101','its time still places other results');
+    assert.ok(answer.querySelector('time'));assert.ok(answer.querySelector('.message-copy'));
+  }finally{h.end();}
+});
 test('a failed turn folds its steps, keeps its reason in view, and Try again only fills the box',async()=>{
   const h=await open(running());try{
     await h.emit('tool',step(1,'terminal: ls'));await h.emit('done',{status:'failed',error:'The mail server did not reply.',updated_at:163});

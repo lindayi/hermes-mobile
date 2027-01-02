@@ -64,6 +64,16 @@ test('a long command never hides how the step ended, and a short one keeps it on
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  }
 }));
+test('a saved note has the size and spacing of a live note',{timeout:45000},async()=>fixture(async({page,emit})=>{
+ emit('commentary',{id:'n',text:'A live note'});await page.locator('.live-message .activity-summary').waitFor({state:'attached'});
+ const [live,saved]=await page.evaluate(()=>{
+  const look=node=>{const text=node.querySelector('.markdown'),style=getComputedStyle(text),box=node.getBoundingClientRect(),inner=text.getBoundingClientRect();return {size:style.fontSize,color:style.color,above:Math.round(inner.top-box.top),below:Math.round(box.bottom-inner.bottom),margin:getComputedStyle(node).marginTop};};
+  const note=document.querySelector('.live-message .activity-summary'),copy=document.createElement('article');
+  copy.className='message assistant-message';copy.dataset.turnStep='true';copy.innerHTML='<div class="message-author"><span class="sr-only">Hermes</span></div><div class="markdown"><p>A saved note</p></div>';
+  document.querySelector('.messages').append(copy);const result=[look(note),look(copy)];copy.remove();return result;
+ });
+ assert.deepEqual(saved,live);
+}));
 // A step's result is quiet: words carry it. Red is for a run that failed.
 const colors={light:{verb:'rgb(93, 97, 102)',what:'rgb(26, 28, 31)'},dark:{verb:'rgb(160, 164, 169)',what:'rgb(236, 237, 237)'}};
 function contrast(a,b){const luminance=s=>{const c=s.match(/\d+/g).slice(0,3).map(n=>{const v=Number(n)/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return c[0]*.2126+c[1]*.7152+c[2]*.0722;};const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}

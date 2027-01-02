@@ -364,7 +364,8 @@ button{font-size:var(--m)}
 @supports(-webkit-line-clamp:3){.tool-words{display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}}
 .tool-note{white-space:pre-wrap}
 .tool-summary{font-style:normal;color:var(--text)}
-.activity-summary{margin:12px 0;color:var(--text)}.activity-summary .markdown{font-size:var(--m)}.activity-summary .markdown>:first-child{margin-top:0}.activity-summary .markdown>:last-child{margin-bottom:0}
+:is(.activity-summary,.assistant-message[data-turn-step]){margin:12px 0;padding:0;color:var(--text)}:is(.activity-summary,.assistant-message[data-turn-step]) .markdown{font-size:var(--m)}:is(.activity-summary,.assistant-message[data-turn-step]) .markdown>:first-child{margin-top:0}:is(.activity-summary,.assistant-message[data-turn-step]) .markdown>:last-child{margin-bottom:0}
+.assistant-message[data-turn-step]>.message-author{display:contents}
 .steps-earlier,.turn-kinds>button{display:flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--m);font-weight:400;text-align:left}
 .steps-earlier[aria-expanded=true] .disclosure-icon{transform:rotate(180deg)}
 .turn-kinds{margin:0 0 8px;font-size:var(--m);color:var(--muted)}.turn-kinds>ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}.turn-kinds li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;line-height:1.4}.turn-kinds li .ui-icon{width:16px;height:1.4em}.turn-kinds>button{font-weight:600}

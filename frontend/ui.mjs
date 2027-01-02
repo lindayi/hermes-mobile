@@ -1410,7 +1410,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(node.nodeType===11 && !node.childNodes.length)continue;
         markHistoryNode(node,item,session.id);folds.saved(node,item);
         // Text that came with tool calls is a step, as it is in the live turn.
-        if(item.role==='assistant' && item.tool_calls?.length && node.matches?.('.assistant-message'))node.dataset.turnStep='true';
+        if(item.role==='assistant' && item.tool_calls?.length && node.matches?.('.assistant-message')){
+          node.dataset.turnStep='true';
+          for(const extra of node.querySelectorAll(':scope > .message-author > :is(time,.message-copy)'))extra.remove();
+        }
         if(item.role==='assistant' && item.source==='journal' && item.run_id && item.channel!=='commentary')
           deferPublicTail(node,item.public_tail,item.observed_at,{run_id:item.run_id,session_id:item.session_id || session.id,source:item.source});
         const previous=rendered.at(-1);
