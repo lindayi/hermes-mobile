@@ -176,6 +176,7 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
   }
   function refresh({older=null,following}={}) {
     const kept=new Set(),found=turns(),owners=new Set(found.map(turn=>turn.owner)),opened=new Set();showFailures(found);
+    const held=[...trims.values()].find(part=>part.button===doc.activeElement),heldStep=held?.steps[0];
     // An older page can bring the start of a turn, which then has another owner.
     for(const [owner,part] of [...trims])if(!owners.has(owner) && untrim(owner))for(const node of part.steps)opened.add(node);
     for(const turn of found){
@@ -204,6 +205,8 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     for(const [owner,fold] of folds)if(!kept.has(owner)){
       clear(fold.steps);fold.bar.remove();fold.kinds.remove();folds.delete(owner);
     }
+    // The line that had keyboard focus can be replaced by another one for the same steps.
+    if(held && !held.button.isConnected)[...folds.values(),...trims.values()].find(part=>part.steps.includes(heldStep))?.button.focus({preventScroll:true});
     stick();
   }
   // Holds the reader's place until released, against the first thing on screen that

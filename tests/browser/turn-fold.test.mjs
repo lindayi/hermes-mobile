@@ -151,6 +151,19 @@ test('loading the start of a stopped turn keeps its earlier steps behind one lin
   }
 });
 
+test('keyboard focus on the earlier steps moves to the line that replaces them',async()=>{
+  const live=await open(running());try{
+    for(let i=0;i<5;i++)await live.emit('tool',tool(String(i)));
+    live.doc.querySelector('.steps-earlier').focus();await live.emit('done',done);
+    assert.equal(live.doc.querySelector('.steps-earlier'),null);assert.equal(live.doc.activeElement,live.lines()[0]);
+  }finally{live.end();}
+  const jobs=Array.from({length:8},(_,i)=>row(i+2,{role:'tool',tool_call_id:`j${i}`,name:'terminal',summary:`terminal: job ${i}`,status:'success',content:'ok'}));
+  const saved=await open({items:jobs.slice(3),run:null,offset:4,total:9},{items:[row(1,{role:'user',content:'Ask',run_id:'r',run_status:'cancelled'}),...jobs.slice(0,3)],offset:0,total:9});try{
+    saved.doc.querySelector('.steps-earlier').focus();await saved.older();
+    assert.equal(saved.doc.activeElement,saved.doc.querySelector('.steps-earlier'));
+  }finally{saved.end();}
+});
+
 test('a failed run says so in the chat, live and after reopening, and its steps fold',async()=>{
   const lines=h=>[...h.doc.querySelectorAll('.turn-failed>p')].map(node=>node.textContent);
   const live=await open(running());try{
