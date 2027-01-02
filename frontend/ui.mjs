@@ -4002,7 +4002,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(index>=0 && status!=='running') {
         const card=pendingTools[index].el.closest('.tool-activity');
         // A completion changes outcome, not the original receipt boundary.
-        delete next.dataset.historyTime;for(const [key,value] of Object.entries(pendingTools[index].el.dataset))if(key.startsWith('history'))next.dataset[key]=value;
+        delete next.dataset.historyTime;for(const [key,value] of Object.entries(pendingTools[index].el.dataset))if(key.startsWith('history') || key==='stepEarlier')next.dataset[key]=value;
         pendingTools[index].el.replaceWith(next);pendingTools.splice(index,1);if(!seeding)refreshToolActivity(card);
       } else {
         flushPublic();

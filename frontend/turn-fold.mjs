@@ -130,9 +130,11 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     }
     for(const row of rows)row.toggleAttribute('data-step-earlier',!shown.has(row));
     for(const node of steps)node.toggleAttribute('data-step-earlier',!shown.has(node) && node!==newest && !inside.get(node).some(row=>shown.has(row)));
-    const count=part.open?rows.length-RECENT:rows.filter(row=>!shown.has(row)).length,words=`${count} earlier step${count===1?'':'s'}`;
+    // A hidden note needs the line too, also when every step is on screen.
+    const count=part.open?rows.length-RECENT:rows.filter(row=>!shown.has(row)).length,notes=steps.filter(node=>!node.matches('.tool-activity') && node.hasAttribute('data-step-earlier')).length;
+    const of=(n,word)=>`${n} earlier ${word}${n===1?'':'s'}`,words=count?of(count,'step'):of(notes,'note');
     if(part.name.textContent!==words)part.name.textContent=words;
-    part.button.hidden=!count;part.button.setAttribute('aria-expanded',String(part.open));
+    part.button.hidden=!count && !notes;part.button.setAttribute('aria-expanded',String(part.open));
   };
   const untrim=owner=>{
     const part=trims.get(owner);if(!part)return false;

@@ -197,6 +197,29 @@ test('a step or note that the reader looks at or selected is not put behind the 
   }
 });
 
+test('a hidden note always has a line that opens it, and a late completion behind that line moves nothing',{timeout:60000},async t=>{
+  const at=(page,node,offset=0)=>node.evaluate((node,offset)=>{const view=node.closest('.messages');view.scrollTop+=node.getBoundingClientRect().top-view.getBoundingClientRect().top+offset;},offset).then(()=>page.waitForTimeout(100));
+  for(const what of ['note','completion']){
+    const {page,errors,emit}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+    const job=(i,status='completed')=>emit('tool',{tool:'terminal',tool_call_id:String(i),status,summary:`terminal: job ${i}`,observed_at:210+i}),note=(id,text)=>emit('commentary',{id,text,observed_at:240});
+    await page.locator('.live-message').waitFor();
+    if(what==='note'){
+      await note('first','The first note.');for(let i=0;i<3;i++)await job(i);await note('second','The second note.');
+      await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);
+      await at(page,page.locator('.live-message .tool-preview').first());await job(3);await page.waitForTimeout(100);
+      const hidden=await page.locator('.live-message .activity-summary').evaluateAll(nodes=>nodes.filter(node=>!node.getClientRects().length).length),line=page.locator('.live-message .steps-earlier:visible');
+      if(hidden){assert.equal(await line.count(),1,`${hidden} hidden notes need a line`);await line.click();}
+      assert.equal(await page.getByText('The first note.').isVisible(),true);
+    }else{
+      await job(0,'running');for(let i=1;i<8;i++)await job(i);await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);
+      const first=page.locator('.live-message .tool-preview').first(),watched=page.locator('.live-message .tool-preview').nth(6);assert.equal(await first.isVisible(),false);
+      await at(page,watched,-120);const before=await watched.evaluate(topOf);await job(0);await page.waitForTimeout(100);
+      assert.equal(await first.isVisible(),false,'it stays behind the line');assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`moved ${await watched.evaluate(topOf)-before}`);
+    }
+    assert.deepEqual(errors,[]);await page.close();
+  }
+});
+
 test('a reader already in the answer keeps their line when the steps above fold',{timeout:60000},async t=>{
   const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
   await page.locator('.live-message').waitFor();await steps(emit,3);const text=Array.from({length:60},(_,i)=>`Line ${i} of the answer.`).join('\n\n');
