@@ -700,8 +700,13 @@ class NotificationService:
         """New results only. Approvals are not results, and to look them up is slow."""
         with self._db(wait) as db:
             self._set_attention_approvals(db, ())
-            return db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=0
-                AND {_attention_visible_sql(db)}''', (user_id,)).fetchone()[0]
+            return self._new_results(db, user_id)
+
+    @staticmethod
+    def _new_results(db, user_id):
+        db.execute('DELETE FROM attention_approval_inbox')
+        return db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=0
+            AND {_attention_visible_sql(db)}''', (user_id,)).fetchone()[0]
 
     def inbox_page(self, user_id, limit=100, offset=0):
         visible_approvals = self._inbox_approval_ids(user_id)
@@ -718,9 +723,10 @@ class NotificationService:
                                       (item['id'],)).fetchone()
                 if metadata:
                     item.update(dict(metadata))
-            counts = dict(db.execute(f'''SELECT read,count(*) FROM inbox WHERE user_id=?
-                AND {visible} GROUP BY read''', (user_id,)).fetchall())
-        return {'items': items, 'read_count': counts.get(1, 0), 'unread_count': self.unread_count(user_id)}
+            read_count = db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=1
+                AND {visible}''', (user_id,)).fetchone()[0]
+            # Last, because it empties the list of approvals. The same read gives the rows.
+            return {'items': items, 'read_count': read_count, 'unread_count': self._new_results(db, user_id)}
 
     def list_inbox(self, user_id, limit=100, offset=0):
         visible_approvals = self._inbox_approval_ids(user_id)

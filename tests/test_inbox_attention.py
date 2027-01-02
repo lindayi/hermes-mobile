@@ -451,3 +451,23 @@ def test_the_number_of_new_results_leaves_out_approvals_and_never_looks_them_up(
     assert service.unread_count(owner) == 1 and asked == []
     page = client.get(BASE + '/inbox').json()
     assert len(page['items']) == 2 and page['unread_count'] == 1 and asked
+
+
+def test_the_rows_and_the_number_of_new_results_are_from_one_read(attention_env, monkeypatch):
+    """Another device can read a result between two reads of the store."""
+    import contextlib
+    import sqlite3
+    service, _, _, user = attention_env
+    owner, original = user['id'], service._db
+    for name in ('one', 'two', 'three'):
+        service.ingest(owner, name, name, 'Result', None, silent=True, category='scheduled')
+
+    @contextlib.contextmanager
+    def then_another_device_reads(*args, **kwargs):
+        with original(*args, **kwargs) as db:
+            yield db
+        with contextlib.closing(sqlite3.connect(service.db_path)) as other, other:
+            other.execute('UPDATE inbox SET read=1 WHERE id=(SELECT id FROM inbox WHERE read=0 LIMIT 1)')
+    monkeypatch.setattr(service, '_db', then_another_device_reads)
+    page = service.inbox_page(owner)
+    assert page['unread_count'] == sum(not item['read'] for item in page['items']) > 0
