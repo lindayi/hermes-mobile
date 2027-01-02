@@ -7,6 +7,7 @@ all six literal headers. No SDK imports, fuzzy matching, or runtime config.
 from hashlib import sha256
 from math import isfinite
 import json
+import re
 
 # Exact string producer: context_compressor.py merge-into-tail assembly. Only
 # the EMPTY prior-content variant is wholly process text; never collapse a
@@ -76,6 +77,14 @@ _HEADER_HASHES = frozenset({
     '5cd6c1b9dc95f8ff066df65c33abb66cad2718fe6f12bf736491ae9ea3b1c013',
 })
 _END = '--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---'
+# What Hermes itself writes after the end of a summary that it saves during a turn:
+# the request that still runs, or guidance already given. Both also have their own row.
+_REPEATED = re.compile(
+    re.escape('[STILL IN PROGRESS — this is the active request, restated after the compaction boundary '
+              'because it was not finished yet. Continue it; do not start over.]') + r'\n.+'
+    '|' + re.escape('[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at this position; '
+                    'not tool output and not a new delivery when replayed from conversation history]')
+    + r'\n(?:(?!\[/OUT-OF-BAND USER MESSAGE\]).)+\n\[/OUT-OF-BAND USER MESSAGE\]', re.DOTALL)
 
 
 def standalone_envelope(content, *, require_end=False):
@@ -91,6 +100,26 @@ def standalone_envelope(content, *, require_end=False):
         # Exactly one final end marker: a following live ask is not a summary.
         return body.count(_END) == 1 and body.endswith('\n' + _END)
     return not require_end
+
+
+def _marked_summary_ids(connection, session_id, columns, visibility):
+    """Summaries that Hermes marked as such, also with the running request repeated after them.
+
+    The mark is a column that only Hermes writes. Other words after the end stay a message.
+    """
+    if '_compressed_summary' not in columns:
+        return set()
+    clean = ''.join(" AND COALESCE(" + name + ",'')=''" for name in
+                    ('tool_calls', 'display_metadata', 'platform_message_id') if name in columns)
+    found = set()
+    for row in connection.execute(
+            "SELECT id,content FROM messages WHERE session_id=? AND _compressed_summary=1 AND role IN ('user','assistant')"
+            ' AND length(CAST(content AS BLOB))<=8388608' + clean + visibility, (session_id,)):
+        head, end, rest = row['content'].partition(_END)
+        if end and standalone_envelope(head + end, require_end=True) and (
+                not rest.strip() or _REPEATED.fullmatch(rest.strip())):
+            found.add(row['id'])
+    return found
 
 
 def is_context_compression(row):
@@ -241,6 +270,7 @@ def compression_ids(connection, session_id, columns):
     result.update(_retained_head_summary_ids(connection, session_id, columns))
     visibility = (' AND (active=1 OR compacted=1)' if {'active', 'compacted'} <= columns
                   else ' AND active=1' if 'active' in columns else '')
+    result.update(_marked_summary_ids(connection, session_id, columns, visibility))
     if 'display_kind' in columns:
         for row in connection.execute('SELECT ' + fields + ' FROM messages WHERE session_id=?'
                                       + visibility + " AND display_kind='hidden'", (session_id,)):

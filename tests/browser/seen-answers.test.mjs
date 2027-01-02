@@ -53,6 +53,12 @@ test('a hidden page waits until it is visible',async()=>{
   }finally{h.end();}
 });
 
+test('a finished run that the page still gives as its own turn is seen when the chat opens',async()=>{
+  const h=await open({items:[],total:0,run:{id:'r',session_id:'s',status:'completed',input:'Ask',output:'Answer',created_at:100,updated_at:140}});try{
+    assert.deepEqual(h.seen,MARK);
+  }finally{h.end();}
+});
+
 test('a live answer is seen when it finishes, not before',async()=>{
   const h=await open(running);try{
     await h.emit('delta',{text:'Part',observed_at:110});assert.deepEqual(h.seen,[]);

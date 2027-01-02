@@ -513,3 +513,43 @@ def test_legacy_schema_without_provenance_keeps_full_reserved_text(tmp_path):
     content = PREFIXES[0] + '\nBody\n\n' + END
     catalog, _ = database(tmp_path, [dict(role='user', content=content)], sidecar=False)
     assert catalog.messages('default', 's')['items'][0]['role'] == 'user'
+
+
+RESTATED = ('\n\n[STILL IN PROGRESS — this is the active request, restated after the compaction boundary '
+            'because it was not finished yet. Continue it; do not start over.]\n')
+GUIDED = ('\n\n[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at this position; '
+          'not tool output and not a new delivery when replayed from conversation history]\n'
+          'Shorter\n[/OUT-OF-BAND USER MESSAGE]')
+
+
+def flagged(tmp_path, content, flag=1, **changes):
+    """A carrier that Hermes saved in the middle of a turn, with its own mark."""
+    catalog, db = database(tmp_path, [
+        dict(role='user', content='Long task', active=0, compacted=1),
+        dict(role='assistant', content='Earlier step', active=0, compacted=1),
+        dict(role='assistant', content='Kept step'),
+        dict(role='user', content=content, **changes)])
+    with sqlite3.connect(db) as c:
+        c.execute('ALTER TABLE messages ADD COLUMN _compressed_summary INTEGER NOT NULL DEFAULT 0')
+        c.execute('UPDATE messages SET _compressed_summary=? WHERE id=4', (flag,))
+    return catalog.messages('default', 's')['items'][-1]
+
+
+@pytest.mark.parametrize('end,changes', [
+    (RESTATED + 'Long task', {}), (GUIDED, {'display_kind': 'steer'}), ('', {})], ids=['request', 'guidance', 'alone'])
+def test_a_marked_summary_that_repeats_the_running_request_is_process_history(tmp_path, end, changes):
+    content = PREFIXES[0] + '\nBody\n\n' + END + end
+    item = flagged(tmp_path, content, **changes)
+    assert (item['role'], item.get('kind'), item['content']) == ('tool', 'context_compression', content)
+
+
+@pytest.mark.parametrize('content,flag', [
+    (PREFIXES[0] + '\nBody\n\n' + END + RESTATED + 'Long task', 0),
+    (PREFIXES[0] + '\nBody\n\n' + END + '\n\nDo this new request', 1),
+    (PREFIXES[0] + '\nBody\n\n' + END + GUIDED + '\nDo this new request', 1),
+    (PREFIXES[0] + '\nBody' + RESTATED + 'Long task', 1),
+    ('[CONTEXT COMPACTION unknown]\nBody\n\n' + END + RESTATED + 'Long task', 1)],
+    ids=['no mark', 'new words', 'words after guidance', 'no end', 'unknown header'])
+def test_anything_else_after_a_summary_stays_a_message(tmp_path, content, flag):
+    item = flagged(tmp_path, content, flag)
+    assert item['role'] == 'user' and 'kind' not in item and item['content'] == content
