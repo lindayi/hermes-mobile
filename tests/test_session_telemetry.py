@@ -86,7 +86,7 @@ def test_status_routes_match_and_preserve_pages(tmp_path):
         row = page['items'][0]
         assert row.get('run_status') == 'waiting_for_approval'
         assert row['run'] == client.get(BASE+'/sessions/cli-1/telemetry').json()['run']
-        assert client.get(BASE+'/sessions?q=missing').json() == dict(items=[], total=0)
+        assert client.get(BASE+'/sessions?q=missing').json() == dict(items=[], total=0, unread_results=0)
         with app.state.auth.store.transaction() as db:
             db.execute("UPDATE users SET status='pending' WHERE id=?", (uid,))
         assert client.get(BASE+'/sessions/cli-1/telemetry').status_code == 409

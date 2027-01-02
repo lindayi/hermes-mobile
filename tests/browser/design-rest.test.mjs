@@ -54,6 +54,17 @@ test('opening a result keeps its place and counts it as read, and Mark all read 
     assert.equal(h.$('[data-inbox-id=n2]'),card);assert.equal(card.querySelector('details').open,true);assert.equal(h.tab().querySelector('.nav-count'),null);assert.equal(h.tab().getAttribute('aria-label'),'Scheduled');
   }finally{h.end();}
 });
+test('Clear is there after the first result is read, and Mark all read keeps the newest first',async()=>{
+  const item=(id,age,read)=>({id,title:id,body:'Text.',created_at:now-age,read}),ids=h=>[...h.block('Read').querySelectorAll('.inbox-item')].map(node=>node.dataset.inboxId);
+  const unread=await open('Scheduled',{'/inbox':{items:[item('a',10,false),item('b',20,false)],read_count:0,unread_count:2}});try{
+    assert.equal(unread.block('Read'),undefined);unread.$('[data-inbox-id=a] summary').click();await tick();
+    assert.ok(unread.block('Read').contains(unread.named('Clear read')));assert.equal(unread.named('Clear read').disabled,false);
+  }finally{unread.end();}
+  const mixed=await open('Scheduled',{'/inbox':{items:[item('a',10,true),item('b',20,false),item('c',30,true),item('d',40,false)],read_count:2,unread_count:2}});try{
+    mixed.$('[data-inbox-id=d] summary').focus();await mixed.press('Mark all read');assert.deepEqual(ids(mixed),['a','b','c','d']);
+    assert.equal(mixed.doc.activeElement,mixed.$('[data-inbox-id=d] summary'));
+  }finally{mixed.end();}
+});
 test('the Scheduled tab shows the number of new results from the session list too',async()=>{
   const h=await open();try{assert.equal(words(h.tab().querySelector('.nav-count')),'2');assert.equal(h.calls.some(call=>call.includes('/inbox')),false);}finally{h.end();}
 });

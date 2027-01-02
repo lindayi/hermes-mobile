@@ -265,3 +265,19 @@ def test_the_list_gives_the_number_of_new_results_and_opens_without_it(deletion_
     monkeypatch.setattr(app.state.notifications, 'unread_count', broken)
     page = client.get(BASE + '/sessions')
     assert page.status_code == 200 and page.json()['items'] and 'unread_results' not in page.json()
+
+
+def test_the_count_is_ready_before_the_last_check_of_the_list(deletion_app, monkeypatch):
+    """Nothing may wait after that check, or a deleted session could stay in the reply."""
+    from backend.session_deletion import SessionDeletion
+    app, client, user, _, _ = deletion_app
+    order, count, read = [], app.state.notifications.unread_count, SessionDeletion.read_list
+
+    async def read_list(self, *args):
+        page = await read(self, *args)
+        order.append('list')
+        return page
+    monkeypatch.setattr(SessionDeletion, 'read_list', read_list)
+    monkeypatch.setattr(app.state.notifications, 'unread_count', lambda owner: order.append('count') or count(owner))
+    assert client.get(BASE + '/sessions').status_code == 200
+    assert order == ['count', 'list']

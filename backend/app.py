@@ -691,14 +691,18 @@ def create_app(settings=None, *, gateway_client=None):
     @app.get(BASE+'/sessions')
     async def sessions(limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),q:str=Query('',max_length=200),kind:str=Query('chats',pattern='^(chats|all|cron|tests)$'),user=Depends(ready_user)):
         available = await deletion_available(user)
+        # Only a number on the Scheduled tab; the list must open without it. It is read
+        # first, because nothing may wait after the last check of the list.
+        unread = None
+        try:
+            unread = await asyncio.to_thread(notifications.unread_count, user['id'])
+        except Exception:
+            logging.getLogger(__name__).warning('New results could not be counted', exc_info=True)
         page = await deletion.read_list(catalog,user,limit,offset,q,kind)
         if available:
             page['deletion_available'] = True
-        # Only a number on the Scheduled tab; the list must open without it.
-        try:
-            page['unread_results'] = await asyncio.to_thread(notifications.unread_count, user['id'])
-        except Exception:
-            logging.getLogger(__name__).warning('New results could not be counted', exc_info=True)
+        if unread is not None:
+            page['unread_results'] = unread
         return page
 
     @app.get(BASE+'/sessions/{sid}')

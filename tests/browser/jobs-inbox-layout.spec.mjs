@@ -82,6 +82,19 @@ test('Scheduled keeps its title row in place, and each block has its action on t
  }finally{await h.close();}
 });
 
+test('the title row keeps clear of the status bar on a phone and in the left column',async()=>{
+ const h=await fixture(),{page}=h;try{
+  const cdp=await page.context().newCDPSession(page);await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:47}});
+  for(const width of [390,1024]){
+   await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
+   await page.locator('nav [data-view=scheduled]').click();await page.locator('.inbox-item').first().waitFor();
+   const top=await page.locator('.page-top').boundingBox(),title=await page.locator('.page-top h1').boundingBox();
+   assert.ok(top.y<1,`${width}px covers the status bar`);assert.ok(title.y>=47,`${width}px title at ${title.y}`);
+  }
+  assert.deepEqual(h.errors,[]);
+ }finally{await h.close();}
+});
+
 test('job folds survive route refresh and reload by stable owner/job identity',async()=>{
  const h=await fixture(),{page,state}=h;try{
   const jobs=page.getByRole('button',{name:'Scheduled',exact:true});

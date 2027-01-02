@@ -346,8 +346,7 @@ button{font-size:var(--m)}
 /* The title row stays in place while its page scrolls. Browsers hold a sticky row below the padding of its
    scroller, so the row has that space itself and covers it, also under the status bar. */
 :is(.content,.side):has(>.page-top){padding-top:0}
-.page-top{position:sticky;top:0;z-index:4;margin:0 0 12px;padding:12px 0 8px;background:var(--bg);box-shadow:-6px 0 var(--bg),6px 0 var(--bg)}
-.side>.page-top{padding-top:calc(12px + env(safe-area-inset-top))}
+.page-top{position:sticky;top:0;z-index:4;margin:0 0 12px;padding:calc(12px + env(safe-area-inset-top)) 0 8px;background:var(--bg);box-shadow:-6px 0 var(--bg),6px 0 var(--bg)}
 .page-top>.page-heading{min-height:44px;margin:0}.page-top>.search{margin:8px 0 0}
 /* A row that gets focus or is looked up does not stop behind the title row. */
 .content:not(.conversation),.side{scroll-padding-top:calc(80px + env(safe-area-inset-top))}

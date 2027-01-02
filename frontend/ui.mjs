@@ -725,9 +725,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }),'quiet group-action',{'aria-label':'Clear read',disabled:!hasRead});
     const bulk=button('Mark all read',markAll,'quiet group-action',{disabled:deliveries.status!=='fulfilled'});
     const newBlock=h('section',{class:'session-group'},h('div',{class:'group-head'},h('h2',{},'New'),bulk),fresh),oldBlock=h('section',{class:'session-group'},h('div',{class:'group-head'},h('h2',{},'Read'),clear),old);
-    // Results on older pages keep a block, so its action stays within reach.
-    const elsewhere=deliveries.status==='fulfilled' && (deliveries.value.read_count || 0)>(deliveries.value.items || []).filter(item=>item.read).length;
-    const settle=()=>{newBlock.hidden=!fresh.childElementCount && !unread;oldBlock.hidden=!old.childElementCount && !elsewhere;fresh.hidden=!fresh.childElementCount;old.hidden=!old.childElementCount;countResults(unread);};
+    // A block also shows for results on older pages or ones just read, so its action stays within reach.
+    const settle=()=>{newBlock.hidden=!fresh.childElementCount && !unread;oldBlock.hidden=!old.childElementCount && !hasRead;fresh.hidden=!fresh.childElementCount;old.hidden=!old.childElementCount;countResults(unread);};
     async function markAll() {
       if(!current() || bulkBusy)return;
       bulkBusy=true;bulk.disabled=true;bulkStatus.textContent='Marking all notifications read…';
@@ -736,8 +735,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(!current())return;
         for(const row of rows)row.confirmRead();
         hasRead=hasRead || result.updated>0;clear.disabled=!hasRead;unread=0;
-        // The same nodes move, newest first, so an open result and its focus stay.
-        const held=doc.activeElement;old.prepend(...fresh.childNodes);settle();
+        // Only the new ones move, each to its place by age, so an open result and its focus stay.
+        const held=doc.activeElement;let next=null;
+        for(const {card} of [...rows].reverse()){if(fresh.contains(card))old.insertBefore(card,next);next=card;}
+        settle();
         if(held!==doc.activeElement && old.contains(held))held.focus({preventScroll:true});
         bulkStatus.textContent='All notifications marked read. Approvals still require your decision.';
       } catch(error) {
@@ -790,7 +791,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         // Native summary activation (including keyboard) is the sole read intent.
         // Fetch, scroll, programmatic toggle, links and sibling actions are not.
         summary.addEventListener('click',event=>{if(!event.defaultPrevented && !details.open)void read();});
-        rows.push({confirmRead});(item.read?old:fresh).append(card);
+        rows.push({card,confirmRead});(item.read?old:fresh).append(card);
       }
       section.append(newBlock,oldBlock);settle();
       if(newBlock.hidden && oldBlock.hidden)section.append(h('p',{class:'group-empty muted'},'No results yet'));
