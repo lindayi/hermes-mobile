@@ -371,6 +371,10 @@ def _repeated_steps(connection, session_id, columns, processes=(), rewrites=()):
     """
     if not {'active', 'compacted', 'tool_call_id', 'tool_name'} <= columns:
         return {}
+    # Without an archived step every row is live, and there is nothing to match.
+    if not connection.execute("SELECT 1 FROM messages WHERE session_id=? AND active=0 AND compacted=1"
+                              " AND role IN ('assistant','tool') LIMIT 1", (session_id,)).fetchone():
+        return {}
     text = "CASE WHEN json_type(value,'{0}')='text' THEN json_extract(value,'{0}') END"
     # Identities only: arguments can be large and never enter Python. A list with
     # anything but calls has no usable identity.

@@ -71,6 +71,20 @@ def test_steps_that_may_be_different_all_show(tmp_path, change):
     assert ids(body) == [1, 2, 3, 4, 5]
 
 
+@pytest.mark.parametrize('archived', [False, True])
+def test_a_chat_without_archived_steps_reads_no_bodies_for_this(tmp_path, archived):
+    from backend.native_catalog import _repeated_steps
+    page(tmp_path, [('user', 'Before', None, 0, 0), ('user', 'Ask', None, 1, 1), ('assistant', '', call('a'), 2, 1),
+                    ('tool', SHORT, 'a', 3, 1), ('assistant', 'Answer', None, 4, 1), *([('tool', FULL, 'a', 3, 0)] if archived else [])])
+    with sqlite3.connect(tmp_path / 'state.db') as db:
+        db.row_factory, asked = sqlite3.Row, []
+        columns = {row[1] for row in db.execute('PRAGMA table_info(messages)')}
+        db.set_trace_callback(asked.append)
+        found = _repeated_steps(db, 's', columns)
+    assert bool(found) is archived
+    assert any('content' in text or 'tool_calls' in text for text in asked) is archived
+
+
 def test_pages_of_a_chat_with_repeated_steps_fit_together(tmp_path):
     rows = []
     for turn in range(30):
