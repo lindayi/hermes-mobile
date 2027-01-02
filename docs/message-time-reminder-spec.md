@@ -16,7 +16,7 @@ Active, failed, unknown, incomplete and ambiguous turns remain unchanged until s
 
 ## Recorded times
 
-Use recorded native seconds or explicit timezone-qualified ISO timestamps. Journal inputs use creation time; terminal assistant output uses recorded completion time. A streaming assistant start is labeled Started and is not passed off as its final sent time. Public commentary, process notices and background receipts retain their own evidence. Tool durations are unchanged.
+Use recorded native seconds or explicit timezone-qualified ISO timestamps. Journal inputs use creation time; terminal assistant output uses recorded completion time. A running answer shows no time; its finished time is below it, next to Copy. The start is never passed off as the sent time. Public commentary, process notices and background receipts retain their own evidence. Tool durations are unchanged.
 
 Render quiet local date/time with an HTML `time` element, exact machine-readable ISO, and a full local date/time/timezone title and accessible label. Localized display never participates in message ordering. Missing, invalid or unsupported numeric timestamps are omitted rather than invented. Raw system prompts and private analysis remain hidden.
 
