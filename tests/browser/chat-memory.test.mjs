@@ -66,10 +66,10 @@ test('nothing in a saved view can be pressed, answered, stopped or sent',async()
   const h=await app({run:{id:'r',session_id:'s',status:'running',input:'Go',created_at:100},approvals:[approval]});try{
     await h.open();await waitFor(()=>h.$('.live-message'));await h.ready();
     await h.emit('approval',approval);await waitFor(()=>h.$('.approval-card'),'approval card');await h.emit('delta',{text:'So far `code`\n',observed_at:110});
-    assert.ok(h.button('Stop response') || h.$('.live-activity-heading button'),'the live view has Stop');
+    assert.ok(h.$('.run-line button'),'the live view has Stop');
     await h.leave();const release=h.pause(),before=h.server.requests.length;await h.open();const saved=h.saved();assert.ok(saved);
     assert.equal(saved.querySelectorAll('.approval-card,[data-needed],input,textarea,select,form').length,0);
-    assert.equal([...saved.querySelectorAll('button')].filter(node=>!node.disabled).length,0);assert.equal(saved.querySelectorAll('.live-activity-heading button').length,0);
+    assert.equal([...saved.querySelectorAll('button')].filter(node=>!node.disabled).length,0);assert.equal(h.$('.run-line button'),null,'and no Stop beside it');
     for(const node of saved.querySelectorAll('button'))node.click();
     const send=h.button('Send message');assert.equal(send.disabled,true);h.box().value='Draft';h.box().dispatchEvent(new h.win.Event('input'));send.click();h.$('form.composer').dispatchEvent(new h.win.Event('submit',{cancelable:true}));await tick();
     assert.deepEqual(h.server.requests.slice(before).filter(path=>!path.startsWith('GET ')),[],'nothing was sent');
@@ -170,19 +170,19 @@ test('what was open when the chat was left is still open after the update',async
     await h.open();await h.ready();
     const lines=()=>[...h.doc.querySelectorAll('.turn-fold>button')],cards=()=>[...h.doc.querySelectorAll('.messages .tool-activity')];
     assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['false','false']);
-    lines()[0].click();cards()[0].open=true;await h.leave();
+    lines()[0].click();h.$('.turn-kinds>button').click();await h.leave();
     const release=h.pause();await h.open();
-    assert.equal(cards()[0].open,true,'open in the saved view');assert.equal(lines()[0].getAttribute('aria-expanded'),'true');
+    assert.equal(cards()[0].hasAttribute('data-step-folded'),false,'open in the saved view');assert.equal(lines()[0].getAttribute('aria-expanded'),'true');
     release();await h.ready();
     assert.deepEqual(lines().map(node=>node.getAttribute('aria-expanded')),['true','false'],'only the line the reader opened');
-    assert.deepEqual(cards().map(node=>node.open),[true,false]);assert.equal(cards()[0].hasAttribute('data-step-folded'),false);assert.equal(cards()[1].hasAttribute('data-step-folded'),true);
+    assert.equal(cards()[0].hasAttribute('data-step-folded'),false);assert.equal(cards()[1].hasAttribute('data-step-folded'),true);
     lines()[0].click();assert.equal(lines()[0].getAttribute('aria-expanded'),'false','and it still closes');
   }finally{h.end();}
 });
 test('what the reader closed over the saved view stays closed',async()=>{
-  const h=await app();h.server.items.s.push({id:3,role:'assistant',channel:'commentary',content:'A note on the way',timestamp:30});try{
-    await h.open();await h.ready();const note=()=>h.$('.messages .activity-summary');assert.equal(note().open,true);await h.leave();
-    const release=h.pause();await h.open();note().open=false;release();await h.ready();assert.equal(note().open,false);
+  const h=await app();h.server.items.s.push({id:3,role:'tool',kind:'context_compression',name:'Context compression',status:'completed',content:'A summary',timestamp:30});try{
+    await h.open();await h.ready();const note=()=>h.$('.messages .process-history');note().open=true;await h.leave();
+    const release=h.pause();await h.open();assert.equal(note().open,true);note().open=false;release();await h.ready();assert.equal(note().open,false);
   }finally{h.end();}
 });
 test('a saved message whose ID changed is found by its run, or by its time, role and words, and never confused with another',async()=>{
@@ -246,6 +246,22 @@ test('steps that were open stay open when compression gave their turn other IDs'
     h.doc.querySelector('.turn-fold>button').click();assert.deepEqual(states(),['true','false']);await h.leave();
     h.server.items.s=h.server.items.s.map(item=>({...item,id:item.id+100}));await h.open();await h.ready();
     assert.deepEqual(states(),['true','false']);
+  }finally{h.end();}
+});
+
+test('earlier steps the reader opened stay open, while the turn runs and when it ended in the meantime',async()=>{
+  const events=Array.from({length:5},(_,i)=>({id:i+1,name:'tool',observed_at:110+i,data:{tool:'terminal',tool_call_id:`c${i}`,status:'completed',summary:`terminal: job ${i}`}}));
+  const h=await app({run:{id:'r',session_id:'s',status:'running',input:'Go',created_at:100},extra:{tool_replay:{run_id:'r',cursor:5,events}}});
+  const rows=()=>[...h.doc.querySelectorAll('.messages .tool-preview')].filter(node=>!node.closest('[data-step-earlier],[data-step-folded]')).length;
+  try{
+    await h.open();await h.ready();await waitFor(()=>h.$('.live-message .steps-earlier'));assert.equal(rows(),3);
+    h.$('.steps-earlier').click();assert.equal(rows(),5);await h.leave();
+    await h.open();await h.ready();await waitFor(()=>h.$('.live-message .steps-earlier'));
+    assert.equal(h.$('.steps-earlier').getAttribute('aria-expanded'),'true');assert.equal(rows(),5);await h.leave();
+    h.server.run=null;h.server.extra={};
+    h.server.items.s=[...h.server.items.s,{id:10,role:'user',content:'Go',run_id:'r',run_status:'completed',run_created_at:100,run_updated_at:160,timestamp:100},
+      ...events.map(({data},i)=>({id:11+i,role:'tool',name:'terminal',tool_call_id:data.tool_call_id,summary:data.summary,status:'success',content:'ok',timestamp:110+i})),{id:20,role:'assistant',content:'Ready',timestamp:160}];
+    await h.open();await h.ready();assert.equal(h.$('.turn-fold>button').getAttribute('aria-expanded'),'true');assert.equal(rows(),5);
   }finally{h.end();}
 });
 

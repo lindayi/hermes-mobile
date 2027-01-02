@@ -132,11 +132,11 @@ test('a finished turn folds into one line that opens, stays reachable and closes
   await emit('done',{status:'completed',output:'The **answer** is ready.',updated_at:263});
   const line=page.getByRole('button',{name:/^Worked for 1m 3s/});await line.waitFor();await page.waitForTimeout(100);
   assert.equal(await line.getAttribute('aria-expanded'),'false');assert.ok((await line.boundingBox()).height>=44);
-  assert.equal(await page.locator('.live-message .activity-summary:visible,.live-message .tool-activity:visible,.live-activity-heading:visible').count(),0);
+  assert.equal(await page.locator('.live-message .activity-summary:visible,.live-message .tool-activity:visible,.run-line:visible').count(),0);
   const order=await page.evaluate(()=>['.turn-fold button','.live-message .message-body'].map(selector=>document.querySelector(selector).getBoundingClientRect().top));
   assert.ok(order[0]<order[1]);assert.ok((await scroll()).left<=1,'a reader at the bottom sees the answer');await proof('fold.png');
   const before=await line.evaluate(topOf);await line.click();assert.equal(await line.getAttribute('aria-expanded'),'true');
-  assert.equal(Math.round(await line.evaluate(topOf)),Math.round(before),'the line stays under the finger');assert.equal(await page.locator('.live-message .activity-summary:visible').count(),6);
+  assert.equal(Math.round(await line.evaluate(topOf)),Math.round(before),'the line stays under the finger');const each=page.locator('.turn-kinds button');await each.click();assert.equal(await page.locator('.live-message .activity-summary:visible').count(),6);
   await proof('fold-open.png');await wheel(700);
   const view=await page.locator('.messages').evaluate(topOf);assert.ok(Math.abs(await line.evaluate(topOf)-view)<=1,'the open line stays reachable among its steps');
   assert.equal(await line.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));}),true);assert.equal(await page.locator('.jump-latest').getAttribute('aria-label'),'Jump to latest','opened steps are not new messages');await proof('fold-stuck.png');
@@ -149,15 +149,73 @@ test('finishing never folds steps under a reader or moves one who is elsewhere',
   for(const place of ['steps','above']){
     const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
     await page.locator('.live-message').waitFor();await steps(emit);await page.waitForTimeout(100);
-    await wheel(place==='steps'?-400:-3000);
+    await wheel(place==='steps'?-150:-3000);
     // Which earlier message is in view depends on how tall the ones around it are.
     const seen=await page.locator('.user-message').evaluateAll(nodes=>nodes.findIndex(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.top>=b.top && a.bottom<=b.bottom;}));
-    const watched=place==='steps'?page.locator('.live-message .activity-summary').nth(3):page.locator('.user-message').nth(seen);
+    const watched=place==='steps'?page.locator('.live-message .activity-summary').last():page.locator('.user-message').nth(seen);
     if(place==='above')assert.ok(seen>=0,'an earlier message is in view');
     assert.equal(await watched.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.bottom>b.top && a.top<b.bottom;}),true,'the reader is looking here');
     const before=await watched.evaluate(topOf);await emit('done',{status:'completed',output:'Done. '.repeat(200),updated_at:263});
     const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});await page.waitForTimeout(100);
     assert.equal(await line.getAttribute('aria-expanded'),String(place==='steps'),place);assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`${place}: the reader stays`);
+    assert.deepEqual(errors,[]);await page.close();
+  }
+});
+
+test('a reader at the last steps keeps their line when earlier ones open above it, or a new one arrives',{timeout:60000},async t=>{
+  for(const change of ['finish','new step','finish near the end']){
+    const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+    await page.locator('.live-message').waitFor();
+    for(let i=0;i<12;i++)await emit('tool',{tool:'terminal',tool_call_id:String(i),status:'completed',summary:`terminal: job ${i}`,observed_at:201+i});
+    await emit('delta',{text:'Words that stream. '.repeat(60),observed_at:230});await page.waitForTimeout(100);await wheel(-150);
+    const watched=page.locator('.live-message .tool-preview').nth(11),seen=()=>watched.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.bottom>b.top && a.top<b.bottom;});
+    if(!await seen()){await watched.evaluate(node=>{const view=node.closest('.messages');view.scrollTop+=node.getBoundingClientRect().top-view.getBoundingClientRect().top-120;});await page.waitForTimeout(100);}
+    assert.equal(await seen(),true,'the reader is looking here');
+    if(change==='finish near the end'){await page.locator('.messages').evaluate(node=>{node.scrollTop=node.scrollHeight-node.clientHeight-125;});await page.waitForTimeout(100);}
+    const before=await watched.evaluate(topOf);
+    if(change!=='new step'){await emit('done',{status:'completed',output:'Done. '.repeat(300),updated_at:263});await page.locator('.turn-fold button').waitFor({state:'attached'});}
+    else await emit('tool',{tool:'terminal',tool_call_id:'next',status:'running',summary:'terminal: next job',observed_at:240});
+    await page.waitForTimeout(100);assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`${change}: moved ${await watched.evaluate(topOf)-before}`);
+    assert.deepEqual(errors,[]);await page.close();
+  }
+});
+
+test('a step or note that the reader looks at or selected is not put behind the earlier steps',{timeout:60000},async t=>{
+  for(const what of ['step','note','selected step']){
+    const {page,errors,emit}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+    const job=i=>emit('tool',{tool:'terminal',tool_call_id:String(i),status:'completed',summary:`terminal: job ${i}`,observed_at:210+i}),shown=()=>page.locator('.live-message .tool-preview:visible').count();
+    await page.locator('.live-message').waitFor();for(let i=0;i<4;i++)await job(i);await emit('commentary',{id:'first',text:'The first note.',observed_at:216});for(let i=7;i<10;i++)await job(i);
+    await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);assert.equal(await shown(),3);
+    const watched=what==='note'?page.locator('.live-message .activity-summary').first():page.locator('.live-message .tool-preview').nth(4);
+    await watched.evaluate((node,select)=>{const view=node.closest('.messages');view.scrollTop+=node.getBoundingClientRect().top-view.getBoundingClientRect().top-120;if(select)getSelection().selectAllChildren(node);},what==='selected step');await page.waitForTimeout(100);
+    const before=await watched.evaluate(topOf);assert.equal(await watched.isVisible(),true);
+    await emit('commentary',{id:'second',text:'The second note.',observed_at:240});for(let i=20;i<24;i++)await job(i);await page.waitForTimeout(100);
+    assert.equal(await watched.isVisible(),true,`${what} stays`);assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`${what} moved ${await watched.evaluate(topOf)-before}`);
+    if(what==='selected step')assert.match(await page.evaluate(()=>getSelection().toString()),/job 7/);
+    await page.evaluate(()=>{getSelection().removeAllRanges();const view=document.querySelector('.messages');view.scrollTop=view.scrollHeight;});await page.waitForTimeout(100);await job(30);await page.waitForTimeout(100);
+    assert.equal(await shown(),3,'back at the end, only the last steps show');assert.deepEqual(errors,[]);await page.close();
+  }
+});
+
+test('a hidden note always has a line that opens it, and a late completion behind that line moves nothing',{timeout:60000},async t=>{
+  const at=(page,node,offset=0)=>node.evaluate((node,offset)=>{const view=node.closest('.messages');view.scrollTop+=node.getBoundingClientRect().top-view.getBoundingClientRect().top+offset;},offset).then(()=>page.waitForTimeout(100));
+  for(const what of ['note','completion']){
+    const {page,errors,emit}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+    const job=(i,status='completed')=>emit('tool',{tool:'terminal',tool_call_id:String(i),status,summary:`terminal: job ${i}`,observed_at:210+i}),note=(id,text)=>emit('commentary',{id,text,observed_at:240});
+    await page.locator('.live-message').waitFor();
+    if(what==='note'){
+      await note('first','The first note.');for(let i=0;i<3;i++)await job(i);await note('second','The second note.');
+      await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);
+      await at(page,page.locator('.live-message .tool-preview').first());await job(3);await page.waitForTimeout(100);
+      const hidden=await page.locator('.live-message .activity-summary').evaluateAll(nodes=>nodes.filter(node=>!node.getClientRects().length).length),line=page.locator('.live-message .steps-earlier:visible');
+      if(hidden){assert.equal(await line.count(),1,`${hidden} hidden notes need a line`);await line.click();}
+      assert.equal(await page.getByText('The first note.').isVisible(),true);
+    }else{
+      await job(0,'running');for(let i=1;i<8;i++)await job(i);await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);
+      const first=page.locator('.live-message .tool-preview').first(),watched=page.locator('.live-message .tool-preview').nth(6);assert.equal(await first.isVisible(),false);
+      await at(page,watched,-120);const before=await watched.evaluate(topOf);await job(0);await page.waitForTimeout(100);
+      assert.equal(await first.isVisible(),false,'it stays behind the line');assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`moved ${await watched.evaluate(topOf)-before}`);
+    }
     assert.deepEqual(errors,[]);await page.close();
   }
 });

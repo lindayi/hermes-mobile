@@ -1707,7 +1707,7 @@ for(const status of ['completed','cancelled','unknown'])test(`generated ${status
  assert.ok(control.runEventStreams.length);
  emitRunEvent('status',{status},`terminal-${status}`);
  if(status==='unknown'){
-  await page.locator('[role="status"][aria-hidden="true"]').filter({hasText:/^unknown$/}).waitFor();
+  await page.locator('.conversation-status[data-state=unknown]').waitFor({state:'attached'});
   assert.equal(await card('placeholder').getByRole('heading').innerText(),'Approval details unavailable');
   assert.equal(await card(pending.id).getByRole('heading').innerText(),'Approval details unavailable');
   assert.equal(await card(pending.id).getByRole('button').count(),0,

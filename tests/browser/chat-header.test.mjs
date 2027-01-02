@@ -21,7 +21,7 @@ test('status is scoped, read-only verified, offline immediate and health work cl
  let probe;const h=await setup(p=>p.includes('/messages') && probe ? probe.promise:undefined);try{await h.open();const status=h.doc.querySelector('.conversation-status');assert.equal(status.dataset.state,'idle');assert.equal(status.textContent,'Connected · Idle');probe=deferred();h.win.dispatchEvent(new h.win.Event('offline'));assert.equal(status.dataset.state,'disconnected');h.win.dispatchEvent(new h.win.Event('online'));assert.equal(status.dataset.state,'reconnecting');await tick();probe.resolve({items:[],run:null});await tick();assert.equal(status.dataset.state,'idle');assert.ok(h.timers.size);click(h.doc,'Sessions');await tick();assert.deepEqual([...h.timers.values()].map(v=>v.delay),[5000],'only the list refresh is left');assert.equal(h.calls.filter(c=>c.options.method==='POST').length,0);}finally{h.close();}
 });
 test('header follows run status including approval and reconnect without changing recovery',async()=>{
- const h=await setup(()=>undefined,{items:[],run:{id:'r1',session_id:'s1',status:'running',input:'Hello'}});try{await h.open();const status=h.doc.querySelector('.conversation-status'),stream=h.streams[0];assert.equal(status.dataset.state,'running');assert.equal(h.doc.querySelector('.live-message [role=status]').getAttribute('aria-hidden'),'true');stream.emit('approval',{});assert.equal(status.dataset.state,'waiting_for_approval');stream.onerror();assert.equal(status.dataset.state,'reconnecting');stream.onopen();assert.equal(status.dataset.state,'waiting_for_approval');stream.emit('done',{status:'unknown'});assert.equal(status.dataset.state,'unknown');assert.equal(h.doc.querySelector('.send').disabled,true);}finally{h.close();}
+ const h=await setup(()=>undefined,{items:[],run:{id:'r1',session_id:'s1',status:'running',input:'Hello'}});try{await h.open();const status=h.doc.querySelector('.conversation-status'),stream=h.streams[0];assert.equal(status.dataset.state,'running');assert.equal(h.doc.querySelector('.run-line [role=status]'),null,'only the header announces the state');stream.emit('approval',{});assert.equal(status.dataset.state,'waiting_for_approval');stream.onerror();assert.equal(status.dataset.state,'reconnecting');stream.onopen();assert.equal(status.dataset.state,'waiting_for_approval');stream.emit('done',{status:'unknown'});assert.equal(status.dataset.state,'unknown');assert.equal(h.doc.querySelector('.send').disabled,true);}finally{h.close();}
 });
 test('late read cannot regress newer approval status and stale rename cannot change another view',async()=>{
  const poll=deferred(),save=deferred();const h=await setup((p,o)=>p==='/runs/r1'?poll.promise:o.method==='PATCH'?save.promise:undefined,{items:[],run:{id:'r1',session_id:'s1',status:'running',input:'Hello'}});try{await h.open();h.win.dispatchEvent(new h.win.Event('focus'));await tick();h.streams[0].emit('approval',{});poll.resolve({id:'r1',session_id:'s1',status:'running'});await tick();assert.equal(h.doc.querySelector('.conversation-status').dataset.state,'waiting_for_approval');click(h.doc,'Session details');click(h.doc,'Rename session');const form=h.doc.querySelector('[role=dialog] form');form.querySelector('input').value='Stale';form.dispatchEvent(new h.win.Event('submit',{cancelable:true}));click(h.doc,'Sessions');await tick();click(h.doc,'Second conversation');await tick();save.resolve({id:'s1',title:'Stale'});await tick();assert.equal(h.doc.querySelector('.conversation-head h1').textContent,'Second conversation');assert.equal(h.doc.querySelector('[role=dialog]'),null);}finally{h.close();}
@@ -34,13 +34,13 @@ for(const terminal of ['unknown','completed','failed'])for(const offline of [fal
   h.win.dispatchEvent(new h.win.Event('focus'));await tick();assert.equal(reads,1);
   stream.emit('approval',{});poll.resolve({id:'r1',session_id:'s1',status:terminal,output:'Stale final'});await tick();
   assert.equal(status.dataset.state,'waiting_for_approval');assert.notEqual(stream.closed,true,'stale terminal must leave the stream open');
-  assert.equal(h.doc.querySelector('.live-message [role=status]').textContent,'Waiting for approval');
+  assert.equal(h.doc.querySelector('.run-step').textContent,'Paused');
   assert.equal(h.doc.querySelector('[aria-label="Send message"]'),null);assert.equal(h.doc.querySelector('[aria-label="Stop run"]').disabled,false);assert.equal(h.doc.querySelector('.live-message .message-body').textContent,'');
   if(offline)h.win.dispatchEvent(new h.win.Event('offline'));
   const entry=[...h.timers.entries()].at(-1);assert.ok(entry,'next reconciliation remains scheduled');h.timers.delete(entry[0]);entry[1].fn();await tick();
   assert.equal(reads,2);assert.equal(stream.closed,true,'fresh terminal must finish the run');
   assert.equal(h.doc.querySelector('.live-message .message-body').textContent,'Fresh final');
-  assert.equal(h.doc.querySelector('.live-message [role=status]').textContent,terminal);
+  assert.equal(h.doc.querySelector('.run-line').hidden,true);
   assert.equal(h.doc.querySelector('.send').disabled,terminal==='unknown');
   assert.equal(status.dataset.state,offline?'disconnected':terminal==='completed'?'idle':terminal);
  }finally{h.close();}
@@ -52,10 +52,10 @@ test('stale 404 cannot close approval stream; fresh 404 finishes missing run',as
   await h.open();const stream=h.streams[0];h.win.dispatchEvent(new h.win.Event('focus'));await tick();assert.equal(reads,1);
   stream.emit('approval',{});poll.reject(Object.assign(new Error('Missing'),{status:404}));await tick();
   assert.equal(h.doc.querySelector('.conversation-status').dataset.state,'waiting_for_approval');assert.notEqual(stream.closed,true);
-  assert.equal(h.doc.querySelector('.live-message [role=status]').textContent,'Waiting for approval');assert.equal(h.doc.querySelector('[aria-label="Send message"]'),null);assert.equal(h.doc.querySelector('[aria-label="Stop run"]').disabled,false);
+  assert.equal(h.doc.querySelector('.run-step').textContent,'Paused');assert.equal(h.doc.querySelector('[aria-label="Send message"]'),null);assert.equal(h.doc.querySelector('[aria-label="Stop run"]').disabled,false);
   assert.match(h.doc.querySelector('.approval-notice').textContent,/needs your review/);
   const entry=[...h.timers.entries()].at(-1);assert.ok(entry);h.timers.delete(entry[0]);entry[1].fn();await tick();
-  assert.equal(reads,2);assert.equal(stream.closed,true);assert.equal(h.doc.querySelector('.live-message [role=status]').textContent,'failed');assert.equal(h.doc.querySelector('.send').disabled,false);
+  assert.equal(reads,2);assert.equal(stream.closed,true);assert.equal(h.doc.querySelector('.run-line').hidden,true);assert.equal(h.doc.querySelector('.send').disabled,false);
   assert.match(h.doc.querySelector('.notice').textContent,/no longer available/);
  }finally{h.close();}
 });

@@ -35,7 +35,7 @@ async function open({run,replay,approvals=[],stored=false,layout=false}={}) {
   // The visible order of steps in the live answer.
   const steps=()=>[...doc.querySelector('.live-message').children].flatMap(node=>
     node.matches('.approval-card')?[`approval ${node.dataset.approvalId}`]
-      :node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children].map(row=>`tool ${row.textContent.match(/read_file|terminal|web_search/)?.[0]}`)
+      :node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children].map(row=>`tool ${row.dataset.tool}`)
       :node.matches('.activity-summary')?[`progress ${node.querySelector('.markdown').textContent}`]
       :node.matches('.message-body') && node.textContent?[`answer ${node.textContent}`]:[]);
   const card=name=>doc.querySelector(`[data-approval-id="${name}"]`);

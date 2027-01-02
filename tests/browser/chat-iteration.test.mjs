@@ -23,9 +23,8 @@ test('monochrome controls keep accessible names and decorative icons hidden',asy
    const svg=button.querySelector('svg[aria-hidden=true]');assert.ok(svg,name+' has a decorative SVG');assert.equal(svg.getAttribute('stroke'),'currentColor');assert.equal(svg.getAttribute('focusable'),'false');
   }
   h.streams[0].emit('tool',{name:'tool',status:'success'});
-  assert.equal(h.doc.querySelector('.tool-status-symbol').textContent,'✓');
-  assert.ok(h.doc.querySelector('summary .disclosure-icon[aria-hidden=true]'));
-  assert.doesNotMatch(h.doc.querySelector('.disclosure-icon').textContent,/\p{Emoji_Presentation}|\uFE0F/u);
+  assert.ok(h.doc.querySelector('.tool-status-symbol[aria-hidden=true] svg'));
+  assert.doesNotMatch(h.doc.querySelector('.tool-preview').textContent,/\p{Emoji_Presentation}|\uFE0F/u);
  }finally{h.close();}
 });
 test('history search starts collapsed, focuses on open and clears on Escape without hidden filtering',async()=>{
@@ -55,7 +54,7 @@ test('public text stays chronological between tool groups with authoritative fin
  }finally{h.close();}
 });
 test('live stop replaces composer Send outside disclosure and restores Send on completion',async()=>{
- const h=await setup();try{await h.open();const stop=[...h.doc.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Stop run');const heading=h.doc.querySelector('.live-activity-heading');assert.ok(heading);assert.equal(stop.parentElement,heading);assert.equal(heading.querySelector('button'),stop);assert.equal(stop.closest('summary'),null);assert.equal(heading.querySelector('[role=status]').hidden,false);stop.click();assert.equal(stop.disabled,true);await tick();assert.equal(h.doc.querySelector('.tool-activity').open,false);h.streams[0].emit('done',{output:'Final'});assert.equal(h.doc.querySelector('[aria-label="Stop run"]'),null);assert.equal(stop.isConnected,false);assert.equal(h.doc.querySelector('[aria-label="Send message"]').disabled,false);}finally{h.close();}
+ const h=await setup();try{await h.open();const stop=[...h.doc.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Stop run');const heading=h.doc.querySelector('.run-line');assert.ok(heading);assert.equal(stop.parentElement,heading);assert.equal(heading.querySelector('button'),stop);assert.equal(stop.closest('summary'),null);assert.equal(heading.hidden,false);stop.click();assert.equal(stop.disabled,true);await tick();h.streams[0].emit('done',{output:'Final'});assert.equal(h.doc.querySelector('[aria-label="Stop run"]'),null);assert.equal(stop.isConnected,false);assert.equal(h.doc.querySelector('[aria-label="Send message"]').disabled,false);}finally{h.close();}
 });
 test('session kind filter defaults to chats, resets paging, preserves search/back and resets for another account',async()=>{
  const h=await setup();try{

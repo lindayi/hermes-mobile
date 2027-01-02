@@ -356,8 +356,7 @@ for(const [scenario,observation] of [
       const updated_at=answerResponse().events.at(-1).observed_at+1;
       if(observation==='terminal'){
         await observe({event:'run.completed',run_id:'native-run',output:'Synthetic completion'});
-        await page.locator('.live-activity-heading [role=status]').getByText('completed',{exact:true})
-          .waitFor({timeout:3000});
+        await page.locator('.run-line').waitFor({state:'hidden',timeout:3000});
       }else{
         await observe({...startup.question,event:'run.clarification',updated_at,
           ...(observation==='new-question'
@@ -533,7 +532,7 @@ test('real mobile browser answers the same synthetic waiting clarification for a
           assert.equal(await fixtureState.waiter,'Use the safer plan');
         }
         await card.getByText('Answered').waitFor();
-        assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'Working');
+        assert.equal(await page.locator('.run-step').textContent(),'Working');
         assert.equal(fixtureState.answerCalls.length,1);
         assert.deepEqual(fixtureState.runCalls,[],'Clarification never starts a new user run');
         const submit=card.getByRole('button',{name:'Submit answer'});
@@ -756,10 +755,10 @@ test('delayed 409 reconciliation is fenced by newer questions, Stop, terminal, a
           assert.equal(await currentCard.getByRole('button',{name:'Submit answer'}).isEnabled(),true);
           assert.equal(await oldCard.locator('.clarification-form').count(),0);
         }else if(scenario==='stopping'){
-          assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'Stopping');
+          assert.equal(await page.locator('.run-step').textContent(),'Stopping');
           assert.equal(await oldCard.locator('.clarification-form').count(),0);
         }else if(scenario==='terminal'){
-          assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),'completed');
+          assert.equal(await page.locator('.run-line').isHidden(),true);
           assert.equal(await oldCard.getByText('Expired',{exact:true}).count(),1);
         }else assert.equal(await page.locator('.clarification-card').count(),0);
         assert.deepEqual(fixtureState.nativeAnswerCalls,[]);
@@ -800,7 +799,7 @@ test('unknown reopened run tracks verified clarification through same-run comple
     assert.equal(completion.status,'completed');
     assert.equal(fixtureState.streams.length,1);
     await page.waitForFunction(()=>
-      document.querySelector('.live-activity-heading [role=status]')?.textContent==='completed');
+      document.querySelector('.run-line')?.hidden);
     assert.match(await page.locator('.live-message .message-body').textContent(),
       /Native continuation completed: Change it/);
     assert.equal(fixtureState.answerCalls.length,1);
@@ -942,13 +941,13 @@ test('late answer acknowledgement cannot regress authoritative run state',{timeo
           ...fixtureState.item,question_id:'b'.repeat(32),
           question:'Choose another plan?',status:'pending',created_at:4,updated_at:4,
         });
-        const expected=scenario==='new-question'?'Waiting for an answer':scenario==='stopping'?'Stopping':scenario;
+        const expected=scenario==='new-question'?'Paused':scenario==='stopping'?'Stopping':'';
         await page.waitForFunction(status=>
-          document.querySelector('.live-activity-heading [role=status]')?.textContent===status,expected);
+          (document.querySelector('.run-line')?.hidden?'':document.querySelector('.run-step')?.textContent)===status,expected);
         fixtureState.releaseAck();
         await card.getByText('Answered').waitFor();
         await page.waitForTimeout(10);
-        assert.equal(await page.locator('.live-activity-heading [role=status]').textContent(),expected);
+        assert.equal(await page.evaluate(()=>document.querySelector('.run-line').hidden?'':document.querySelector('.run-step').textContent),expected);
         if(scenario==='new-question')
           await page.locator(`[data-clarification-id="${'b'.repeat(32)}"] .clarification-form`).waitFor();
         assert.equal(fixtureState.answerCalls.length,1);

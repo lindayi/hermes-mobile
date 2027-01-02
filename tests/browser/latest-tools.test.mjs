@@ -26,7 +26,7 @@ test('terminal reentry seeds recorded tools and public chronology before final o
   assert.equal(h.doc.querySelectorAll('.tool-preview').length,2,'recorded latest tools survive terminal early return');
   assert.equal(h.streams.length,0,'terminal history needs no live stream');
   const article=h.doc.querySelector('.live-message');
-  assert.deepEqual([...article.querySelectorAll('details:not([hidden])')].map(n=>n.className),['activity-summary','tool-activity','activity-summary','tool-activity']);
+  assert.deepEqual([...article.querySelectorAll('.activity-summary,.tool-activity:not([hidden])')].map(n=>n.className),['activity-summary','tool-activity','activity-summary','tool-activity']);
   assert.equal(article.querySelector('.message-body').textContent,'Final saved answer');
   assert.equal(article.querySelectorAll('.tool-preview')[1].dataset.status,'unknown','unfinished tool is not falsely successful');
   assert.equal(h.doc.querySelectorAll('.user-message').length,1);

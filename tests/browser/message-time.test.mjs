@@ -55,7 +55,7 @@ test('live sent/start/done times use journal evidence and remain stable on reloa
   h.emit('status',{status:'running',updated_at:seconds+10});checkTime(h.doc.querySelector('.live-message'),iso);
   h.emit('delta',{text:'Private timing must not leak',channel:'analysis',observed_at:seconds+11});
   h.emit('commentary',{text:'Recorded progress',observed_at:seconds+12});
-  checkTime(h.doc.querySelector('.live-message .activity-summary'),new Date((seconds+12)*1000).toISOString());
+  const note=h.doc.querySelector('.live-message .activity-summary');assert.equal(note.querySelector('time'),null);assert.equal(note.dataset.historyTime,String(seconds+12),'the recorded time still places other results');
   h.emit('done',{output:'Final answer',updated_at:seconds+20});
   const finalISO=new Date((seconds+20)*1000).toISOString();assert.doesNotMatch(checkTime(h.doc.querySelector('.live-message'),finalISO).textContent,/Started/);
   assert.doesNotMatch(h.doc.querySelector('.messages').textContent,/Private timing/);
@@ -69,9 +69,9 @@ test('terminal without recorded completion removes Started and never claims crea
   try{assert.match(checkTime(h.doc.querySelector('.live-message'),iso).textContent,/Started/);h.emit('done',{output:'No completion evidence',updated_at});assert.equal(h.doc.querySelector('.live-message > .message-author time'),null);}finally{h.close();}
  }
 });
-test('public history segments, runtime notice and delegation use their own recorded times',async()=>{
+test('runtime notice and delegation show their own recorded times, and notes show none',async()=>{
  const items=[{role:'assistant',content:'Final',timestamp:seconds+100,public_commentary:[{id:'public',content:'Sidecar progress',timestamp:seconds}]},{role:'assistant',channel:'commentary',content:'Segment progress',timestamp:seconds},{role:'tool',kind:'runtime_notice',name:'Tool limit reached',status:'completed',content:'Limit reached',timestamp:seconds},{role:'tool',kind:'delegation',content:'Child report',timestamp:seconds},{role:'tool',name:'terminal',content:'Tool result',timestamp:seconds,duration_ms:1000}];
- const h=await setup({items,run:null});try{for(const selector of ['.activity-summary','.runtime-notice','.delegation-result'])for(const node of h.doc.querySelectorAll(selector))checkTime(node.querySelector('summary'),iso);assert.equal(h.doc.querySelectorAll('.tool-activity time').length,0,'tool duration contract unchanged');}finally{h.close();}
+ const h=await setup({items,run:null});try{for(const selector of ['.runtime-notice','.delegation-result'])for(const node of h.doc.querySelectorAll(selector))checkTime(node.querySelector('summary'),iso);assert.equal(h.doc.querySelectorAll('.activity-summary').length,2);assert.equal(h.doc.querySelectorAll('.tool-activity time,.activity-summary time').length,0);}finally{h.close();}
 });
 test('background event times are not replaced by ingestion and unknown event time remains unknown',async()=>{
  const background=[{id:'b',session_id:'s',kind:'background_result',source_event_id:'event',agent_context_state:'not_injected',title:'Report',body:'Result',created_at:seconds+50,event_at:seconds},{id:'unknown',session_id:'s',kind:'background_result',source_event_id:'unknown',agent_context_state:'not_injected',title:'Unknown',body:'No timestamp',created_at:seconds+50,event_at:null}];

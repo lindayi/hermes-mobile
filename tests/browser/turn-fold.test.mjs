@@ -22,7 +22,7 @@ async function open(snapshot,older) {
   }},win);
   doc.querySelector('.session-row').click();for(let i=0;i<4;i++)await tick();
   let id=100;const h={doc,win,messages:doc.querySelector('.messages'),live:()=>doc.querySelector('.live-message'),
-    lines:()=>[...doc.querySelectorAll('.turn-fold button')],labels:()=>h.lines().map(line=>line.textContent.trim()),expanded:()=>h.lines().map(line=>line.getAttribute('aria-expanded')),
+    lines:()=>[...doc.querySelectorAll('.turn-fold button')],each:(at=0)=>doc.querySelectorAll('.turn-kinds>button')[at].click(),labels:()=>h.lines().map(line=>line.textContent.trim()),expanded:()=>h.lines().map(line=>line.getAttribute('aria-expanded')),
     steps:()=>[...doc.querySelectorAll('.tool-activity:not([hidden]),.activity-summary')],folded:node=>!!node.closest('[data-step-folded]'),
     // What a reader sees, in order.
     seen:()=>[...doc.querySelectorAll('.turn-fold,.tool-activity:not([hidden]),.activity-summary,.background-result,.approval-card,.clarification-card,.message .markdown,.message-body')]
@@ -50,7 +50,7 @@ test('steps fold into one line when the turn finishes, and open on a tap',async(
     await work(h);assert.deepEqual(h.labels(),[],'a running turn is never folded');assert.ok(h.steps().every(step=>!h.folded(step)));
     await h.emit('done',done);
     assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','The answer']);assert.deepEqual(h.expanded(),['false']);
-    h.lines()[0].click();assert.deepEqual(h.expanded(),['true']);assert.equal(h.steps().length,4);assert.ok(h.steps().every(step=>!h.folded(step)));
+    h.lines()[0].click();assert.deepEqual(h.expanded(),['true']);assert.ok(h.steps().every(h.folded),'the count comes first');h.each();assert.equal(h.steps().length,4);assert.ok(h.steps().every(step=>!h.folded(step)));
     assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','activity-summary','tool-activity','activity-summary','tool-activity','The answer']);
     h.lines()[0].click();assert.deepEqual(h.expanded(),['false']);assert.ok(h.steps().every(h.folded));
   }finally{h.end();}
@@ -62,7 +62,7 @@ test('the same turn looks the same after reopening, from replay and from saved h
     {items:[],run:{id:'r',session_id:'s',status:'completed',input:'Ask',created_at:100,updated_at:163,output:'The answer'},tool_replay:{run_id:'r',cursor:3,events}},
     {items:savedTurn(recorded),run:null},
   ]){const h=await open(snapshot);try{assert.deepEqual(h.seen(),['Ask','[Worked for 1m 3s · 2 steps]','The answer']);assert.deepEqual(h.expanded(),['false']);
-    h.lines()[0].click();assert.equal(h.seen().at(-1),'The answer');assert.ok(h.seen().length>4);}finally{h.end();}}
+    h.lines()[0].click();h.each();assert.equal(h.seen().at(-1),'The answer');assert.ok(h.seen().length>4);}finally{h.end();}}
 });
 
 test('a duration uses recorded times only',async()=>{
@@ -74,7 +74,7 @@ test('a duration uses recorded times only',async()=>{
   const h=await open(running());try{await work(h);await h.emit('done',{status:'completed',output:'The answer'});assert.deepEqual(h.labels(),['Finished 2 steps']);}finally{h.end();}
 });
 
-for(const end of [{status:'failed',error:'Broken'},{status:'cancelled'},{status:'stopped'},{status:'unknown'},{status:'completed',output:'  '}])test(`a turn that ended ${end.status}${end.output?' without an answer':''} keeps its steps in view`,async()=>{
+for(const end of [{status:'cancelled'},{status:'stopped'},{status:'unknown'},{status:'completed',output:'  '}])test(`a turn that ended ${end.status}${end.output?' without an answer':''} keeps its steps in view`,async()=>{
   const h=await open(running());try{await h.emit('tool',tool('1'));await h.emit('done',{output:'Partial',updated_at:163,...end});assert.deepEqual(h.labels(),[]);assert.ok(h.steps().length && h.steps().every(step=>!h.folded(step)));}finally{h.end();}
   const saved=await open({items:savedTurn({...recorded,run_status:end.status},end.output?{content:end.output}:{}),run:null});
   try{assert.deepEqual(saved.labels(),[]);assert.ok(saved.steps().every(step=>!saved.folded(step)));}finally{saved.end();}
@@ -89,14 +89,13 @@ test('a failed step is counted inside the line, not on it',async()=>{
 });
 
 const readers={
-  'opened a tool card':h=>{h.steps().find(step=>step.matches('.tool-activity')).open=true;},
-  'reopened a Progress card':h=>{const bar=h.doc.querySelector('.activity-summary>summary');bar.click();bar.click();},
+  'opened the earlier steps':async h=>{for(const id of ['3','4'])await h.emit('tool',tool(id,{observed_at:150}));h.doc.querySelector('.steps-earlier').click();},
   'is selecting step text':h=>{const node=h.doc.querySelector('.activity-summary .markdown');h.win.getSelection().selectAllChildren(node);},
-  'has focus in a step':h=>h.doc.querySelector('.activity-summary>summary').focus(),
+  'has focus in a step':h=>{const node=h.doc.querySelector('.activity-summary');node.tabIndex=-1;node.focus();},
 };
 for(const [name,act] of Object.entries(readers))test(`the steps stay open when the reader ${name}`,async()=>{
-  const h=await open(running());try{await work(h);act(h);await tick();await h.emit('done',done);
-    assert.deepEqual(h.labels(),['Worked for 1m 3s · 2 steps']);assert.deepEqual(h.expanded(),['true']);assert.ok(h.steps().every(step=>!h.folded(step)));
+  const h=await open(running());try{await work(h);await act(h);await tick();await h.emit('done',done);
+    assert.match(h.labels()[0],/^Worked for 1m 3s · [24] steps$/);assert.deepEqual(h.expanded(),['true']);assert.ok(h.steps().every(step=>!h.folded(step)));
   }finally{h.end();}
 });
 
@@ -140,12 +139,37 @@ test('loading older messages folds whole older turns but not steps already on sc
   }finally{h.end();}
 });
 
-test('a failed run says so in the chat, live and after reopening, and its steps stay open',async()=>{
-  const lines=h=>[...h.doc.querySelectorAll('.turn-failed')].map(node=>node.textContent);
+test('loading the start of a stopped turn keeps its earlier steps behind one line',async()=>{
+  const jobs=Array.from({length:8},(_,i)=>row(i+2,{role:'tool',tool_call_id:`j${i}`,name:'terminal',summary:`terminal: job ${i}`,status:'success',content:'ok'})),start=row(1,{role:'user',content:'Ask',run_id:'r',run_status:'cancelled'});
+  for(const opened of [false,true]){
+    const h=await open({items:jobs.slice(3),run:null,offset:4,total:9},{items:[start,...jobs.slice(0,3)],offset:0,total:9});try{
+      const shown=()=>[...h.doc.querySelectorAll('.tool-preview')].filter(node=>!node.closest('[data-step-earlier]')).length,line=()=>h.doc.querySelector('.steps-earlier');
+      assert.equal(shown(),3);assert.equal(line().textContent,'2 earlier steps');if(opened)line().click();
+      await h.older();assert.equal(h.doc.querySelectorAll('.steps-earlier').length,1);assert.equal(line().textContent,'5 earlier steps');
+      assert.equal(shown(),opened?8:3);assert.equal(line().getAttribute('aria-expanded'),String(opened));
+    }finally{h.end();}
+  }
+});
+
+test('keyboard focus on the earlier steps moves to the line that replaces them',async()=>{
+  const live=await open(running());try{
+    for(let i=0;i<5;i++)await live.emit('tool',tool(String(i)));
+    live.doc.querySelector('.steps-earlier').focus();await live.emit('done',done);
+    assert.equal(live.doc.querySelector('.steps-earlier'),null);assert.equal(live.doc.activeElement,live.lines()[0]);
+  }finally{live.end();}
+  const jobs=Array.from({length:8},(_,i)=>row(i+2,{role:'tool',tool_call_id:`j${i}`,name:'terminal',summary:`terminal: job ${i}`,status:'success',content:'ok'}));
+  const saved=await open({items:jobs.slice(3),run:null,offset:4,total:9},{items:[row(1,{role:'user',content:'Ask',run_id:'r',run_status:'cancelled'}),...jobs.slice(0,3)],offset:0,total:9});try{
+    saved.doc.querySelector('.steps-earlier').focus();await saved.older();
+    assert.equal(saved.doc.activeElement,saved.doc.querySelector('.steps-earlier'));
+  }finally{saved.end();}
+});
+
+test('a failed run says so in the chat, live and after reopening, and its steps fold',async()=>{
+  const lines=h=>[...h.doc.querySelectorAll('.turn-failed>p')].map(node=>node.textContent);
   const live=await open(running());try{
     await live.emit('tool',tool('1'));assert.deepEqual(lines(live),[]);
     await live.emit('done',{status:'failed',error:'The model did not answer.',updated_at:163});
-    assert.deepEqual(lines(live),['This request failed. The model did not answer.']);assert.deepEqual(live.labels(),[]);assert.ok(live.steps().every(step=>!live.folded(step)));
+    assert.deepEqual(lines(live),['This request failed. The model did not answer.']);assert.deepEqual(live.labels(),['Worked for 1m 3s · 1 step']);assert.ok(live.steps().every(live.folded));
   }finally{live.end();}
   const saved=await open({items:[...savedTurn({run_status:'failed',run_created_at:100,run_updated_at:163}).slice(0,3),row(7,{role:'user',content:'Next',timestamp:200})],run:null});try{
     assert.deepEqual(lines(saved),['This request failed.']);

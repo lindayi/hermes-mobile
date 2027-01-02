@@ -3,7 +3,7 @@
 export function observeDisclosureReachability(messages, current=()=>true) {
  const doc=messages.ownerDocument,win=doc.defaultView;
  if(!win.ResizeObserver)return ()=>{};
- const selector='details:is(.tool-activity,.activity-summary,.delegation-result,.background-result,.process-history)';
+ const selector='details:is(.delegation-result,.background-result,.process-history)';
  let active=null,protectedFold=false,bounds=null,place=0,disposed=false,suspended=false;
  const usable=()=>!disposed && !suspended && current() && messages.isConnected;
  const unzoomed=()=>Math.abs((win.visualViewport?.scale ?? 1)-1)<=.01;

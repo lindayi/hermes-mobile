@@ -148,6 +148,63 @@ Acceptance cases at 900 px and wider:
     soon as a place opens on the left. A late answer then opens nothing. When the
     screen gets wide or narrow, the message stays and the list still opens.
 
+## PR 4 to 6: match the approved mock-up
+
+The owner compared the app with the mock-up on 1 January 2027 and approved this list.
+It replaces the boxed tool cards, the Progress boxes and the Activity heading inside
+the chat that `chat-activity-spec.md`, `activity-inbox-spec.md` and
+`sticky-activity-spacing-spec.md` describe. Order, call IDs, replay, background
+results, approvals and the reading place keep their rules.
+
+### PR 4: steps of a turn
+
+1. A step is one plain line: a small symbol, a verb and what it was done to, such as
+   "Edited gallery.css" or "Ran git status + 3 commands". An unknown tool shows its own
+   name. A step that did not work says so in words and is not red.
+2. While a turn runs, the last three steps show. The ones before them are behind
+   "17 earlier steps", which opens and closes in place. A new step does not close it.
+3. Progress notes are plain text between the steps, without a box, a label or a date.
+   A note before the last three steps is behind the same line, but the newest note
+   always shows. A step or note that the reader looks at or has selected stays until
+   they are back at the end of the chat. Steps that the reader opened stay open when
+   the chat is opened again.
+4. One line directly above the message box shows the current step, the time since the
+   start and Stop. It does not scroll away. Stop keeps its red outline. While the run
+   waits for the owner, the line says "Paused". The line goes when the run ends.
+5. A finished turn stays "Worked for 6m 12s" with the number of steps. It opens to a
+   count for each kind of step, then "Show each step" opens one plain list with the
+   notes in order. No part of it scrolls by itself.
+6. A failed turn folds its steps in the same way. "This request failed" and the reason
+   stay outside, and only the first part is red. Try again puts the request in the message box and never sends.
+   It does not replace text that is already there.
+7. Live and reopened turns look the same. Steps and notes that arrive do not move a
+   reader who scrolled up.
+
+### PR 5: Scheduled and title rows
+
+1. The title row of Sessions, Scheduled and Settings stays in place while its list
+   scrolls, on a phone and in the left column of an iPad. An open search field stays
+   with it. The row keeps clear of the status bar.
+2. Results are in two blocks, New and Read, with "Mark all read" and "Clear" as text
+   buttons in their headings. Each result has a one-line preview and its age. Reading,
+   Dismiss, the confirmation of Clear and the links from notifications do not change.
+3. Results and jobs use the same blocks and lines as Sessions.
+4. A job shows "Last run failed" in red, its schedule in words and "Next in 2 h". A
+   paused job is dimmed and says "Paused". An open job shows each fact once.
+5. New job is a plus in the title row. The Scheduled tab shows the number of new results.
+
+### PR 6: smaller differences
+
+1. Copy and a short time are below an answer, not above it.
+2. The strip "1 approval requires your review" goes, because the card says it.
+3. Session details are rows with a label and a value, without internal source names.
+4. Settings is in groups, App, Security and People, with rows that open, and has Back.
+5. Small symbols match, and the approval card in the list has its arrow.
+
+These differences stay, because the owner asked for them or they are more exact: blocks
+and large headings in Sessions, message times, Dismiss on read results, Expand, "Read
+files 12 times", a grey first Delete, Close in the command reader, and "Latest".
+
 ## Out of scope
 
 The message queue and branches (PR 3 of `premium-chat-spec.md`), Finance, WhatsApp

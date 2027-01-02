@@ -76,12 +76,12 @@ async function foldGeometry(summary){
    outerScroll:el.closest('.messages').scrollTop};
  });
 }
-async function expandedToolAtEnd(page,width=320){
+async function expandedReportAtEnd(page,width=320){
  await page.setViewportSize({width,height:844});
  await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();
  await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});
  await page.locator('.background-result').waitFor({state:'attached'});
- const card=page.locator('.messages > .tool-activity').first(),summary=card.locator(':scope > summary'),body=card.locator('.tool-rows');
+ const card=page.locator('.messages > .delegation-result').first(),summary=card.locator(':scope > summary'),body=card.locator(':scope > .markdown');
  await summary.evaluate(el=>el.addEventListener('click',event=>{window.foldClickTrusted=event.isTrusted;},{once:true}));
  await summary.tap();await settle(page);
  assert.equal(await page.evaluate(()=>window.foldClickTrusted),true);
@@ -89,7 +89,7 @@ async function expandedToolAtEnd(page,width=320){
  const b=await body.boundingBox(),m=await page.locator('.messages').boundingBox();
  await page.mouse.move(b.x+b.width/2,Math.min(b.y+b.height,m.y+m.height)-15);
  await page.mouse.wheel(0,5000);
- await page.waitForFunction(()=>{const el=document.querySelector('.messages > .tool-activity .tool-rows');return el.scrollTop>100 && el.scrollHeight-el.clientHeight-el.scrollTop<2;});
+ await page.waitForFunction(()=>{const el=document.querySelector('.messages > .delegation-result > .markdown');return el.scrollTop>100 && el.scrollHeight-el.clientHeight-el.scrollTop<2;});
  const before=await foldGeometry(summary);
  assert.equal(before.contained && before.hit,true,JSON.stringify(before));
  return {card,summary,body,before};
@@ -99,7 +99,7 @@ test('DISCLOSURE-RESIZE-01 already-expanded visible fold survives shrink before 
  const h=await fixture(),{page}=h;
  try{
   for(const [width,height] of [[320,500],[390,320],[768,400]]){
-  const {card,summary,body,before}=await expandedToolAtEnd(page,width);
+  const {card,summary,body,before}=await expandedReportAtEnd(page,width);
   const internal=await body.evaluate(el=>el.scrollTop);
   await page.evaluate(()=>{window.foldFocus=document.activeElement;});
   await page.setViewportSize({width,height});await settle(page);await settle(page);
@@ -122,7 +122,7 @@ test('DISCLOSURE-RESIZE-01 already-expanded visible fold survives shrink before 
 test('DISCLOSURE-RESIZE-01 a reader who scrolls away in the same frame as a resize stays there',{timeout:30000},async()=>{
  const h=await fixture({extraHistory:true}),{page}=h;
  try{
-  await expandedToolAtEnd(page,390);
+  await expandedReportAtEnd(page,390);
   const top=await page.evaluate(()=>{const m=document.querySelector('.messages');document.querySelector('.composer textarea').focus();m.scrollTop=m.scrollHeight/2;return m.scrollTop;});
   await settle(page);await settle(page);
   assert.equal(await page.locator('.messages').evaluate(el=>Math.round(el.scrollTop)),Math.round(top));assert.deepEqual(h.errors,[]);
@@ -131,7 +131,7 @@ test('DISCLOSURE-RESIZE-01 a reader who scrolls away in the same frame as a resi
 test('DISCLOSURE-RESIZE-01 never retrieves a fold the reader scrolled away from; account expiry disposes it',{timeout:30000},async()=>{
  const h=await fixture({extraHistory:true}),{page}=h;
  try{
-  const {card,summary,body}=await expandedToolAtEnd(page);
+  const {card,summary,body}=await expandedReportAtEnd(page);
   const internal=await body.evaluate(el=>el.scrollTop);
   // End the body wheel transaction before starting a separate transcript gesture.
   await page.waitForTimeout(400);
@@ -157,7 +157,7 @@ test('DISCLOSURE-RESIZE-01 never retrieves a fold the reader scrolled away from;
 test('DISCLOSURE-RESIZE-01 unrelated disclosure updates cannot replace the active fold target',{timeout:30000},async()=>{
  const h=await fixture(),{page}=h;
  try{
-  const {summary}=await expandedToolAtEnd(page);
+  const {summary}=await expandedReportAtEnd(page);
   await page.locator('.runtime-notice').evaluate(el=>{el.open=true;});await settle(page);
   assert.equal((await foldGeometry(summary)).hit,true,'active fold still visible before shrink');
   await page.setViewportSize({width:320,height:500});await settle(page);await settle(page);
@@ -170,7 +170,7 @@ test('DISCLOSURE-RESIZE-01 unrelated disclosure updates cannot replace the activ
 test('DISCLOSURE-RESIZE-01 zoom and suspended pages do not retrieve a fold; missing observer is harmless',{timeout:30000},async()=>{
  const h=await fixture(),{page,context}=h;
  try{
-  const {summary,before}=await expandedToolAtEnd(page);
+  const {summary,before}=await expandedReportAtEnd(page);
   const cdp=await context.newCDPSession(page);
   await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});await settle(page);
   assert.ok(await page.evaluate(()=>visualViewport.scale)>1.5,'real browser VisualViewport magnification');
@@ -187,7 +187,7 @@ test('DISCLOSURE-RESIZE-01 zoom and suspended pages do not retrieve a fold; miss
   assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
  const fallback=await fixture({noResizeObserver:true});
- try{await expandedToolAtEnd(fallback.page);assert.deepEqual(fallback.errors,[],'CSS/native behavior still works without observer API');}
+ try{await expandedReportAtEnd(fallback.page);assert.deepEqual(fallback.errors,[],'CSS/native behavior still works without observer API');}
  finally{await fallback.close();}
 });
 
@@ -245,8 +245,6 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
    await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});
    await page.locator('.background-result').waitFor({state:'attached'});
    for(const [selector,body,label] of [
-    ['.messages > .tool-activity','.tool-rows','tools'],
-    ['.activity-summary',':scope > .markdown','progress'],
     ['.delegation-result',':scope > .markdown','delegation'],
     ['.context-compression',':scope > .markdown','compression'],
     ['.runtime-notice',':scope > .markdown','process'],
@@ -254,7 +252,7 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
    ]){
     const card=page.locator(selector).first();
     await cappedBody(card,card.locator(body),page,`${viewport.width}x${viewport.height} ${label}`);
-    if(label!=='tools')assert.match(await card.locator(body).textContent(),new RegExp(`END ${label}`),'report tail is preserved verbatim');
+    assert.match(await card.locator(body).textContent(),new RegExp(`END ${label}`),'report tail is preserved verbatim');
    }
    if(viewport.width<900)await page.getByRole('button',{name:'Back to chats'}).click();
    await page.getByRole('button',{name:'Scheduled',exact:true}).click();
@@ -283,90 +281,17 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
  }finally{await h.close();}
 });
 
-test('fragmented diagnostics and nested Progress keep a sticky fold bar while scrolling to their last child',{timeout:45000},async()=>{
+test('steps and notes of a turn are plain text that never scrolls by itself',{timeout:45000},async()=>{
  const h=await fixture(),{page}=h;
  try{
-  await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();
-  for(const viewport of [{width:390,height:844},{width:390,height:500},{width:768,height:600},{width:1024,height:1000}]){
-   await page.setViewportSize(viewport);
-   for(const selector of ['.activity-summary']){
-   const card=page.locator(selector);await open(card,page);
-   if(selector==='.activity-summary')await open(card.locator('.tool-activity'),page);
-   const size=await card.evaluate(el=>({height:el.getBoundingClientRect().height,summary:el.querySelector('summary').getBoundingClientRect().height,cap:Math.min(240,innerHeight*.32)}));
-   assert.ok(size.height<=size.cap+size.summary+2,`${selector}: total panel, not each child, is bounded`);
-   await card.evaluate(el=>{el.scrollTop=el.scrollHeight;});await settle(page);
-   assert.ok(await card.evaluate(el=>el.scrollTop)>0,`${selector}: fragmented contents really scroll`);
-   const sticky=await card.evaluate(el=>{const r=el.getBoundingClientRect(),s=el.querySelector('summary').getBoundingClientRect();return {top:s.top-r.top,bottom:s.bottom-r.bottom,position:getComputedStyle(el.querySelector('summary')).position};});
-   assert.equal(sticky.position,'sticky');assert.ok(sticky.top>=0 && sticky.top<3,`${selector}: fold bar stays at panel top after scroll`);assert.ok(sticky.bottom<0);
-   const summary=card.locator(':scope > summary');await summary.scrollIntoViewIfNeeded();
-   assert.equal(await summary.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true,`${selector}: sticky summary is not occluded by nested content`);
-   await summary.tap();assert.equal(await card.evaluate(el=>el.open),false);
-   }
+  await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();await page.locator('.messages:not(.saved-view)').waitFor({state:'attached'});
+  for(const name of ['.turn-fold button','.turn-kinds button','.steps-earlier'])for(const button of await page.locator(`${name}:visible`).all())if(await button.getAttribute('aria-expanded')!=='true' && await button.textContent()!=='Hide the steps')await button.click();
+  for(const viewport of [{width:320,height:844},{width:390,height:500},{width:1024,height:1000}]){
+   await page.setViewportSize(viewport);await settle(page);
+   const parts=await page.locator('.tool-activity:visible,.tool-rows:visible,.activity-summary:visible,.activity-summary:visible .markdown').evaluateAll(nodes=>nodes.map(el=>({name:el.className,own:/auto|scroll/.test(getComputedStyle(el).overflowY),cut:el.scrollHeight>el.clientHeight+2,wide:el.scrollWidth>el.clientWidth+1})));
+   assert.ok(parts.length>=4,JSON.stringify(parts));assert.deepEqual(parts.filter(part=>part.own || part.cut || part.wide),[]);
+   assert.match(await page.locator('.activity-summary').first().textContent(),/END progress/,'the whole note is there');
   }
-  assert.deepEqual(h.errors,[]);
- }finally{await h.close();}
-});
-
-test('nested generated tool list retains real keyboard and touch scrolling independently of Progress',{timeout:45000},async()=>{
- const h=await fixture(),{page,context}=h;
- try{
-  await page.getByRole('button',{name:'Reachable fixture',exact:true}).click();
-  const progress=page.locator('.activity-summary'),card=progress.locator('.tool-activity'),rows=card.locator('.tool-rows');
-  await open(progress,page);await open(card,page);
-  await progress.evaluate(el=>{el.scrollTop=el.scrollHeight;});
-  await rows.evaluate(el=>{el.scrollTop=0;});
-  await rows.scrollIntoViewIfNeeded();await rows.focus();
-  await rows.evaluate(el=>{
-   window.nestedKeyboardEnded=false;
-   const ended=event=>{
-    if(event.target!==el || el.scrollHeight-el.clientHeight-el.scrollTop>=2)return;
-    window.nestedKeyboardEnded=true;el.removeEventListener('scrollend',ended);
-   };
-   el.addEventListener('scrollend',ended);
-  });
-  await page.keyboard.press('End');
-  // A >100px sample is mid-animation: resetting there lets later keyboard
-  // frames overwrite zero and falsely satisfy the subsequent touch assertion.
-  await page.waitForFunction(()=>window.nestedKeyboardEnded);
-  assert.ok(await rows.evaluate(el=>el.scrollTop)>100,'End really scrolls the nested list');
-  await rows.evaluate(el=>{el.scrollTop=0;});await settle(page);
-  const parentBefore=await progress.evaluate(el=>el.scrollTop);
-  const box=await rows.boundingBox(),messagesBox=await page.locator('.messages').boundingBox(),outer=await progress.boundingBox();
-  const x=box.x+box.width/2,y=Math.min(box.y+box.height,messagesBox.y+messagesBox.height,outer.y+outer.height)-12;
-  assert.ok(y>Math.max(box.y,messagesBox.y,outer.y)+25,'nested content has a real touch surface');
-  const before=await rows.evaluate((el,{x,y})=>{
-   window.nestedTouch={start:null,cancelled:false,ended:false};
-   el.addEventListener('touchstart',event=>{
-    window.nestedTouch.start={trusted:event.isTrusted,inside:el.contains(event.target),scroll:el.scrollTop};
-   },{once:true,passive:true});
-   el.addEventListener('pointercancel',event=>{window.nestedTouch.cancelled=event.isTrusted;},{once:true});
-   el.addEventListener('scrollend',event=>{
-    const start=window.nestedTouch.start;
-    if(event.target===el && start && el.scrollTop>start.scroll)window.nestedTouch.ended=true;
-   });
-   return {scroll:el.scrollTop,hit:el.contains(document.elementFromPoint(x,y))};
-  },{x,y});
-  assert.equal(before.scroll,0,'keyboard scrolling has completed before the touch baseline');
-  assert.equal(before.hit,true,'gesture starts on the nested list, not an overlapping sticky bar');
-  const cdp=await context.newCDPSession(page);
-  // The synthetic-scroll touch driver emitted pointer motion without native
-  // scrolling even on a bare overflow:auto control. Dispatch real touch input
-  // instead, and prove the browser takes over the pan (trusted pointercancel).
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
-  for(const dy of [20,40,60,80,100]){
-   await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-dy}]});
-   await settle(page);
-  }
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await page.waitForFunction(()=>document.querySelector('.activity-summary .tool-rows').scrollTop>20 && window.nestedTouch.ended);
-  const touch=await page.evaluate(()=>window.nestedTouch);
-  assert.deepEqual(touch.start,{trusted:true,inside:true,scroll:0},'trusted touch starts at the verified reset position');
-  assert.equal(touch.cancelled,true,'native browser scrolling takes over the pointer');
-  assert.ok(await rows.evaluate(el=>el.scrollTop)-before.scroll>20,'touch itself advances the nested list');
-  assert.ok(Math.abs(await progress.evaluate(el=>el.scrollTop)-parentBefore)<2,'touch scroll remains within nested content');
-  await rows.evaluate(el=>{el.scrollTop=el.scrollHeight;});
-  assert.match(await rows.locator('.tool-preview').last().textContent(),/fixture-31/,'last tool is retained');
-  const summary=progress.locator(':scope > summary');await summary.scrollIntoViewIfNeeded();await summary.tap();assert.equal(await progress.evaluate(el=>el.open),false);
   assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
 });

@@ -8,7 +8,7 @@ export function observeViewport(root) {
  let frame=0,baseline=win.innerHeight,width=win.innerWidth,active=false,disposed=false,reading,pause=0;
  // The words at the top edge. Line breaks and an answer that grows do not change them.
  // Headings that float over the text are not what is being read.
- const floating='.turn-fold,.turn-kinds,.turn-failed,.live-activity-heading,.message-author,summary';
+ const floating='.turn-fold,.turn-kinds,.turn-failed,.steps-earlier,.message-author,summary';
  const scrolls=node=>node.scrollHeight>node.clientHeight+1 && /auto|scroll/.test(win.getComputedStyle(node).overflowY);
  function first(count,test){let low=0,high=count;while(low<high){const middle=(low+high)>>1;if(test(middle))high=middle;else low=middle+1;}return low<count?low:-1;}
  function markWords(node,top){

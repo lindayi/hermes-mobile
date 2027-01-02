@@ -297,7 +297,7 @@ test('300px visual and actual windows keep focused composer reachable and safety
   t.diagnostic(JSON.stringify({mode:visual?'visual 300 + offset 24':'actual 320x300',view:'safety',geometry:await measure()}));
   await page.screenshot({path:fileURLToPath(artifactURL(`keyboard-viewport-short-${visual?'visual':'actual'}-safety.png`))});
   const stop=await page.locator('[aria-label="Stop run"]').boundingBox();assert.ok(stop.height>=44);
-  const bar=await page.locator('.live-activity-heading').boundingBox();assert.ok(bar.height>=56);assert.ok(stop.y-bar.y>=6 && bar.y+bar.height-stop.y-stop.height>=6);
+  const bar=await page.locator('.run-line').boundingBox();assert.ok(bar.height>=44);assert.ok(stop.y>=bar.y-1 && stop.y+stop.height<=bar.y+bar.height+1);
   assert.equal(await page.locator('.messages').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2),true,'bottom reader still follows the transcript');
   const safetyPosition=await scroll();
   if(visual){await page.evaluate(()=>changeViewport({offsetTop:24.2,height:300.2}));await settle(page);assert.deepEqual(await scroll(),safetyPosition,'viewport jitter must not pull a reader away from safety controls');}

@@ -49,18 +49,16 @@ async function pin(page,size,theme){
  await page.locator('.messages').evaluate(el=>el.scrollTop=el.scrollHeight);await settle(page);
  return page.evaluate(()=>{
   const rect=s=>{const r=document.querySelector(s).getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};};
-  return {header:rect('.conversation-head'),heading:rect('.live-activity-heading'),messages:rect('.messages'),stop:rect('.steering-stop'),scroll:document.querySelector('.messages').scrollTop,documentWidth:document.documentElement.scrollWidth};
+  return {header:rect('.conversation-head'),heading:rect('.run-line'),composer:rect('.composer'),messages:rect('.messages'),stop:rect('.steering-stop'),scroll:document.querySelector('.messages').scrollTop,documentWidth:document.documentElement.scrollWidth};
  });
 }
-test('scrolled Activity is flush with session header without cropping the first history message',{timeout:30000},async t=>{
+test('the run line stays above the message box without covering or cropping messages',{timeout:30000},async t=>{
  const {page}=await fixture(t);
  for(const size of sizes)for(const theme of ['light','dark']){
   const g=await pin(page,size,theme);t.diagnostic(JSON.stringify({size,theme,...g}));
   assert.ok(g.scroll>100,'real long history was scrolled');
-  assert.ok(Math.abs(g.heading.top-g.header.bottom)<1,`Activity/header seam: ${g.heading.top-g.header.bottom}px at ${size.width}x${size.height} ${theme}`);
-  assert.ok(g.heading.top>=g.header.bottom,'Activity never covers session header');
+  assert.ok(g.messages.top>=g.header.bottom-1 && g.heading.top>=g.messages.bottom-1 && g.heading.bottom<=g.composer.top+1,`header, messages, run line, message box: ${JSON.stringify({size,theme,...g})}`);
   assert.equal(g.documentWidth,size.width,'no horizontal document overflow');
-  assert.deepEqual(await page.locator('.live-activity-heading').evaluate(el=>({position:getComputedStyle(el).position,top:getComputedStyle(el).top})),{position:'sticky',top:'0px'});
   await page.locator('.messages').evaluate(el=>el.scrollTop=0);await settle(page);
   const first=await page.locator('.messages > .message').first().evaluate(el=>{
    const r=el.getBoundingClientRect(),m=el.parentElement.getBoundingClientRect();
@@ -70,15 +68,14 @@ test('scrolled Activity is flush with session header without cropping the first 
   assert.match(first.text,/History 0/);assert.ok(first.top>=first.containerTop+12,'first message keeps reading inset');assert.ok(first.authorTop>=first.containerTop,'first author not cropped');assert.ok(first.bottom<=first.containerBottom,'first message completely visible at scroll start');
  }
 });
-test('Stop is visually inset but keeps its native 44px target and pointer action',{timeout:30000},async t=>{
+test('Stop stays on its line and keeps its native 44px target and pointer action',{timeout:30000},async t=>{
  const {page,posts}=await fixture(t),stop=page.getByRole('button',{name:'Stop run',exact:true});
  for(const size of sizes)for(const theme of ['light','dark']){
   const g=await pin(page,size,theme);
-  assert.ok(g.stop.top-g.heading.top>=6,'Stop has at least 6px upper visual inset');
-  assert.ok(g.heading.bottom-g.stop.bottom>=6,'Stop has at least 6px lower visual inset');
+  assert.ok(g.stop.top>=g.heading.top-1 && g.stop.bottom<=g.heading.bottom+1,'Stop is inside its line');
   assert.ok(g.stop.width>=44 && g.stop.height>=44,'actual native button target is at least 44px');
   assert.ok(Math.abs(g.stop.right-g.heading.right)<1,'Stop stays right aligned');
-  assert.ok(g.stop.top>=g.messages.top && g.stop.bottom<=g.messages.bottom,'Stop stays inside scroll viewport');
+  assert.ok(g.stop.top>=g.messages.bottom-1 && g.stop.bottom<=g.composer.top+1,'Stop does not scroll away');
   assert.equal(await stop.textContent(),'Stop');assert.equal(await stop.locator('xpath=ancestor::details').count(),0);
   const style=await stop.evaluate(el=>{const s=getComputedStyle(el);return {color:s.color,border:s.borderTopColor,width:s.borderTopWidth};});
   assert.deepEqual(style,{color:theme==='dark'?'rgb(255, 143, 134)':'rgb(179, 38, 30)',border:theme==='dark'?'rgb(255, 143, 134)':'rgb(179, 38, 30)',width:'1px'});

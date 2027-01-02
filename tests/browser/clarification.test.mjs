@@ -214,8 +214,8 @@ test('late answer acknowledgement preserves newer run and clarification state',a
         created_at:3,updated_at:3,
       }));
       await tick();
-      const status=()=>h.doc.querySelector('.live-activity-heading [role=status]').textContent;
-      const expected={completed:'completed',stopping:'Stopping','new-question':'Waiting for an answer'}[scenario];
+      const status=()=>h.doc.querySelector('.run-line').hidden?'no run':h.doc.querySelector('.run-step').textContent;
+      const expected={completed:'no run',stopping:'Stopping','new-question':'Paused'}[scenario];
       assert.equal(status(),expected);
       h.gate.resolve();
       await tick();

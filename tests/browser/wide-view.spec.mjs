@@ -103,7 +103,7 @@ const formatted=[{id:1,role:'user',content:'Question',timestamp:now-900},{id:2,r
 for(const [name,items,mark,part] of [['the steps of an open turn, under its floating line',stepped,'Step 4-1',.4],['a paragraph that ends with strong text',formatted,'Mark 7-0',.1]])test(`a new width keeps the reader in ${name}`,{timeout:60000},async t=>{
   for(const sizes of [[[390,844],[844,700]],[[844,700],[390,844]],[[1180,820],[820,1180]]]){
     const h=await tablet(t,{width:sizes[0][0],height:sizes[0][1],items}),{page,state}=h;await h.chat(1);
-    if(items===stepped){const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});if(await line.getAttribute('aria-expanded')==='false')await line.evaluate(node=>node.click());await h.settle();}
+    if(items===stepped){const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});if(await line.getAttribute('aria-expanded')==='false')await line.evaluate(node=>node.click());await page.locator('.turn-kinds button').evaluate(node=>node.click());await h.settle();}
     await page.locator('.messages').evaluate((node,[mark,part])=>{const p=[...node.querySelectorAll('.markdown p')].find(p=>p.textContent.startsWith(mark)),box=p.getBoundingClientRect();node.scrollTop+=box.top-node.getBoundingClientRect().top+box.height*part;},[mark,part]);await h.settle();
     assert.ok((await h.reading()).startsWith(mark));if(items===stepped)assert.equal(await page.locator('.turn-fold[data-stuck]').count(),1,'the line floats');
     for(const [width,height] of [sizes[1],sizes[0]]){await page.setViewportSize({width,height});await h.settle();assert.ok((await h.reading()).startsWith(mark),`${sizes[0][0]} px first, now ${width} px: ${await h.reading()}`);}
@@ -111,13 +111,13 @@ for(const [name,items,mark,part] of [['the steps of an open turn, under its floa
   }
 });
 
-test('a new width keeps the reader inside an open tool card',{timeout:60000},async t=>{
+test('a new width keeps the reader inside an open list of steps',{timeout:60000},async t=>{
   const items=[{id:1,role:'user',content:'Question',timestamp:now-900},{id:2,role:'assistant',content:Array.from({length:8},(_,i)=>long(`Before ${i}`)).join('\n\n'),timestamp:now-800},
     ...Array.from({length:24},(_,i)=>({id:i+3,role:'tool',name:'terminal',status:'success',summary:`Run: fixture ${i}`,content:'',timestamp:now-700+i})),{id:40,role:'user',content:'Next',timestamp:now-600},{id:41,role:'assistant',content:Array.from({length:8},(_,i)=>long(`After ${i}`)).join('\n\n'),timestamp:now-500}];
   for(const sizes of [[[390,844],[844,700]],[[1180,820],[820,1180]]]){
     const h=await tablet(t,{width:sizes[0][0],height:sizes[0][1],items}),{page,state}=h;await h.chat(1);
-    const fold=page.locator('.turn-fold button').first();if(await fold.count() && await fold.getAttribute('aria-expanded')==='false')await fold.evaluate(node=>node.click());
-    const card=page.locator('.messages .tool-activity').first();await card.evaluate(node=>{node.open=true;});await h.settle();
+    const fold=page.locator('.turn-fold button').first();if(await fold.count() && await fold.getAttribute('aria-expanded')==='false'){await fold.evaluate(node=>node.click());await page.locator('.turn-kinds button').first().evaluate(node=>node.click());}
+    const card=page.locator('.messages .tool-activity').first();await h.settle();
     const inside=()=>card.evaluate(node=>{const box=node.querySelector('.tool-rows').getBoundingClientRect(),top=node.closest('.messages').getBoundingClientRect().top;return (top-box.top)/box.height;});
     await card.evaluate(node=>{const box=node.querySelector('.tool-rows').getBoundingClientRect(),view=node.closest('.messages');view.scrollTop+=box.top-view.getBoundingClientRect().top+box.height*.4;});await h.settle();
     assert.ok(Math.abs(await inside()-.4)<.05);
@@ -130,8 +130,8 @@ test('an answer that grows below the reader does not move them when the width ch
   for(const sizes of [[[390,844],[844,700]],[[1180,820],[820,1180]]]){
     const h=await tablet(t,{width:sizes[0][0],height:sizes[0][1]}),{page,state}=h;let id=0;await h.chat();
     const emit=async(from,to)=>{state.events.write(`id: ${++id}\nevent: delta\ndata: ${JSON.stringify({text:Array.from({length:to-from},(_,i)=>`[${from+i}] ${words.repeat(2)}`).join('')})}\n\n`);await page.waitForFunction(last=>document.querySelector('.live-message .message-body')?.textContent.includes(`[${last}]`),to-1);await h.settle();};
-    // The number before the first words under the floating Activity heading.
-    const at=()=>page.locator('.messages').evaluate(node=>{const box=node.querySelector('.live-message .message-body').getBoundingClientRect(),point=document.caretRangeFromPoint(box.left+2,node.querySelector('.live-activity-heading').getBoundingClientRect().bottom+8),range=document.createRange();range.setStart(node.querySelector('.live-message .message-body'),0);range.setEnd(point.startContainer,point.startOffset);return Number([...range.toString().matchAll(/\[(\d+)\]/g)].at(-1)?.[1] ?? -1);});
+    // The number before the first words at the top of the messages.
+    const at=()=>page.locator('.messages').evaluate(node=>{const box=node.querySelector('.live-message .message-body').getBoundingClientRect(),point=document.caretRangeFromPoint(box.left+2,node.getBoundingClientRect().top+8),range=document.createRange();range.setStart(node.querySelector('.live-message .message-body'),0);range.setEnd(point.startContainer,point.startOffset);return Number([...range.toString().matchAll(/\[(\d+)\]/g)].at(-1)?.[1] ?? -1);});
     await emit(0,40);await page.locator('.messages').evaluate(node=>{const box=node.querySelector('.live-message .message-body').getBoundingClientRect();node.scrollTop+=box.top-node.getBoundingClientRect().top+box.height*.5;});await h.settle();
     const before=await at();assert.ok(before>15 && before<25,String(before));await emit(40,120);assert.equal(await at(),before);
     for(let turn=0;turn<4;turn++)for(const [width,height] of [sizes[1],sizes[0]]){await page.setViewportSize({width,height});await h.settle();assert.ok(Math.abs(await at()-before)<=1,`turn ${turn}, ${width} px: ${before} became ${await at()}`);}

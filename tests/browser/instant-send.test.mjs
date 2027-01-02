@@ -77,6 +77,17 @@ test('an uncertain send stays, marked, and is only retried by the reader with th
   }finally{h.end();}
 });
 
+test('Try again on an older failed turn never replaces the kept text of an uncertain send',async()=>{
+  const failed={items:[{id:1,role:'user',content:'Old request',timestamp:10,run_id:'old',run_status:'failed',run_created_at:10,run_updated_at:20}],run:null};
+  const h=await open({snapshot:failed,post(){throw new Error('Response lost');}});try{
+    h.click('Try again');assert.equal(h.box().value,'Old request','an empty box takes the request');
+    h.type('Once');h.click('Send message');await tick();await tick();
+    assert.equal(h.box().value,'Once');assert.match(h.marker(),/may already have been sent/i);
+    h.click('Try again');assert.equal(h.box().value,'Once');assert.equal(h.posts.length,1,'nothing is sent');
+    h.click('Send message');await tick();await tick();assert.deepEqual(h.posts[1],h.posts[0],'the retry keeps its own key');
+  }finally{h.end();}
+});
+
 test('an uncertain send can be retried without touching newer text',async()=>{
   const reply=deferred();const h=await open({post:(body,count)=>count===1?reply.promise:accepted(body)});try{
     h.type('Original');h.click('Send message');await tick();h.type('Newer thought');reply.reject(new Error('Response lost'));await tick();

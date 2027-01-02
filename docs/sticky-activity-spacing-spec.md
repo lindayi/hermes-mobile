@@ -1,5 +1,7 @@
 # Sticky Activity spacing acceptance
 
+Replaced on 1 January 2027 by "PR 4: steps of a turn" in `attention-first-spec.md`: the Activity heading is gone, and Stop is on the line above the message box. The text below is history.
+
 Scope: CSS-only adjustment of messages / live Activity heading / Stop geometry. Do not change session entry, confirmation, viewport, auth, run actions or rendering code.
 
 ## Acceptance (written before implementation)

@@ -82,7 +82,7 @@ test('native next-turn model dropdown fits mobile with no overlay and preserves 
    }
    await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'Send message',exact:true}).click();
    const stop=page.getByRole('button',{name:'Stop run',exact:true});await stop.waitFor();assert.equal(posts.length,1);assert.deepEqual(posts[0].selection,{provider:'fixture',model:modelA,reasoning_effort:'high'});
-  assert.equal(await stop.evaluate(el=>!!el.closest('.live-activity-heading')&&!el.closest('.composer')),true,'Stop remains in Activity, never in model/send controls');
+  assert.equal(await stop.evaluate(el=>!!el.closest('.run-line')&&!el.closest('.composer')),true,'Stop remains on the run line, never in model/send controls');
   assert.equal(await originalTool.evaluate(el=>el.isConnected),true,'original tool history survives admission');
   assert.equal(await page.locator('.tool-activity button[aria-label="Stop run"]').count(),0);
   assert.equal(await page.locator('[role=dialog],.dialog-overlay').count(),0);

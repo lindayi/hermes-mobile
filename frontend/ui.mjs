@@ -1,11 +1,11 @@
 import {decodeOptions, serializeCredential, fromBase64url} from './webauthn.mjs';
 import {renderMarkdown} from './markdown.mjs';
-import {toolDetail,toolName,toolDuration} from './tool-details.mjs';
+import {toolWords,toolName} from './tool-details.mjs';
 import {createModelControls} from './model-controls.mjs';
 import {createSessionSwipe} from './session-swipe.mjs';
 import {observeDisclosureReachability} from './disclosure-reachability.mjs';
 import {observeLatest} from './jump-latest.mjs';
-import {observeTurnFolds,openTurns} from './turn-fold.mjs';
+import {observeTurnFolds,openTurns,workedFor} from './turn-fold.mjs';
 import {markHistoryNode,backgroundPlacement} from './background-placement.mjs';
 import {messageImages,openImage} from './model-images.mjs';
 import {atBottom,keepPlace} from './reading-place.mjs';
@@ -13,7 +13,7 @@ import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
 import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
-import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,timeLeft} from './plain-words.mjs';
+import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,stepWords,timeLeft} from './plain-words.mjs';
 import {MAX_ATTACHMENTS,TOO_MANY,chosenFiles,createFileOpener,fileChip,heicPhoto,isHeic,isPhoto,linksTrap,uploadAll,usableFiles} from './attached-files.mjs';
 import {BASE} from './api.mjs';
 
@@ -231,14 +231,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     h('button',{type:'submit',class:'primary'},recovery ? 'Create replacement passkey' : 'Create a passkey'),button('Back to sign in',() => showAuth(),'quiet'));
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
-  const icons = {success:'✓',failed:'×',running:'◔',completed:'✓',cancelled:'■',mixed:'!',unknown:'?'};
-  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',file:'M6 3h8l5 5v13H6z M14 3v5h5',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',plus:'M12 5v14 M5 12h14',chevron:'M6 9l6 6 6-6',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',file:'M6 3h8l5 5v13H6z M14 3v5h5',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',plus:'M12 5v14 M5 12h14',chevron:'M6 9l6 6 6-6',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',check:'M5 12.5l4.5 4.5L19 7.5',skip:'M6 12h12',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
     for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
     const path=doc.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[name]);svg.append(path);return svg;
   };
-  const statusSymbol=state=>{if(state==='running'){const ring=icon('progress');ring.classList.add('progress-ring');return ring;}return state==='queued'?icon('clock'):icons[state] || '?';};
+  const statusSymbol=state=>{if(state==='running'){const ring=icon('progress');ring.classList.add('progress-ring');return ring;}return icon('clock');};
   const disclosure=()=>h('span',{'aria-hidden':'true',class:'disclosure-icon'},icon('disclosure'));
   const date = seconds => seconds ? new Date(seconds * 1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : 'Not available';
   const empty = (title, text) => h('div',{class:'empty'},h('h2',{},title),text ? h('p',{class:'muted'},text) : null);
@@ -1379,7 +1378,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       && messages.scrollHeight-messages.scrollTop-messages.clientHeight<100
       && !win.getSelection()?.toString() && (!initialRestorePending || !initialScrollAway);
     stopDisclosureReachability=observeDisclosureReachability(messages,current);
-    const folds=observeTurnFolds(messages,disclosure,current);
+    const folds=observeTurnFolds(messages,()=>h('span',{'aria-hidden':'true',class:'disclosure-icon'},icon('chevron')),current,input=>{
+      // The box can also hold the kept text of a message that may have been sent.
+      if(!textarea.value.trim() && restoreText(input,true))textarea.focus();else inform('The message box already has text. Clear it first, then press Try again.');
+    },icon);
     const resultIds=new Set(),saved=trackSaved(messages);
     let reflowBackground=()=>({changed:false,tail:false});
     const reminderIds=new Set();
@@ -1408,11 +1410,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(node.nodeType===11 && !node.childNodes.length)continue;
         markHistoryNode(node,item,session.id);folds.saved(node,item);
         // Text that came with tool calls is a step, as it is in the live turn.
-        if(item.role==='assistant' && item.tool_calls?.length && node.matches?.('.assistant-message'))node.dataset.turnStep='true';
+        if(item.role==='assistant' && item.tool_calls?.length && node.matches?.('.assistant-message')){
+          node.dataset.turnStep='true';
+          for(const extra of node.querySelectorAll(':scope > .message-author > :is(time,.message-copy)'))extra.remove();
+        }
         if(item.role==='assistant' && item.source==='journal' && item.run_id && item.channel!=='commentary')
           deferPublicTail(node,item.public_tail,item.observed_at,{run_id:item.run_id,session_id:item.session_id || session.id,source:item.source});
         const previous=rendered.at(-1);
-        if(node.matches?.('details.tool-activity') && previous?.matches?.('details.tool-activity')) {
+        if(node.matches?.('.tool-activity') && previous?.matches?.('.tool-activity')) {
           previous.querySelector('.tool-rows').append(...node.querySelector('.tool-rows').children);
           refreshToolActivity(previous);
         } else rendered.push(node);
@@ -1444,13 +1449,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const previousHeight=messages.scrollHeight,previousTop=messages.scrollTop;
         const viewport=messages.getBoundingClientRect(),readerAnchor=[...messages.children].find(node=>{
           const rect=node.getBoundingClientRect();
-          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold,.turn-kinds,.turn-failed');
+          return rect.bottom>viewport.top && rect.top<viewport.bottom && !node.hidden && !node.matches('.turn-fold,.turn-kinds,.turn-failed,.steps-earlier');
         }),readerTop=readerAnchor?.getBoundingClientRect().top;
         const fragment=doc.createDocumentFragment();
         settleSavedSend(page.items);
         const olderNodes=renderPage(page.items?.filter(item=>!saved.hasId(item.id))),earliest=turnHint.nextElementSibling;
         const seam=olderNodes.at(-1);
-        if(seam?.matches?.('details.tool-activity') && earliest?.matches?.('details.tool-activity')) {
+        if(seam?.matches?.('.tool-activity') && earliest?.matches?.('.tool-activity')) {
           earliest.querySelector('.tool-rows').prepend(...seam.querySelector('.tool-rows').children);
           refreshToolActivity(earliest);olderNodes.pop();
         }
@@ -2888,7 +2893,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     let draftRevision=0;
     textarea.addEventListener('input',()=>{if(version!==routeVersion)return;draftRevision++;draftOf.set(session.id,null);drafts.set(session.id,textarea.value);storage.set(draftKey,textarea.value);});
     // Capability gated steering never falls back to submitting a new turn.
-    let steeringRun=null,steeringEnabled=false,steeringBusy=false,steeringStatus='idle',steeringStop=null,controlsRevision=0,clearedSteer=null,stopHeading=null,placeGuidance=null;
+    let steeringRun=null,steeringEnabled=false,steeringBusy=false,steeringStatus='idle',steeringStop=null,controlsRevision=0,clearedSteer=null,placeGuidance=null,runStep='',runStarted=null;
     const steeringOwner=state.user?.id,steeringOutcomes=new Map();
     let currentSteer=null;
     const steerRetries=h('div',{class:'steering-retries'});
@@ -2897,6 +2902,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const steerHelp=h('p',{class:'steering-help caption',role:'status',hidden:true});
     const steerStatus=h('div',{class:'steering-status caption',role:'status','aria-live':'polite',hidden:true});
     const separateStop=button('Stop',e=>action(e.currentTarget,()=>steeringStop?.()),'steering-stop',{'aria-label':'Stop run',title:'Stop this run. Actions already started are not undone.',hidden:true});
+    // What runs now, for how long, and Stop. It is outside the messages, so it does not scroll away.
+    const runRing=statusSymbol('running'),runWords=h('span',{class:'run-step'}),runTime=h('time',{class:'run-time'}),runLine=h('div',{class:'run-line',hidden:true},runRing,runWords,runTime);
+    const showRun=()=>{
+      const waits=['waiting_for_approval','waiting_for_clarification'].includes(steeringStatus);
+      runRing.toggleAttribute('hidden',waits);
+      const text=waits?'Paused':steeringStatus==='stopping'?'Stopping':['queued','submitted'].includes(steeringStatus)?'Queued':runStep || 'Working';
+      if(runWords.textContent!==text)runWords.textContent=text;
+    };
     const provisionalGuidance=new WeakSet();
     const displayAttempt=(attempt,previouslyAccepted=false,ordered=false)=>{
       const runId=attempt.run_id || steeringRun;
@@ -2940,14 +2953,17 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const between=()=>dispatch===submit && (!!queue?.pending() || !!uploading || !!unconfirmed());
     const activate=event=>{if(version===routeVersion && send.isConnected)return dispatch===choose?choose(event):action(send,()=>between()?enqueue():dispatch?.());};
     const send = button(icon('send'),activate,'send',{'aria-label':'Send message',title:'Send message'});
-    const composerAction={activity(heading,place){stopHeading=heading;placeGuidance=place;},receive(attempt,previouslyAccepted=false){if(version!==routeVersion || state.user?.id!==steeringOwner || attempt.run_id && attempt.run_id!==steeringRun || attempt.session_id && attempt.session_id!==session.id || attempt.user_id && attempt.user_id!==steeringOwner || !attempt.idempotency_key || !attempt.input)return;displayAttempt(reconcileSteering(attempt),previouslyAccepted,true);renderSteerRetries();},attach(run){currentSteer=null;steeringOutcomes.clear();steerRetries.replaceChildren();steeringRun=run.id;steeringEnabled=false;steeringBusy=false;clearedSteer=null;steerStatus.hidden=true;void refreshSteering();},refresh:refreshSteering,set(status,stop){
+    const composerAction={activity(place){placeGuidance=place;},step(text){runStep=text;showRun();},receive(attempt,previouslyAccepted=false){if(version!==routeVersion || state.user?.id!==steeringOwner || attempt.run_id && attempt.run_id!==steeringRun || attempt.session_id && attempt.session_id!==session.id || attempt.user_id && attempt.user_id!==steeringOwner || !attempt.idempotency_key || !attempt.input)return;displayAttempt(reconcileSteering(attempt),previouslyAccepted,true);renderSteerRetries();},attach(run){runStep='';runStarted=run.created_at;currentSteer=null;steeringOutcomes.clear();steerRetries.replaceChildren();steeringRun=run.id;steeringEnabled=false;steeringBusy=false;clearedSteer=null;steerStatus.hidden=true;void refreshSteering();},refresh:refreshSteering,set(status,stop){
       // The server allows guidance only while a run is running, so ask again when it starts or goes on.
       const goesOn=status==='running' && ['queued','submitted','waiting_for_approval','waiting_for_clarification'].includes(steeringStatus);
       steeringStatus=status;steeringStop=stop;renderSteerRetries();if(goesOn)void refreshSteering();
       const active=['queued','submitted','running','waiting_for_approval','waiting_for_clarification','stopping'].includes(status);
       const idle=['idle','completed','done','failed','cancelled','stopped'].includes(status);
       const supported=steeringEnabled && (active || status==='unknown');
-      if(active)stopHeading?.append(separateStop);else separateStop.remove();
+      // The time counts only while the line shows.
+      runLine.hidden=!active;if(active)showRun();
+      if(runTime.dataset.startedAt!==(active && Number.isFinite(runStarted)?String(runStarted):undefined))countUp(runTime,active?runStarted:null);
+      if(active)runLine.append(separateStop);else separateStop.remove();
       separateStop.hidden=false;separateStop.disabled=!active || status==='stopping' || !stop;separateStop.dataset.locked=String(separateStop.disabled);
       steerHelp.hidden=!supported || status!=='running' || !steeringBusy;steerHelp.textContent=steerHelp.hidden?'':'Sending guidance…';
       dispatch=active?choose:idle?submit:null;send.dataset.state=status;
@@ -3324,10 +3340,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const marks=early?.marks() ?? null,left=early?.left();
     let placed=!marks;const place=()=>{if(!placed)placed=restoreMarks(messages,marks);};
     // Text has a height only in the page, so a saved draft is measured again here.
-    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,composer);rowBox();
+    content.replaceChildren(header,approvalNotice,messages,h('div',{class:'jump-slot'},jump),queue.element,runLine,composer);rowBox();
     if(early){early.leave(messages);folds.restore(early.open);}if(typing){textarea.focus({preventScroll:true});textarea.setSelectionRange(...typing);}
     keepView=()=>{if(deletions.has(deletionKey(owner,session.id)))memory.forget(session.id);else memory.keep(viewOwner,session.id,messages);};
-    latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;
+    latest=observeLatest(messages,jump,icon,current);composerAction.replayed=article=>latest.read(article);composerAction.finished=folds.finish;composerAction.hold=folds.hold;composerAction.steps=folds.steps;
     if(notificationTarget?.kind==='approval')focusApprovalTarget();
     stopPushPresence=watchPushPresence(session,version);
     const backgroundCards=new Map();
@@ -3344,7 +3360,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const selected=selection && !selection.isCollapsed ? {anchor:selection.anchorNode,start:selection.anchorOffset,focus:selection.focusNode,end:selection.focusOffset} : null;
       // Keep row references through group splits; native history is never
       // reordered, and re-reading every growing receipt sibling is quadratic.
-      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold,.turn-kinds,.turn-failed')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
+      const history=[...messages.children].filter(node=>!node.dataset.backgroundId && node!==backgroundOmitted && !node.matches('.turn-fold,.turn-kinds,.turn-failed,.steps-earlier')).flatMap(node=>node.matches('.tool-activity')?[...node.querySelector('.tool-rows').children]:[node]);
       const liveRuns=history.filter(node=>node.matches('.live-message'));
       // Resolve every retained prefix and split before recording anchors: a
       // later receipt can insert native text before an earlier receipt's anchor.
@@ -3358,7 +3374,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(rows?.matches('.tool-rows') && (rows.parentElement.parentElement===messages || rows.parentElement.parentElement?.matches('.live-message'))){
           const original=rows.parentElement;
           if(row!==rows.firstElementChild){
-            const later=toolActivity();later.open=original.open;
+            const later=toolActivity();
             Object.assign(later.dataset,row.dataset);
             later.querySelector('.tool-rows').append(...[...rows.children].slice([...rows.children].indexOf(row)));
             original.after(later);refreshToolActivity(original);refreshToolActivity(later);
@@ -3431,7 +3447,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const viewport=messages.getBoundingClientRect();
         // Sticky live headings do not move with transcript content and cannot
         // anchor a reader when an earlier segment changes height.
-        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.live-activity-heading')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds,.turn-failed'));
+        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds,.turn-failed,.steps-earlier'));
         const anchor=candidates.find(node=>{
           if(node===backgroundOmitted || node.dataset.backgroundId && !next.has(node.dataset.backgroundId))return false;
           const rect=node.getBoundingClientRect();return rect.bottom>viewport.top && rect.top<viewport.bottom;
@@ -3531,7 +3547,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           if(card.hidden && card!==after)card.remove();
         }
         const nodes=renderPage(items);
-        if(nodes[0]?.matches('details.tool-activity') && after?.matches('details.tool-activity')){
+        if(nodes[0]?.matches('.tool-activity') && after?.matches('.tool-activity')){
           after.querySelector('.tool-rows').append(...nodes.shift().querySelector('.tool-rows').children);refreshToolActivity(after);
         }
         for(const node of nodes)added.add(node);
@@ -3634,8 +3650,6 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const followTail=()=>initialRestore.follow?.() ?? atTail();
     composerAction.attach?.(run);
     storage.set(key(`run:${sessionId}`),run.id,true);
-    const statusWords=value=>({submitted:'Queued',queued:'Queued',running:'Working',waiting_for_approval:'Waiting for approval',waiting_for_clarification:'Waiting for an answer',stopping:'Stopping'})[value] || value;
-    const status=h('span',{role:'status','aria-hidden':'true'},statusWords(run.status || 'submitted'));
     const output=h('div',{class:'message-body'});
     let tools=toolActivity();
     let splitTools=false;
@@ -3677,7 +3691,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         throw error;
       }
     };
-    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},h('span',{class:'sr-only'},'Hermes'),messageTime(run.created_at,'Started')),h('div',{class:'live-activity-heading'},h('strong',{},'Activity'),status),tools,output);
+    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},h('span',{class:'sr-only'},'Hermes'),messageTime(run.created_at,'Started')),tools,output);
     const clarificationOwner=state.user?.id;
     const clarificationCards=new Map(),clarificationTimes=new Map();
     const clarificationRecords=new Map();
@@ -3971,7 +3985,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const crossing=Number.isFinite(time) && deltaChunks.some(chunk=>Number.isFinite(chunk.observed_at) && chunk.observed_at<=time) && deltaChunks.some(chunk=>Number.isFinite(chunk.observed_at) && chunk.observed_at>time);
       if(!finalStates.has(currentStatus) && (fresh || crossing))flushPublic();
     };
-    composerAction.activity?.(article.querySelector('.live-activity-heading'),node=>{const atBottom=followTail();flushPublic();output.before(node);splitTools=true;if(atBottom)messages.scrollTop=messages.scrollHeight;});
+    const showSteps=following=>{
+      composerAction.steps?.(article,following);
+      composerAction.step?.(pendingTools.at(-1)?.el.querySelector('.tool-line').textContent || '');
+    };
+    composerAction.activity?.(node=>{const atBottom=followTail();flushPublic();output.before(node);splitTools=true;if(atBottom)messages.scrollTop=messages.scrollHeight;});
     const wasAtBottom=followTail();
     approvalHistoryAnchors=null;messages.append(article);
     if(wasAtBottom)messages.scrollTop=messages.scrollHeight;
@@ -3987,7 +4005,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(index>=0 && status!=='running') {
         const card=pendingTools[index].el.closest('.tool-activity');
         // A completion changes outcome, not the original receipt boundary.
-        delete next.dataset.historyTime;for(const [key,value] of Object.entries(pendingTools[index].el.dataset))if(key.startsWith('history'))next.dataset[key]=value;
+        delete next.dataset.historyTime;for(const [key,value] of Object.entries(pendingTools[index].el.dataset))if(key.startsWith('history') || key==='stepEarlier')next.dataset[key]=value;
         pendingTools[index].el.replaceWith(next);pendingTools.splice(index,1);if(!seeding)refreshToolActivity(card);
       } else {
         flushPublic();
@@ -3995,13 +4013,14 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         tools.querySelector('.tool-rows').append(next);
         if(status==='running')pendingTools.push({id,name,summary,el:next});
       }
-      if(!seeding)refreshToolActivity(tools);
+      if(!seeding){refreshToolActivity(tools);showSteps(atBottom);}
       if(atBottom)messages.scrollTop=messages.scrollHeight;
     };
     const renderCommentary=data=>{
       const text=publicText(data);if(!text || (data.id && commentaryIds.has(data.id)))return;
       const atBottom=!seeding && followTail();
       flushPublic();retainPublic(text,data.observed_at);if(data.id)commentaryIds.add(data.id);
+      if(!seeding)showSteps(atBottom);
       if(atBottom)messages.scrollTop=messages.scrollHeight;
     };
     const renderDelta=data=>{
@@ -4032,14 +4051,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }
     markApprovalsBefore(Infinity);
     seeding=false;
-    if(seeded){for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);composerAction.replayed?.(article);}
+    if(seeded){for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);showSteps(true);composerAction.replayed?.(article);}
     approvalState?.run(run.id,sessionId);
     const apply=current=>{
       const statusChanged=current.status && current.status!==currentStatus;
       if(statusChanged)clarificationRevision++;
       const terminal=finalStates.has(current.status);
       // Finishing redraws the turn. A reader who is elsewhere keeps their place.
-      const release=terminal && !followTail()?composerAction.hold?.():null;
+      // The run line goes or comes below, which changes the height of the messages.
+      const atBottom=followTail(),release=terminal && !atBottom?composerAction.hold?.():null;
       if(terminal){
         const author=article.querySelector(':scope > .message-author'),prior=author.querySelector('time');
         const recorded=messageTime(current.updated_at);
@@ -4053,8 +4073,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           if(item.status==='pending')renderClarification(item);
       }
       composerAction.set(stopPending && !finalStates.has(currentStatus)?'stopping':currentStatus,stop);
-      const atBottom=followTail();
-      status.textContent=current.status?statusWords(current.status):status.textContent;connection?.run(current.status);
+      connection?.run(current.status);
       if(current.status==='running')void approvalState?.reconcile();
       // Only a terminal output supersedes streamed text. Active snapshots may
       // carry stale output; committed Progress already lives outside this tail.
@@ -4083,7 +4102,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           item.el.replaceWith(next);
         }
         for(const card of article.querySelectorAll('.tool-activity'))refreshToolActivity(card);
-        composerAction.finished?.(article,{status:current.status,error:current.error,started:run.created_at,finished:current.updated_at},atBottom);
+        composerAction.finished?.(article,{status:current.status,error:current.error,started:run.created_at,finished:current.updated_at,input:run.input},atBottom);
         disconnect();
         connection?.refresh();
         if(current.status==='unknown')inform('Outcome unknown. Check the session before submitting again; Hermes will not replay this action.',true);
@@ -4182,7 +4201,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     on('approval',data=>{
       if(data.run_id===undefined || data.run_id===run.id)markApproval(data.id);
       if(!approvalState?.event(data,run.id,sessionId))return;
-      apply({status:'waiting_for_approval'});connection?.run('waiting_for_approval');status.textContent='Waiting for approval';if(data.id || data.request_id)void approvalState.reconcile();
+      apply({status:'waiting_for_approval'});connection?.run('waiting_for_approval');if(data.id || data.request_id)void approvalState.reconcile();
     });
     on('clarification',data=>{
       if(data.run_id!==run.id || data.session_id!==sessionId
@@ -4249,12 +4268,19 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   let leftTimer=null,reader=null,closeDetails=null;
   function tickLeft() {
-    const nodes=root.querySelectorAll('[data-expires-at]');
-    for(const node of nodes){const text=timeLeft(Number(node.dataset.expiresAt));if(node.textContent!==text)node.textContent=text;}
+    const nodes=root.querySelectorAll('[data-expires-at],[data-started-at]');
+    for(const node of nodes){const text=node.dataset.startedAt?timeSince(Number(node.dataset.startedAt)):timeLeft(Number(node.dataset.expiresAt));if(node.textContent!==text)node.textContent=text;}
     if(!nodes.length && leftTimer!==null){win.clearInterval(leftTimer);leftTimer=null;}
   }
+  // The clock of the phone can be behind the server, so a run never starts in the future.
+  const timeSince=started=>{const now=Date.now()/1000;return now-started<1?'0s':workedFor(started,now);};
+  const everySecond=()=>{if(leftTimer===null)leftTimer=win.setInterval(tickLeft,1000);};
+  function countUp(node,started) {
+    if(!Number.isFinite(started)){delete node.dataset.startedAt;node.textContent='';return;}
+    node.dataset.startedAt=String(started);node.textContent=timeSince(started);everySecond();
+  }
   const countdown=item=>{
-    if(leftTimer===null)leftTimer=win.setInterval(tickLeft,1000);
+    everySecond();
     return h('time',{class:'approval-left','data-expires-at':String(item.expires_at)},timeLeft(item.expires_at));
   };
   const askedAgain=text=>[text.trimEnd(),'The approval request expired. Please ask me again.'].filter(Boolean).join('\n');
@@ -4363,44 +4389,20 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   }
   function toolPreview(data) {
     const status=toolStatus(data);
-    const [symbol,label]=({success:[icons.success,'Succeeded'],failed:[icons.failed,'Failed'],running:[icons.running,'Running'],completed:[icons.completed,'Completed'],cancelled:[icons.cancelled,'Stopped'],mixed:[icons.mixed,'Mixed results'],unknown:[icons.unknown,'Status unavailable']})[status];
-    const duration=toolDuration(data);
-    return h('div',{class:'tool-preview','data-status':status,'data-duration':duration},h('span',{class:'tool-status-symbol','aria-hidden':'true'},statusSymbol(status)),h('span',{class:'tool-name'},data.kind==='delegation' ? 'Subagent result' : toolName(data)),h('span',{class:'tool-status-label'},duration ? `${label} · ${duration}` : label),
-      h('span',{class:'tool-summary'},toolDetail(data)));
+    const name=toolName(data),{what,output}=toolWords(data);
+    const words=data.kind==='delegation'?{verb:'Subagent result',what,note:stepWords({name,status}).note}:stepWords({name,detail:what,status});
+    const symbol=status==='running'?statusSymbol(status):icon(['success','completed'].includes(status)?'check':'skip');
+    return h('div',{class:'tool-preview','data-status':status,'data-tool':name},h('span',{class:'tool-status-symbol','aria-hidden':'true'},symbol),
+      // Only the command or the output is cut when it is long, never how the step ended.
+      h('span',{class:'tool-line'},words.what?h('span',{class:'tool-words'},words.verb,' ',h('em',{class:'tool-summary'},words.what)):words.verb,words.note?h('span',{class:'tool-note'},` (${words.note})`):null,
+        // Without a recorded line, the result says what the step was about.
+        output?h('span',{class:'tool-words'},': ',h('em',{class:'tool-summary'},output)):null));
   }
+  // The steps between two notes. Background results can split them.
   function toolActivity(items=[]) {
-    const card=h('details',{class:'tool-activity',hidden:!items.length},h('summary',{},h('span',{class:'activity-symbol','aria-hidden':'true'}),h('span',{class:'activity-title'}),h('span',{class:'activity-preview'}),disclosure()),h('div',{class:'tool-rows'},...items.map(toolPreview)));
-    refreshToolActivity(card);
-    let revealLatest=false;
-    // Native summary activation emits click for both pointer and keyboard input.
-    card.querySelector('summary').addEventListener('click',()=>{revealLatest=!card.open;});
-    card.addEventListener('toggle',()=>{
-      const reveal=revealLatest;revealLatest=false;
-      const messages=card.closest('.messages'),rows=card.querySelector('.tool-rows');
-      if(!reveal || !card.open || !card.isConnected || !messages)return;
-      rows.scrollTop=rows.scrollHeight;
-      const latest=rows.lastElementChild;
-      if(latest)messages.scrollTop+=latest.getBoundingClientRect().bottom-messages.getBoundingClientRect().bottom+8;
-    });
-    return card;
+    return h('div',{class:'tool-activity',hidden:!items.length},h('div',{class:'tool-rows'},...items.map(toolPreview)));
   }
-  function refreshToolActivity(card) {
-    const rows=[...card.querySelector('.tool-rows').children];
-    card.hidden=!rows.length;
-    if(!rows.length)return;
-    const current=rows.findLast(row=>row.dataset.status==='running') || rows.at(-1);
-    const state=current.dataset.status;
-    card.dataset.status=state;
-    const symbol=icons[state];
-    const label=({running:'Running',failed:'Failed',mixed:'Mixed results',unknown:'Status unavailable',cancelled:'Stopped',completed:'Completed',success:'Succeeded'})[state];
-    card.querySelector('.activity-symbol').replaceChildren(statusSymbol(state));
-    card.querySelector('.activity-title').textContent=`${rows.length} ${rows.length===1 ? 'tool' : 'tools'}`;
-    const currentName=current.querySelector('.tool-name')?.textContent || 'Tool';
-    const detail=current.querySelector('.tool-summary')?.textContent || label;
-    const preview=`${currentName}: ${detail}${current.dataset.duration ? ' · '+current.dataset.duration : ''}`;
-    card.querySelector('.activity-preview').textContent=preview;
-    card.querySelector('summary').setAttribute('aria-label',`${card.querySelector('.activity-title').textContent}: ${label} · ${preview}`);
-  }
+  function refreshToolActivity(card) {card.hidden=!card.querySelector('.tool-preview');}
   function deferPublicTail(carrier,chunks,finalTime,identity) {
     // Not a disclosure until an exact-origin receipt proves a pre-final prefix.
     // No clock fallback, partial truncation, payload metadata or reasoning fields.
@@ -4421,7 +4423,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
   }
   function publicActivity(text,chunks,time) {
-    const card=h('details',{class:'activity-summary',open:true},h('summary',{},disclosure(),h('span',{class:'activity-title'},'Progress'),h('span',{class:'activity-preview'},text.replace(/\s+/g,' ').trim().slice(0,120)),messageTime(time)),renderMarkdown(doc,text));
+    const card=h('div',{class:'activity-summary'},renderMarkdown(doc,text));
     // Delta runs stay compact, retaining receipt-level boundaries for a later
     // background arrival. Only known boundaries split disclosures, never tokens.
     const trusted=Array.isArray(chunks) && chunks.length && chunks.every(chunk=>chunk?.node instanceof win.Text);
@@ -4445,7 +4447,6 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         });
       };
       const refresh=()=>{trimEdges();
-        card.querySelector('.activity-preview').textContent=parts.map(chunk=>chunk.text).join('').replace(/\s+/g,' ').trim().slice(0,120);
         delete card.dataset.historyTime;if(Number.isFinite(parts[0]?.observed_at))card.dataset.historyTime=String(parts[0].observed_at);
         card.dataset.historyIncomplete=String(parts.some((chunk,i)=>!Number.isFinite(chunk.observed_at) || i>0 && chunk.observed_at<parts[i-1].observed_at));};
       refresh();
@@ -4454,7 +4455,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         if(!Number.isFinite(time) || parts.some((chunk,i)=>!Number.isFinite(chunk.observed_at) || i && chunk.observed_at<parts[i-1].observed_at))return null;
         const index=parts.findIndex(chunk=>chunk.observed_at>time);if(index<=0)return null;
         const laterParts=parts.splice(index),{observed_at}=laterParts.find(visible),later=publicActivity(laterParts.map(chunk=>chunk.text).join(''),laterParts,observed_at);
-        Object.assign(later.dataset,card.dataset);later.dataset.historyTime=String(observed_at);later.open=card.open;
+        Object.assign(later.dataset,card.dataset);later.dataset.historyTime=String(observed_at);
         refresh();card.after(later);return later;
       };
     }
