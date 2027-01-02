@@ -185,7 +185,7 @@ test('opening long sessions lands on latest replay or terminal output in a narro
     fallbackBefore=await messages.evaluate(el=>({top:el.scrollTop,gap:el.scrollHeight-el.clientHeight-el.scrollTop}));
    }
    const latest=next.status==='running'?'Latest live progress from restored activity.':next.status==='completed'?'Latest terminal output.':'Latest fallback output.';
-   await page.locator('.live-message').waitFor();
+   await page.locator('.live-message').waitFor({state:'attached'});
    await page.waitForTimeout(100);
    const state=await page.evaluate(()=>{
     const messages=document.querySelector('.messages'),composer=document.querySelector('.composer'),live=document.querySelector('.live-message');

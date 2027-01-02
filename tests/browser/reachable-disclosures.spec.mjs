@@ -256,10 +256,8 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
    }
    if(viewport.width<900)await page.getByRole('button',{name:'Back to chats'}).click();
    await page.getByRole('button',{name:'Scheduled',exact:true}).click();
-   const toolbar=await page.locator('.inbox-heading button').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}));
-   const heading=await page.locator('.inbox-heading h2').boundingBox();
-   for(const b of toolbar){assert.ok(Math.abs(b.y-toolbar[0].y)<1,'Inbox buttons retain one row');assert.ok(Math.abs(b.y+b.height/2-heading.y-heading.height/2)<1,'Inbox controls retain title row');assert.ok(b.width>=44 && b.height>=44);}
-   for(const selector of ['.inbox-disclosure','.inbox-approval > details']){
+   await page.locator('.inbox-item').waitFor();
+   for(const selector of ['.inbox-approval > details']){
     const card=page.locator(selector);await cappedBody(card,card.locator('.inbox-body'),page,`${viewport.width} ${selector}`);
     if(selector.includes('approval')){
      await open(card,page);const payload=card.locator('.review-payload');

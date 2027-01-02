@@ -26,7 +26,7 @@ async function fixture(){
     if(p==='/auth/me')data={user:{id:state.owner,profile:'default',status:'ready'},csrf_token:'fixture-csrf'};
     else if(p==='/sessions')data={items:[],total:0};
     else if(p==='/jobs')data={items:state.jobs};
-    else if(p==='/inbox')data={items:[{id:'read',title:'Synthetic read notification',body:'Kept report',read:true}],read_count:1};
+    else if(p==='/inbox')data={items:state.inbox || [{id:'read',title:'Synthetic read notification',body:'Kept report',read:true}],read_count:1};
     else data={items:[]};
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(data));return;
    }
@@ -54,34 +54,30 @@ async function screenshot(h,name){
 }
 const noWrites=state=>assert.deepEqual(state.calls.filter(c=>c.method!=='GET'),[],'folding and cancelled controls never mutate or request step-up');
 
-test('Inbox toolbar shares the title row and is right aligned at mobile and tablet widths',async()=>{
+test('Scheduled keeps its title row in place, and each block has its action on the right',async()=>{
  const h=await fixture(),{page,state}=h;try{
-  await page.getByRole('button',{name:'Scheduled',exact:true}).tap();await page.locator('.inbox-heading').waitFor();
-  const toolbar=page.locator('.inbox-heading .actions'),buttons=toolbar.getByRole('button');
-  assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-label')||el.textContent)),['Refresh','Mark all read','Clear read']);
-  for(const width of [320,359,360,375,390,480,481,759,760,768,1024]){
+  state.inbox=[{id:'new',title:'Synthetic new result',body:'Fresh report',read:false},...Array.from({length:14},(_,i)=>({id:`read-${i}`,title:`Synthetic read notification ${i}`,body:'Kept report',read:true}))];
+  await page.getByRole('button',{name:'Scheduled',exact:true}).tap();await page.locator('.inbox-item').first().waitFor();
+  const tools=page.locator('.page-tools button'),actions=page.locator('.group-action'),box=node=>node.boundingBox();
+  assert.deepEqual(await tools.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-label'))),['Refresh','New job']);
+  assert.deepEqual(await actions.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-label')||el.textContent)),['Mark all read','Clear read']);
+  for(const width of [320,359,360,375,390,480,759,760,768,1024]){
    await page.setViewportSize({width,height:844});await page.waitForFunction(wide=>Boolean(document.querySelector('.side'))===wide,width>=900);
+   const scroller=page.locator(width>=900?'.side':'.content');await scroller.evaluate(el=>{el.scrollTop=0;});
    await screenshot(h,`inbox-toolbar-${width}`);
-   const boxes=await buttons.evaluateAll(nodes=>nodes.map(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {x:b.x,y:b.y,width:b.width,height:b.height,scroll:el.scrollWidth,client:el.clientWidth,font:s.fontSize,padding:s.padding,minWidth:s.minWidth};}));
-   for(const [i,box] of boxes.entries()){
-    assert.ok(box.width>=44 && box.height>=44,`${width}px adequate target ${i}`);
-    assert.ok(Math.abs(box.y-boxes[0].y)<1,`${width}px controls share a single row`);
-    assert.ok(box.x>=0 && box.x+box.width<=width,`${width}px control is within viewport: ${JSON.stringify(boxes)}`);
-    assert.ok(box.scroll<=box.client,`${width}px full label fits without clipping`);
-    if(i)assert.ok(box.x>=boxes[i-1].x+boxes[i-1].width,`${width}px controls do not overlap`);
+   const title=await box(page.locator('.page-top h1')),first=await box(page.locator('.group-head h2').first()),top=await box(page.locator('.page-top'));
+   assert.ok(top.y<1,`${width}px the title row starts at the top`);assert.ok(first.y>=top.y+top.height,`${width}px the title row does not cover the first heading`);
+   for(const [i,node] of [...await tools.all(),...await actions.all()].entries()){
+    const b=await box(node);assert.ok(b.width>=44 && b.height>=44 && b.x>=0 && b.x+b.width<=width,`${width}px target ${i} fits: ${JSON.stringify(b)}`);
+    if(i<2)assert.ok(Math.abs(b.y+b.height/2-title.y-title.height/2)<2 && b.x>=title.x+title.width,`${width}px tool ${i} is in the title row`);
    }
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px no page overflow`);
-   const heading=await page.locator('.inbox-heading h2').boundingBox();
-   assert.ok(heading.x+heading.width<=boxes[0].x,`${width}px toolbar sits to the right of title without overlap`);
-   assert.ok(Math.abs(heading.y+heading.height/2-(boxes[0].y+boxes[0].height/2))<1,`${width}px title and toolbar share the same centered row`);
-   const row=await page.locator('.inbox-heading').boundingBox();
-   assert.ok(Math.abs(boxes.at(-1).x+boxes.at(-1).width-(row.x+row.width))<1,`${width}px toolbar is flush right`);
-   assert.ok(heading.height<44,`${width}px title stays on one line`);
+   await scroller.evaluate(el=>{el.scrollTop=300;});assert.ok(await scroller.evaluate(el=>el.scrollTop)>200);
+   assert.deepEqual(await box(page.locator('.page-top')),top,`${width}px the title row stays in place`);
+   assert.equal(await page.locator('.page-top').evaluate(el=>{const r=el.getBoundingClientRect();return [.02,.3,.98].every(x=>[1,r.height/2,r.height-1].every(y=>el.contains(document.elementFromPoint(r.x+r.width*x,r.y+y))));}),true,`${width}px no row shows above or through it`);
   }
-  await buttons.nth(0).focus();await page.keyboard.press('Tab');assert.equal(await buttons.nth(1).evaluate(el=>el===document.activeElement),true);
-  await page.keyboard.press('Tab');assert.equal(await buttons.nth(2).evaluate(el=>el===document.activeElement),true);
   const before=state.calls.filter(c=>c.path==='/inbox').length;
-  await page.getByRole('button',{name:'Refresh',exact:true}).tap();await page.locator('.inbox-heading').waitFor();
+  await page.getByRole('button',{name:'Refresh',exact:true}).tap();await page.locator('.inbox-item').first().waitFor();
   assert.equal(state.calls.filter(c=>c.path==='/inbox').length,before+1);noWrites(state);assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
 });
@@ -121,7 +117,7 @@ test('job folds survive route refresh and reload by stable owner/job identity',a
    const box=await summary.boundingBox();assert.ok(box.height>=44 && box.width>=44);
    await screenshot(h,'jobs-folded-320');
    await summary.tap();assert.equal(await first.evaluate(el=>el.open),true);assert.equal(await second.evaluate(el=>el.open),false);
-   assert.equal(await first.getByRole('button',{name:'Pause',exact:true}).isVisible(),true);assert.match(await first.innerText(),/Synthetic daily prompt/);assert.match(await first.innerText(),/Timezone: UTC/);assert.match(await first.innerText(),/Last outcome: success/);
+   assert.equal(await first.getByRole('button',{name:'Pause',exact:true}).isVisible(),true);assert.match(await first.innerText(),/Synthetic daily prompt/);assert.match(await first.innerText(),/Time zone UTC/);assert.match(await first.innerText(),/Last run worked/);
    await first.getByRole('button',{name:'Delete',exact:true}).tap();await page.getByRole('dialog',{name:'Delete this job?'}).waitFor();
    await page.getByRole('button',{name:'Cancel',exact:true}).tap();noWrites(state);
    await summary.focus();await page.keyboard.press('Space');assert.equal(await first.evaluate(el=>el.open),false);

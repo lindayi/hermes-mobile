@@ -81,7 +81,7 @@ for(const reducedMotion of ['no-preference','reduce'])test(`the jump button floa
   const run={id:'r',session_id:'s',status:'running',input:'Go',created_at:200};
   const {page,errors,emit,scroll,wheel,proof}=await phone(t,{snapshot:{items:history,offset:0,total:14,run},reducedMotion});
   const jump=page.locator('.jump-latest'),layout=()=>page.evaluate(()=>['.messages','.composer'].map(selector=>{const box=document.querySelector(selector)?.getBoundingClientRect();return box && [box.top,box.height];}));
-  await page.locator('.live-message').waitFor();assert.equal(await jump.isVisible(),false);
+  await page.locator('.live-message').waitFor({state:'attached'});assert.equal(await jump.isVisible(),false);
   const before=await layout();await wheel(-900);await jump.waitFor();assert.deepEqual(await layout(),before,'nothing shifts');
   await emit('commentary',{id:'a',text:'A new step',observed_at:201});await emit('delta',{text:'A new answer',observed_at:202});
   const named=page.getByRole('button',{name:'Jump to latest, 2 new messages'});await named.waitFor();
@@ -98,7 +98,7 @@ test('a pending approval off screen is named by the button, which goes to its de
   const run={id:'r',session_id:'s',status:'running',input:'Go',created_at:200};
   const approval={id:'a',run_id:'r',request_id:'native-a',session_id:'s',run_session_id:'s',status:'pending',title:'Run a command',command:'echo fixture',target:'fixture',expires_at:4000000000,executable:true,choices:['once','deny']};
   const {page,state,errors,emit,wheel,proof}=await phone(t,{snapshot:{items:history,offset:0,total:14,run}});
-  await page.locator('.live-message').waitFor();await wheel(-900);state.approvals=[approval];await emit('approval',approval);
+  await page.locator('.live-message').waitFor({state:'attached'});await wheel(-900);state.approvals=[approval];await emit('approval',approval);
   const jump=page.getByRole('button',{name:'Approval needed'});await jump.waitFor();await page.waitForTimeout(100);await proof('approval-needed.png');
   await jump.click();const approve=page.locator('.approval-card button.primary');
   const clear=await approve.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));});
@@ -127,7 +127,7 @@ const topOf=node=>node.getBoundingClientRect().top;
 
 test('a finished turn folds into one line that opens, stays reachable and closes in place',{timeout:60000},async t=>{
   const {page,errors,emit,scroll,wheel,proof}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
-  await page.locator('.live-message').waitFor();await steps(emit);await emit('delta',{text:'The answer',observed_at:260});
+  await page.locator('.live-message').waitFor({state:'attached'});await steps(emit);await emit('delta',{text:'The answer',observed_at:260});
   assert.equal(await page.locator('.turn-fold').count(),0,'a running turn is open');
   await emit('done',{status:'completed',output:'The **answer** is ready.',updated_at:263});
   const line=page.getByRole('button',{name:/^Worked for 1m 3s/});await line.waitFor();await page.waitForTimeout(100);
@@ -148,7 +148,7 @@ test('a finished turn folds into one line that opens, stays reachable and closes
 test('finishing never folds steps under a reader or moves one who is elsewhere',{timeout:60000},async t=>{
   for(const place of ['steps','above']){
     const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
-    await page.locator('.live-message').waitFor();await steps(emit);await page.waitForTimeout(100);
+    await page.locator('.live-message').waitFor({state:'attached'});await steps(emit);await page.waitForTimeout(100);
     await wheel(place==='steps'?-150:-3000);
     // Which earlier message is in view depends on how tall the ones around it are.
     const seen=await page.locator('.user-message').evaluateAll(nodes=>nodes.findIndex(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.top>=b.top && a.bottom<=b.bottom;}));
@@ -165,7 +165,7 @@ test('finishing never folds steps under a reader or moves one who is elsewhere',
 test('a reader at the last steps keeps their line when earlier ones open above it, or a new one arrives',{timeout:60000},async t=>{
   for(const change of ['finish','new step','finish near the end']){
     const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
-    await page.locator('.live-message').waitFor();
+    await page.locator('.live-message').waitFor({state:'attached'});
     for(let i=0;i<12;i++)await emit('tool',{tool:'terminal',tool_call_id:String(i),status:'completed',summary:`terminal: job ${i}`,observed_at:201+i});
     await emit('delta',{text:'Words that stream. '.repeat(60),observed_at:230});await page.waitForTimeout(100);await wheel(-150);
     const watched=page.locator('.live-message .tool-preview').nth(11),seen=()=>watched.evaluate(node=>{const a=node.getBoundingClientRect(),b=node.closest('.messages').getBoundingClientRect();return a.bottom>b.top && a.top<b.bottom;});
@@ -184,7 +184,7 @@ test('a step or note that the reader looks at or selected is not put behind the 
   for(const what of ['step','note','selected step']){
     const {page,errors,emit}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
     const job=i=>emit('tool',{tool:'terminal',tool_call_id:String(i),status:'completed',summary:`terminal: job ${i}`,observed_at:210+i}),shown=()=>page.locator('.live-message .tool-preview:visible').count();
-    await page.locator('.live-message').waitFor();for(let i=0;i<4;i++)await job(i);await emit('commentary',{id:'first',text:'The first note.',observed_at:216});for(let i=7;i<10;i++)await job(i);
+    await page.locator('.live-message').waitFor({state:'attached'});for(let i=0;i<4;i++)await job(i);await emit('commentary',{id:'first',text:'The first note.',observed_at:216});for(let i=7;i<10;i++)await job(i);
     await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);assert.equal(await shown(),3);
     const watched=what==='note'?page.locator('.live-message .activity-summary').first():page.locator('.live-message .tool-preview').nth(4);
     await watched.evaluate((node,select)=>{const view=node.closest('.messages');view.scrollTop+=node.getBoundingClientRect().top-view.getBoundingClientRect().top-120;if(select)getSelection().selectAllChildren(node);},what==='selected step');await page.waitForTimeout(100);
@@ -202,7 +202,7 @@ test('a hidden note always has a line that opens it, and a late completion behin
   for(const what of ['note','completion']){
     const {page,errors,emit}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
     const job=(i,status='completed')=>emit('tool',{tool:'terminal',tool_call_id:String(i),status,summary:`terminal: job ${i}`,observed_at:210+i}),note=(id,text)=>emit('commentary',{id,text,observed_at:240});
-    await page.locator('.live-message').waitFor();
+    await page.locator('.live-message').waitFor({state:'attached'});
     if(what==='note'){
       await note('first','The first note.');for(let i=0;i<3;i++)await job(i);await note('second','The second note.');
       await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);
@@ -222,7 +222,7 @@ test('a hidden note always has a line that opens it, and a late completion behin
 
 test('a reader already in the answer keeps their line when the steps above fold',{timeout:60000},async t=>{
   const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
-  await page.locator('.live-message').waitFor();await steps(emit,3);const text=Array.from({length:60},(_,i)=>`Line ${i} of the answer.`).join('\n\n');
+  await page.locator('.live-message').waitFor({state:'attached'});await steps(emit,3);const text=Array.from({length:60},(_,i)=>`Line ${i} of the answer.`).join('\n\n');
   await emit('delta',{text,observed_at:250});await page.waitForTimeout(100);await wheel(-500);
   const output=page.locator('.live-message .message-body');assert.ok(await output.evaluate(node=>node.getBoundingClientRect().top<node.closest('.messages').getBoundingClientRect().top),'the steps are above the view');
   await emit('done',{status:'completed',output:text,updated_at:263});const line=page.locator('.turn-fold button');await line.waitFor({state:'attached'});await page.waitForTimeout(100);

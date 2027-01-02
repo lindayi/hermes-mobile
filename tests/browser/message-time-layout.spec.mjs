@@ -81,10 +81,10 @@ test('generated timestamp layout stays quiet, readable and aligned at phone/tabl
    if(process.env.HERMES_LAYOUT_PROOF_DIR){await mkdir(process.env.HERMES_LAYOUT_PROOF_DIR,{recursive:true});await page.screenshot({path:join(process.env.HERMES_LAYOUT_PROOF_DIR,`message-time-${width}-${theme}.png`)});}
    await mkdir(artifactURL(),{recursive:true});await page.screenshot({path:artifactURL(`message-time-${width}-${theme}.png`).pathname});
   }
-  assert.match(await page.locator('.live-message > .message-author time').textContent(),/^Started/);
+  assert.equal(await page.locator('.live-message time.message-time').count(),0,'a running answer has no time');
   completed=true;eventResponse.write(`event: done\ndata: ${JSON.stringify({status:'completed',output:'Live final',updated_at:seconds+61})}\n\n`);
   await page.locator('.live-message').filter({hasText:'Live final'}).waitFor();const finalISO=new Date((seconds+61)*1000).toISOString();
-  assert.equal(await page.locator('.live-message > .message-author time').getAttribute('datetime'),finalISO);assert.doesNotMatch(await page.locator('.live-message > .message-author time').textContent(),/Started/);
+  assert.equal(await page.locator('.live-message > .message-foot time').getAttribute('datetime'),finalISO);
   await open();assert.equal(await page.locator('.assistant-message').filter({hasText:'Live final'}).locator('time').getAttribute('datetime'),finalISO);assert.deepEqual(errors,[]);
  }finally{await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}await rm(temporary,{recursive:true,force:true});}
 });

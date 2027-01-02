@@ -146,7 +146,7 @@ test('messages from elsewhere join the open chat without moving the reader',{tim
   assert.ok(Math.abs(await top('Message number 34')-place)<=1);const jump=page.locator('.jump-latest');assert.equal(await jump.textContent(),'4 new');await proof('outside.png');
   await jump.click();assert.ok((await scroll()).left<=1);state.rows=[...state.rows,...chat(2,45)];await returned();await page.getByText('Message number 46').waitFor();await page.waitForTimeout(100);assert.ok((await scroll()).left<=1,'a reader at the bottom follows');
   // A turn sent from here, then one from elsewhere.
-  state.run={id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1470};await page.reload();await page.getByRole('button',{name:/History chat/}).click();await page.locator('.live-message').waitFor();await until(()=>state.events);
+  state.run={id:'r',session_id:'s',status:'running',input:'Ask here',created_at:1470};await page.reload();await page.getByRole('button',{name:/History chat/}).click();await page.locator('.live-message').waitFor({state:'attached'});await until(()=>state.events);
   state.events.write(`id: 1\nevent: done\ndata: ${JSON.stringify({status:'completed',output:'Answer here',updated_at:1475})}\n\n`);await page.locator('.live-message[data-history-final=true]').waitFor();
   state.run=null;state.rows=[...state.rows,{id:60,role:'user',content:'Ask here',timestamp:1470,run_id:'r'},{id:61,role:'assistant',content:'Answer here',timestamp:1475},...chat(2,71)];
   await returned();await page.getByText('Message number 72').waitFor();assert.equal(await page.getByText('Answer here').count(),1);assert.equal(await page.getByText('Ask here').count(),1);

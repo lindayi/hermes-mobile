@@ -62,7 +62,7 @@ async function device(page){
   Object.defineProperty(navigator.serviceWorker,'ready',{configurable:true,value:Promise.resolve({pushManager:{async getSubscription(){return fixturePush.subscribed?subscription:null;},async subscribe(){fixturePush.subscribed=true;return subscription;}}})});
  });
 }
-const settings=async page=>{await device(page);const back=page.getByRole('button',{name:'Back to chats',exact:true});const open=page.getByRole('button',{name:'Settings',exact:true});if(await back.isVisible())await back.click();else if(!await open.isVisible())await page.getByRole('button',{name:'Sessions',exact:true}).click();await open.click();};
+const settings=async page=>{await device(page);const back=page.getByRole('button',{name:'Back to chats',exact:true});const open=page.getByRole('button',{name:'Settings',exact:true});if(await back.isVisible())await back.click();else if(!await open.isVisible())await page.getByRole('button',{name:'Sessions',exact:true}).click();await open.click();const row=page.locator('[data-section=notifications]');await row.waitFor();if(!await row.evaluate(node=>node.open))await row.locator(':scope > summary').click();};
 
 const ready=page=>page.getByRole('checkbox',{name:'Hide notification details',exact:true}).waitFor();
 
