@@ -1,5 +1,5 @@
 // Scheduled, Settings, details and answers as in the approved mock-up. Real UI, synthetic server.
-import test from 'node:test';
+import test,{mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {mountApp} from '../../frontend/ui.mjs';
@@ -7,6 +7,8 @@ import {mountApp} from '../../frontend/ui.mjs';
 const {JSDOM}=createRequire('/usr/local/lib/hermes-agent/package.json')('jsdom');
 const tick=()=>new Promise(resolve=>setTimeout(resolve,15));
 const words=node=>node?.textContent.replace(/[\s\u202f]+/g,' ').trim();
+// Afternoon, so that "4 h ago" is the same day at any hour that the test runs.
+mock.timers.enable({apis:['Date'],now:new Date(2027,0,2,15,0)});
 const now=Math.floor(Date.now()/1000),soon=new Date((now+7200)*1000).toISOString().replace('Z','000+00:00');
 const results=()=>[{id:'n2',title:'Fare dropped',body:'The fare was **$704**.\n\nMore text.',created_at:now-14400,read:false,session_id:'s'},{id:'n1',title:'Morning briefing',body:'Two meetings today.',created_at:now-50000,read:false},{id:'n0',title:'Backup finished',body:'One file was locked.',created_at:now-200000,read:true}];
 const jobs=[{id:'j1',name:'Flight watch',prompt:'Check fares.',schedule:{kind:'cron',expr:'0 */6 * * *'},enabled:true,next_run_at:soon,last_run_at:new Date((now-3600)*1000).toISOString(),last_status:'ok'},

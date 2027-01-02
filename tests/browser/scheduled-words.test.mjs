@@ -9,6 +9,7 @@ test('a result preview is its own first words, without the delivery header or ma
   const wrapped='Cronjob Response: Morning briefing\n(job_id: 0123456789ab)\n-------------\n\n## Today\n\n**Two meetings.** See [the plan](https://example.com/a) and `notes.md`.\n\nTo stop or manage this job, send me a new message (e.g. "stop reminder Morning briefing").';
   assert.equal(words.resultPreview(wrapped),'Today Two meetings. See the plan and notes.md.');
   assert.equal(words.resultPreview('- First\n- Second_item\n1. Third'),'First Second_item Third');
+  assert.equal(words.resultPreview('Edited __init__.py, `__main__.py` and **two files**; 2 ** 3 ** 2'),'Edited __init__.py, __main__.py and two files; 2 ** 3 ** 2');
   assert.equal(words.resultPreview('| A | B |\n|---|---|\n| 1 | 2 |'),'A B 1 2');
   assert.equal(words.resultPreview('Cronjob Response: is only a sentence here'),'Cronjob Response: is only a sentence here');
   assert.ok(words.resultPreview('word '.repeat(900)).length<=200);

@@ -109,7 +109,7 @@ export function resultPreview(body) {
   const header=/^Cronjob Response: [^\n]*\n\(job_id: [^\n]*\)\n-+\s*/.exec(text);
   if(header)text=text.slice(header[0].length).replace(/\s*To stop or manage this job, send me a new message [^\n]*$/,'');
   text=text.replace(/^\s*```.*$/gm,' ').replace(/^[ \t]*\|?[ \t]*:?-{3,}[-:| \t]*$/gm,' ').replace(/^[ \t]*\|.*\|[ \t]*$/gm,row=>row.replaceAll('|',' '))
-    .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g,'$1').replace(/^[ \t]*(?:#{1,6}|[-*+]|\d{1,3}[.)]|>)[ \t]+/gm,'').replace(/\*\*|__|`/g,'').replace(/\s+/g,' ').trim();
+    .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g,'$1').replace(/^[ \t]*(?:#{1,6}|[-*+]|\d{1,3}[.)]|>)[ \t]+/gm,'').replace(/\*\*(\S(?:[^*\n]*\S)?)\*\*/g,'$1').replaceAll('`','').replace(/\s+/g,' ').trim();
   return text.length>200?`${text.slice(0,199)}…`:text;
 }
 // Hermes saves the times of a job as text with microseconds; other times are in seconds.

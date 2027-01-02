@@ -145,6 +145,14 @@ test('generated root routes share the calm design and retain their controls', {t
      await page.locator('[data-section=devices]').waitFor();
      assert.equal(await page.locator('.notification-settings').count(),1);
      assert.equal(await page.locator('.push-preferences').isVisible(),false);
+     for(const row of await page.locator('.setting[data-section]').all()){
+      const name=await row.getAttribute('data-section'),head=row.locator(':scope > summary'),body=row.locator(':scope > .setting-body');
+      assert.equal(await body.isVisible(),false,`${name} starts closed`);
+      if(width<760)await head.tap();else await head.click();
+      assert.equal(await body.isVisible(),true,`${width}px ${theme} ${name} opens`);
+      for(const control of await body.locator('button:visible:enabled').all())await control.click({trial:true});
+      await head.focus();await page.keyboard.press('Enter');assert.equal(await body.isVisible(),false,`${name} closes with the keyboard`);
+     }
      assert.equal(await page.getByRole('link',{name:'Finance',exact:true}).count(),0);
     }
     await screenshot(page,`${label.toLowerCase()}-${width}-${theme}`);
