@@ -40,8 +40,8 @@ async function open(count) {
 
 test('nearing the top loads one page at a time and keeps the reading position',async()=>{
   const h=await open(350);try{
-    assert.equal(h.count(),100);await h.wheel(900);assert.deepEqual(h.server.asked,[],'still far from the top');
-    const release=h.pause();await h.wheel(400);await h.wheel(300);await h.wheel(200);assert.deepEqual(h.server.asked,[150],'one request');
+    assert.equal(h.count(),100);await h.wheel(1100);assert.deepEqual(h.server.asked,[],'still far from the top');
+    const release=h.pause();await h.wheel(900);assert.deepEqual(h.server.asked,[150],'two screens before the top');await h.wheel(400);await h.wheel(300);await h.wheel(200);assert.deepEqual(h.server.asked,[150],'one request');
     release();await tick();assert.equal(h.count(),200);assert.equal(h.size.top,200+100*HEIGHT,'the same message is on screen');
     await tick();assert.deepEqual(h.server.asked,[150],'and nothing more until the reader comes near again');
     await h.wheel(300);await tick();await h.wheel(300);await tick();assert.deepEqual(h.server.asked,[150,50,0]);
@@ -58,6 +58,16 @@ test('a chat that was only opened, resized or moved by the app loads nothing',as
     await h.wheel(1500);await h.wheel(1600);assert.deepEqual(h.server.asked,[],'scrolling down is not a request');
     h.messages.dispatchEvent(new h.win.Event('wheel'));h.size.view=1900;await h.moved(100);assert.deepEqual(h.server.asked,[],'a taller window lowers the position by itself');
     assert.ok(h.button(),'the button is still there');h.button().click();await tick();assert.deepEqual(h.server.asked,[30-30]);assert.equal(h.count(),130);
+  }finally{h.end();}
+});
+
+test('the way to older messages is a quiet line that says when it loads',async()=>{
+  const h=await open(350);try{
+    const line=h.button();assert.equal(line.className,'older-messages','not a boxed button');assert.equal(line.querySelector('svg'),null);line.focus();
+    const release=h.pause();line.click();await tick();
+    assert.equal(line.textContent,'Loading older messages…');assert.ok(line.querySelector('.progress-ring'));assert.equal(line.getAttribute('aria-busy'),'true');
+    release();await tick();assert.equal(h.button(),line,'the same line says what it does again');assert.equal(line.querySelector('svg'),null);assert.equal(line.hasAttribute('aria-busy'),false);
+    h.server.fail=503;await h.wheel(300);assert.equal(h.button(),line,'also after a failure');
   }finally{h.end();}
 });
 

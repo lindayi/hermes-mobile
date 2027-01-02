@@ -4,6 +4,7 @@ A narrow fallback for inventory while an authenticated gateway API is unavailabl
 Native resume/execution is deliberately handled separately via the gateway contract.
 """
 from pathlib import Path
+from functools import partial
 import json
 import re
 import sqlite3
@@ -355,6 +356,47 @@ def _native_rewrites(connection, session_id, columns):
     return {row['old_id']: row['new_id'] for row in pairs}
 
 
+def _repeated_steps(connection, session_id, columns, processes=()):
+    """Every copy of a step that compression saved again, with the one copy to show.
+
+    Compression shortens old tool results and arguments. It keeps the time, the tool
+    and the call ID, and can save the full result once more after the answer. So equal
+    text, as in _native_rewrites, does not find these copies. A live copy is the one
+    to show, or else the newest call with the first result after it. Two live copies
+    are ambiguous and stay as they are. This is for display only: an admission anchor
+    never follows it, because the copy to show can be older than the anchor.
+    """
+    if not {'active', 'compacted', 'tool_call_id', 'tool_name'} <= columns:
+        return {}
+    results = {}
+    for row in connection.execute(
+            "SELECT id,active,timestamp,tool_call_id,tool_name FROM messages WHERE session_id=? AND role='tool'"
+            " AND tool_call_id!='' AND timestamp IS NOT NULL AND (active=1 OR compacted=1) ORDER BY id", (session_id,)):
+        results.setdefault((row['tool_call_id'], row['tool_name'], row['timestamp']), []).append(row)
+    results = {key: rows for key, rows in results.items() if len(rows) > 1 and sum(row['active'] for row in rows) < 2}
+    if not results:
+        return {}
+    calls, shown, newest = {}, {}, {}
+    for row in connection.execute(
+            "SELECT id,active,timestamp,content,(SELECT json_group_array(COALESCE(json_extract(value,'$.id'),"
+            " json_extract(value,'$.call_id'))) FROM json_each(CASE WHEN json_valid(tool_calls) THEN tool_calls ELSE '[]' END)"
+            " WHERE type='object') AS ids FROM messages WHERE session_id=? AND role='assistant' AND tool_calls!=''"
+            ' AND (active=1 OR compacted=1) ORDER BY id', (session_id,)):
+        if row['id'] not in processes:
+            calls.setdefault((row['ids'], row['content'], row['timestamp']), []).append(row)
+    for (ids, _, at), rows in calls.items():
+        keep = next((row['id'] for row in rows if row['active']), rows[-1]['id'])
+        if len(rows) > 1 and at is not None and sum(row['active'] for row in rows) < 2 and any(json.loads(ids)):
+            shown.update((row['id'], keep) for row in rows)
+        for call in json.loads(ids):
+            newest[call] = max(keep, newest.get(call, 0))
+    for (call, _, _), rows in results.items():
+        keep = next((row['id'] for row in rows if row['active']), None) or next(
+            (row['id'] for row in rows if row['id'] > newest.get(call, 0)), rows[-1]['id'])
+        shown.update((row['id'], keep) for row in rows)
+    return shown
+
+
 def _rewritten_turn_ids(connection, session_id, anchor, run, rewrites, processes=(), reminders=()):
     """Prove admission in the oldest usable anchor generation, then trace IDs.
 
@@ -403,6 +445,24 @@ def _rewritten_turn_ids(connection, session_id, anchor, run, rewrites, processes
                 break
             owned.add(resolved)
     return owned, later_user
+
+
+def _shown_anchor(connection, session_id, columns, anchor):
+    """Follow an admission anchor whose row compression hid and saved again.
+
+    Such a row is neither live nor archived, so _native_rewrites does not know it.
+    Only an exact copy counts. An undone message has no copy and stays hidden.
+    """
+    if not anchor or anchor['canonical_session_id'] != session_id or not {'active', 'compacted'} <= columns:
+        return anchor
+    same = ' AND '.join(f'copy.{name} IS old.{name}' for name in
+                        ('session_id', 'role', 'content', 'timestamp', 'tool_calls', 'tool_call_id', 'tool_name')
+                        if name in columns)
+    found = connection.execute('SELECT MIN(copy.id) FROM messages old JOIN messages copy ON ' + same
+                               + ' AND copy.id>old.id AND (copy.active=1 OR copy.compacted=1)'
+                               ' WHERE old.id=? AND old.session_id=? AND old.timestamp IS NOT NULL'
+                               ' AND old.active=0 AND old.compacted=0', (anchor['message_id'], session_id)).fetchone()[0]
+    return dict(anchor, message_id=found) if found else anchor
 
 
 def _relocated_anchor(anchor, rewrites):
@@ -628,6 +688,11 @@ class NativeCatalog:
             if not c.execute('SELECT 1 FROM sessions WHERE id=?', (session_id,)).fetchone():
                 raise KeyError(session_id)
             columns={row[1] for row in c.execute('PRAGMA table_info(messages)')}
+            if snapshot:
+                shown = partial(_shown_anchor, c, session_id, columns)
+                snapshot = dict(snapshot, anchor=shown(anchor),
+                                prior=[dict(entry, anchor=shown(entry['anchor'])) for entry in snapshot.get('prior', ())])
+                anchor = snapshot['anchor']
             compressions = compression_ids(c, session_id, columns)
             notices = runtime_notice_ids(c, session_id, columns)
             rewrites = _native_rewrites(c, session_id, columns)
@@ -644,8 +709,10 @@ class NativeCatalog:
             process_keep = (' OR id IN (' + ','.join(str(value) for value in sorted(processes)) + ')'
                                 if processes else '')
             visibility = _visible(columns)
-            if rewrites:
-                visibility += ' AND id NOT IN (' + ','.join(str(int(value)) for value in rewrites) + ')'
+            steps = _repeated_steps(c, session_id, columns, processes)
+            hidden = {old for old in rewrites if steps.get(old) != old} | {old for old, keep in steps.items() if old != keep}
+            if hidden:
+                visibility += ' AND id NOT IN (' + ','.join(str(int(value)) for value in sorted(hidden)) + ')'
             rewritten_turn = _rewritten_turn_ids(c, session_id, anchor, run, rewrites, processes, reminders)
             anchor = _relocated_anchor(anchor, rewrites)
             # Recover prior accepted input/output only within its admission ID
@@ -678,7 +745,7 @@ class NativeCatalog:
                     # turn whose user boundary was not reinserted by compaction.
                     rewritten_prior = _rewritten_turn_ids(c, session_id, entry['anchor'], old, rewrites, processes, reminders)
                     if rewritten_prior is not None:
-                        owned, _ = rewritten_prior
+                        owned = rewritten_prior[0] | {steps[value] for value in rewritten_prior[0] if value in steps}
                         visibility += ' AND id NOT IN (' + ','.join(str(value) for value in sorted(owned)) + ')'
                     elif matched and not rewrites:
                         following = next((row['id'] for row in c.execute(query, args)
@@ -729,6 +796,7 @@ class NativeCatalog:
                                       + visibility + ' ORDER BY id', (session_id, max(owned)))
                     if _first_turn_row(iter(later), processes) is not None:
                         history_position = min(owned)
+                    owned = owned | {steps[value] for value in owned if value in steps}
                     visibility += ' AND id NOT IN (' + ','.join(str(value) for value in sorted(owned)) + ')'
                 elif overlay:
                     # Only the first anchored turn belongs to the overlay. A
@@ -796,6 +864,13 @@ class NativeCatalog:
                 previous = c.execute("SELECT tool_calls FROM messages WHERE session_id=? AND role='assistant' AND id<? AND tool_calls IS NOT NULL"+visibility+' ORDER BY id', (session_id, rows[0]['id']))
                 for row in previous:
                     _remember_tool_names(names, _tool_calls(row['tool_calls']), summaries)
+            # A shortened result does not say how the step ended, but its full copy does.
+            outcomes = {}
+            short = {row['id'] for row in rows if row['role'] == 'tool' and row['id'] in steps
+                     and _tool_status(row['content']) == 'unknown'}
+            for old, keep in steps.items() if short else ():
+                if keep in short and old != keep and outcomes.get(keep, 'unknown') == 'unknown':
+                    outcomes[keep] = _tool_status(c.execute('SELECT content FROM messages WHERE id=?', (old,)).fetchone()['content'])
             items = []
             for row in rows:
                 item = dict(row)
@@ -826,7 +901,8 @@ class NativeCatalog:
                 if item['role'] == 'tool':
                     item['name'] = item.get('tool_name') or names.get(item.get('tool_call_id')) or 'tool'
                     item['summary'] = summaries.get(item.get('tool_call_id')) or tool_summary(item['name'])
-                    item['status'] = 'unknown' if item.get('effect_disposition') == 'unknown' else _tool_status(item['content'])
+                    item['status'] = ('unknown' if item.get('effect_disposition') == 'unknown'
+                                      else outcomes.get(item['id']) or _tool_status(item['content']))
                 elif item['role'] == 'user':
                     status = _delegation_status(item['content'])
                     if status is not None:

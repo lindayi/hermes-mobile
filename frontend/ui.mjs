@@ -1495,6 +1495,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const turnHint=h('p',{class:'caption turn-continuation',hidden:!result.turn_boundary?.truncated},'This turn continues earlier. Load older messages to see the rest.');
     messages.prepend(turnHint);
     let more,latest=null,renderApprovals=()=>{},settleSavedSend=()=>{},approvalHistoryReader=null;
+    // One line at the top. Its height stays the same, so the messages do not move.
+    const sayOlder=busy=>{
+      if(!more)return;
+      if(busy)more.setAttribute('aria-busy','true');else more.removeAttribute('aria-busy');
+      more.replaceChildren(...(busy?[statusSymbol('running'),'Loading older messages…']:['Load older messages']));
+    };
     const loadOlder=()=>{
       if(loadingOlder)return loadingOlder;
       if(!current() || oldestOffset<=0)return Promise.resolve(false);
@@ -1539,13 +1545,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         }
         return Boolean(page.items?.length);
       })();
-      const pending=request.finally(()=>{if(loadingOlder===pending)loadingOlder=null;more?.removeAttribute('aria-busy');});
-      loadingOlder=pending;more?.setAttribute('aria-busy','true');
+      const pending=request.finally(()=>{if(loadingOlder===pending){loadingOlder=null;sayOlder(false);}});
+      loadingOlder=pending;sayOlder(true);
       return pending;
     };
     let older=null;const olderNote=h('p',{class:'caption older-note',role:'status'},'Older messages could not be loaded. Use the button to try again.');
     if(oldestOffset > 0){
-      more=button('Load older messages',e=>action(e.currentTarget,async()=>{try{await loadOlder();}catch(error){if(error.status!==401)older?.stop(error);throw error;}if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'secondary older-messages');
+      more=button('Load older messages',e=>action(e.currentTarget,async()=>{try{await loadOlder();}catch(error){if(error.status!==401)older?.stop(error);throw error;}if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'older-messages');
       messages.prepend(more);
     }
     if (!result.items?.length) messages.append(empty('New chat',''));
