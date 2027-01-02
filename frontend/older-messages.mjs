@@ -7,7 +7,7 @@ export function observeOlder(messages,{current,more,load,failed}) {
   const size=()=>({top:messages.scrollTop,height:messages.scrollHeight,view:messages.clientHeight});
   let last=size();
   // Two screens, so that a page is usually there before the reader reaches the top.
-  const near=()=>Math.max(800,2*messages.clientHeight);
+  const near=()=>2*messages.clientHeight;
   const active=()=>!disposed && !stopped && current() && more();
   const stop=error=>{stopped=true;if(!disposed && current())failed(error);};
   async function run() {

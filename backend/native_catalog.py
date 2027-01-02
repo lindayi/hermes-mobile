@@ -4,7 +4,6 @@ A narrow fallback for inventory while an authenticated gateway API is unavailabl
 Native resume/execution is deliberately handled separately via the gateway contract.
 """
 from pathlib import Path
-from functools import partial
 import json
 import re
 import sqlite3
@@ -359,41 +358,61 @@ def _native_rewrites(connection, session_id, columns):
 def _repeated_steps(connection, session_id, columns, processes=()):
     """Every copy of a step that compression saved again, with the one copy to show.
 
-    Compression shortens old tool results and arguments. It keeps the time, the tool
-    and the call ID, and can save the full result once more after the answer. So equal
-    text, as in _native_rewrites, does not find these copies. A live copy is the one
-    to show, or else the newest call with the first result after it. Two live copies
-    are ambiguous and stay as they are. This is for display only: an admission anchor
-    never follows it, because the copy to show can be older than the anchor.
+    Compression shortens old tool results and arguments. It keeps the time and the
+    ordered call IDs and tools, and can save the full result once more after the
+    answer. So equal text, as in _native_rewrites, does not find these copies. A
+    result belongs to the newest call with its ID that is not later than it. The live
+    call shows, or else the newest one, if its results follow it. Anything ambiguous
+    stays as it is. This is for display only: an admission anchor never follows it,
+    because the copy to show can be older than the anchor.
     """
     if not {'active', 'compacted', 'tool_call_id', 'tool_name'} <= columns:
         return {}
-    results = {}
+    text = "CASE WHEN json_type(value,'{0}')='text' THEN json_extract(value,'{0}') END"
+    # Identities only: arguments can be large and never enter Python.
+    pairs = ('(SELECT json_group_array(json_array(COALESCE(' + text.format('$.id') + ',' + text.format('$.call_id') + '),'
+             + text.format('$.function.name') + ")) FROM json_each(CASE WHEN json_valid(tool_calls) THEN tool_calls ELSE '[]' END)"
+             " WHERE type='object')")
+    visible = ' AND timestamp IS NOT NULL AND (active=1 OR compacted=1) ORDER BY id'
+    groups, owners = {}, {}
+    for row in connection.execute(
+            'SELECT id,active,timestamp,content,' + pairs + " AS pairs FROM messages WHERE session_id=? AND role='assistant'"
+            " AND tool_calls!=''" + visible, (session_id,)):
+        calls = json.loads(row['pairs'])
+        if row['id'] in processes or not calls or not all(all(pair) for pair in calls):
+            continue
+        groups.setdefault((row['pairs'], row['content'], row['timestamp']), []).append(row)
+    for key, rows in groups.items():
+        for call, _ in json.loads(key[0]):
+            owners.setdefault(call, []).append(key)
+    results, owned = {}, {}
     for row in connection.execute(
             "SELECT id,active,timestamp,tool_call_id,tool_name FROM messages WHERE session_id=? AND role='tool'"
-            " AND tool_call_id!='' AND timestamp IS NOT NULL AND (active=1 OR compacted=1) ORDER BY id", (session_id,)):
+            " AND tool_call_id!=''" + visible, (session_id,)):
         results.setdefault((row['tool_call_id'], row['tool_name'], row['timestamp']), []).append(row)
-    results = {key: rows for key, rows in results.items() if len(rows) > 1 and sum(row['active'] for row in rows) < 2}
-    if not results:
-        return {}
-    calls, shown, newest = {}, {}, {}
-    for row in connection.execute(
-            "SELECT id,active,timestamp,content,(SELECT json_group_array(COALESCE(json_extract(value,'$.id'),"
-            " json_extract(value,'$.call_id'))) FROM json_each(CASE WHEN json_valid(tool_calls) THEN tool_calls ELSE '[]' END)"
-            " WHERE type='object') AS ids FROM messages WHERE session_id=? AND role='assistant' AND tool_calls!=''"
-            ' AND (active=1 OR compacted=1) ORDER BY id', (session_id,)):
-        if row['id'] not in processes:
-            calls.setdefault((row['ids'], row['content'], row['timestamp']), []).append(row)
-    for (ids, _, at), rows in calls.items():
-        keep = next((row['id'] for row in rows if row['active']), rows[-1]['id'])
-        if len(rows) > 1 and at is not None and sum(row['active'] for row in rows) < 2 and any(json.loads(ids)):
+    for (call, _, at), rows in results.items():
+        earlier = [key for key in owners.get(call, ()) if key[2] <= at]
+        newest = max((key[2] for key in earlier), default=None)
+        nearest = [key for key in earlier if key[2] == newest]
+        if len(nearest) == 1:
+            owned.setdefault(nearest[0], []).append(rows)
+    shown = {}
+    for key, rows in groups.items():
+        mine = owned.get(key, [])
+        if sum(row['active'] for row in rows) > 1 or len(rows) == 1 and all(len(found) == 1 for found in mine):
+            continue
+        # For each result: the live row, or every archived one.
+        usable = [[row['id'] for row in found if row['active']] or [row['id'] for row in found] for found in mine]
+        order = sorted(rows, key=lambda row: (row['active'], row['id']), reverse=True)
+        keep = next((row['id'] for row in order if all(max(found) > row['id'] for found in usable)), None)
+        if keep is None:
+            continue
+        if len(rows) > 1:
             shown.update((row['id'], keep) for row in rows)
-        for call in json.loads(ids):
-            newest[call] = max(keep, newest.get(call, 0))
-    for (call, _, _), rows in results.items():
-        keep = next((row['id'] for row in rows if row['active']), None) or next(
-            (row['id'] for row in rows if row['id'] > newest.get(call, 0)), rows[-1]['id'])
-        shown.update((row['id'], keep) for row in rows)
+        for found, choices in zip(mine, usable):
+            if len(found) > 1 and sum(row['active'] for row in found) < 2:
+                first = next(value for value in choices if value > keep)
+                shown.update((row['id'], first) for row in found)
     return shown
 
 
@@ -447,21 +466,29 @@ def _rewritten_turn_ids(connection, session_id, anchor, run, rewrites, processes
     return owned, later_user
 
 
-def _shown_anchor(connection, session_id, columns, anchor):
+def _shown_anchor(connection, session_id, columns, run, anchor, processes=()):
     """Follow an admission anchor whose row compression hid and saved again.
 
     Such a row is neither live nor archived, so _native_rewrites does not know it.
-    Only an exact copy counts. An undone message has no copy and stays hidden.
+    The admitted turn can still be at its first place, so that is tried first. Only an
+    exact copy counts. An undone message has no copy and stays hidden.
     """
-    if not anchor or anchor['canonical_session_id'] != session_id or not {'active', 'compacted'} <= columns:
+    if (not run or not anchor or anchor['canonical_session_id'] != session_id
+            or not {'active', 'compacted'} <= columns):
         return anchor
-    same = ' AND '.join(f'copy.{name} IS old.{name}' for name in
-                        ('session_id', 'role', 'content', 'timestamp', 'tool_calls', 'tool_call_id', 'tool_name')
-                        if name in columns)
+    old = (anchor['message_id'], session_id)
+    if not connection.execute('SELECT 1 FROM messages WHERE id=? AND session_id=? AND active=0 AND compacted=0', old).fetchone():
+        return anchor
+    tail = connection.execute('SELECT id,role,content,timestamp FROM messages WHERE id>? AND session_id=?'
+                              ' AND (active=1 OR compacted=1) ORDER BY id', old)
+    if matches_user(_first_turn_row(iter(tail), processes, run), run):
+        return anchor
+    same = ' AND '.join(f'copy.{name} IS old.{name}' for name in (
+        'session_id', 'role', 'content', 'timestamp', 'tool_calls', 'tool_call_id', 'tool_name',
+        'display_kind', 'display_metadata', 'platform_message_id') if name in columns)
     found = connection.execute('SELECT MIN(copy.id) FROM messages old JOIN messages copy ON ' + same
                                + ' AND copy.id>old.id AND (copy.active=1 OR copy.compacted=1)'
-                               ' WHERE old.id=? AND old.session_id=? AND old.timestamp IS NOT NULL'
-                               ' AND old.active=0 AND old.compacted=0', (anchor['message_id'], session_id)).fetchone()[0]
+                               ' WHERE old.id=? AND old.session_id=? AND old.timestamp IS NOT NULL', old).fetchone()[0]
     return dict(anchor, message_id=found) if found else anchor
 
 
@@ -688,13 +715,14 @@ class NativeCatalog:
             if not c.execute('SELECT 1 FROM sessions WHERE id=?', (session_id,)).fetchone():
                 raise KeyError(session_id)
             columns={row[1] for row in c.execute('PRAGMA table_info(messages)')}
-            if snapshot:
-                shown = partial(_shown_anchor, c, session_id, columns)
-                snapshot = dict(snapshot, anchor=shown(anchor),
-                                prior=[dict(entry, anchor=shown(entry['anchor'])) for entry in snapshot.get('prior', ())])
-                anchor = snapshot['anchor']
             compressions = compression_ids(c, session_id, columns)
             notices = runtime_notice_ids(c, session_id, columns)
+            if snapshot:
+                def shown(entry):
+                    return dict(entry, anchor=_shown_anchor(c, session_id, columns, entry['run'], entry['anchor'],
+                                                            compressions | notices))
+                snapshot = dict(shown(snapshot), prior=[shown(entry) for entry in snapshot.get('prior', ())])
+                anchor = snapshot['anchor']
             rewrites = _native_rewrites(c, session_id, columns)
             # Copies share the complete public identity, including provenance.
             compressions.update(new for old, new in rewrites.items() if old in compressions)
@@ -865,12 +893,19 @@ class NativeCatalog:
                 for row in previous:
                     _remember_tool_names(names, _tool_calls(row['tool_calls']), summaries)
             # A shortened result does not say how the step ended, but its full copy does.
-            outcomes = {}
+            # A copy with an uncertain effect is no evidence, and no other copy outweighs it.
+            outcomes, uncertain = {}, set()
+            effect = 'effect_disposition' if 'effect_disposition' in columns else 'NULL'
             short = {row['id'] for row in rows if row['role'] == 'tool' and row['id'] in steps
                      and _tool_status(row['content']) == 'unknown'}
             for old, keep in steps.items() if short else ():
-                if keep in short and old != keep and outcomes.get(keep, 'unknown') == 'unknown':
-                    outcomes[keep] = _tool_status(c.execute('SELECT content FROM messages WHERE id=?', (old,)).fetchone()['content'])
+                if keep in short and old != keep:
+                    copied = c.execute('SELECT content,' + effect + ' AS effect FROM messages WHERE id=?', (old,)).fetchone()
+                    if copied['effect'] == 'unknown':
+                        uncertain.add(keep)
+                    elif outcomes.get(keep, 'unknown') == 'unknown':
+                        outcomes[keep] = _tool_status(copied['content'])
+            outcomes.update(dict.fromkeys(uncertain, 'unknown'))
             items = []
             for row in rows:
                 item = dict(row)

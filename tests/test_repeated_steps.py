@@ -12,8 +12,8 @@ FULL = '{"output": "a long result", "exit_code": 0}'
 SHORT = '[terminal] ran `ls` -> exit 0, 1 lines output'
 
 
-def call(*ids, arguments='{"command": "ls"}'):
-    return json.dumps([{'id': i, 'function': {'name': 'terminal', 'arguments': arguments}} for i in ids])
+def call(*ids, arguments='{"command": "ls"}', name='terminal'):
+    return json.dumps([{'id': i, 'function': {'name': name, 'arguments': arguments}} for i in ids])
 
 
 def page(tmp_path, rows, **options):
@@ -111,3 +111,100 @@ def test_a_turn_shows_once_when_compression_hid_the_message_before_it(chat):  # 
     words = [item['content'] for item in body['items']] + ([body['run']['input']] if body['run'] else [])
     assert [words.count(text) for text in ('Earlier question', 'Earlier answer', 'Next turn', 'Answer', 'Later turn')] == [1] * 5
     assert FULL not in words, 'the recorded turn has its own steps'
+
+
+def test_a_call_that_was_saved_again_shows_once_without_a_second_result(tmp_path):
+    again = ('assistant', '', call('a', arguments='{}'), 2, 1)
+    for name, rows, shown in (
+            ('no result', [again, ('assistant', 'Answer', None, 4, 1)], [1, 3, 4]),
+            # The only result stays after the call that shows.
+            ('one result', [('tool', FULL, 'a', 3, 0), again, ('assistant', 'Answer', None, 4, 1)], [1, 2, 3, 5])):
+        (tmp_path / name).mkdir()
+        body = page(tmp_path / name, [('user', 'Ask', None, 1, 1), ('assistant', '', call('a'), 2, 0), *rows])
+        assert ids(body) == shown, name
+
+
+@pytest.mark.parametrize('first,second', [
+    (call('a'), call('a', name='web_search')), (call({'x': 1}), call({'x': 1}, arguments='{}')),
+    (call(''), call('', arguments='{}')), (call(['a']), call(['a'], arguments='{}'))],
+    ids=['other tool', 'object', 'empty', 'list'])
+def test_calls_without_one_clear_identity_all_show(tmp_path, first, second):
+    body = page(tmp_path, [('user', 'Ask', None, 1, 1), ('assistant', '', first, 2, 0), ('tool', FULL, 'a', 3, 0),
+                           ('assistant', '', second, 2, 1), ('assistant', 'Answer', None, 4, 1)])
+    assert ids(body) == [1, 2, 3, 4, 5]
+
+
+def test_a_call_id_that_a_later_turn_uses_again_keeps_each_result_in_its_turn(tmp_path):
+    body = page(tmp_path, [('user', 'Ask', None, 1, 0), ('assistant', '', call('a'), 2, 0), ('tool', FULL, 'a', 3, 0),
+                           ('assistant', 'Answer', None, 4, 0), ('tool', FULL + ' ', 'a', 3, 0), ('user', 'Next', None, 5, 1),
+                           ('assistant', '', call('a'), 6, 1), ('tool', FULL, 'a', 7, 1), ('assistant', 'Done', None, 8, 1)])
+    assert ids(body) == [1, 2, 3, 4, 6, 7, 8, 9]
+
+
+def test_results_show_when_two_calls_could_own_them(tmp_path):
+    body = page(tmp_path, [('user', 'Ask', None, 1, 1), ('assistant', 'One', call('a'), 2, 1), ('assistant', 'Two', call('a'), 2, 1),
+                           ('tool', SHORT, 'a', 3, 1), ('assistant', 'Answer', None, 4, 1), ('tool', FULL, 'a', 3, 0)])
+    assert ids(body) == [1, 2, 3, 4, 5, 6]
+
+
+def test_an_uncertain_effect_stays_uncertain(tmp_path):
+    page(tmp_path, [('user', 'Ask', None, 1, 1), ('assistant', '', call('a'), 2, 1), ('tool', SHORT, 'a', 3, 1),
+                    ('assistant', 'Answer', None, 4, 1), ('tool', FULL, 'a', 3, 0)])
+    with sqlite3.connect(tmp_path / 'state.db') as db:
+        db.execute('ALTER TABLE messages ADD COLUMN effect_disposition TEXT')
+        db.execute("UPDATE messages SET effect_disposition='unknown' WHERE id=5")
+    body = NativeCatalog({'default': tmp_path}).messages('default', 's')
+    assert ids(body) == [1, 2, 3, 4] and body['items'][2]['status'] == 'unknown'
+
+
+def compressed_chat(chat):  # noqa: F811
+    """A finished turn with guidance, after an earlier one. Returns its database path."""
+    app, _, user, path = chat
+    with sqlite3.connect(path) as db:
+        for column in ('active INTEGER DEFAULT 1', 'compacted INTEGER DEFAULT 0', 'platform_message_id TEXT'):
+            db.execute('ALTER TABLE messages ADD COLUMN ' + column)
+    persist(chat, [('user', 'Earlier question', None), ('assistant', 'Earlier answer', None)])
+    run = admit(chat)
+    guidance(chat, run)
+    persist(chat, [('user', 'Next turn', None), ('assistant', 'Answer', None)])
+    app.state.journal.finish(user['id'], run['id'], 'completed', output='Answer')
+    return path
+
+
+def texts(chat):  # noqa: F811
+    body = latest(chat)
+    return [item['content'] for item in body['items']] + ([body['run']['input']] if body['run'] else [])
+
+
+@pytest.mark.parametrize('prior', [False, True])
+def test_a_turn_that_is_still_at_its_first_place_is_found_there(chat, prior):  # noqa: F811
+    path = compressed_chat(chat)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE messages SET active=0,compacted=1 WHERE session_id='wa-1'")
+        # Compression saves a question together with its answer.
+        db.execute("UPDATE messages SET compacted=0 WHERE content LIKE 'Earlier %'")
+        db.execute("INSERT INTO messages(session_id,role,content,timestamp,active,compacted)"
+                   " SELECT session_id,role,content,timestamp,0,1 FROM messages WHERE content LIKE 'Earlier %' ORDER BY id")
+    if prior:
+        later = admit(chat, text='Later turn', key='two')
+        persist(chat, [('user', 'Later turn', None), ('assistant', 'Later answer', None)])
+        chat[0].state.journal.finish(chat[2]['id'], later['id'], 'completed', output='Later answer')
+    words = texts(chat)
+    assert [words.count(text) for text in ('Earlier question', 'Earlier answer', 'Next turn', 'Answer')] == [1] * 4
+
+
+def test_a_different_message_with_equal_words_and_time_is_not_the_anchor(chat):  # noqa: F811
+    from backend.native_catalog import _shown_anchor
+    path = compressed_chat(chat)
+    with sqlite3.connect(path) as db:
+        db.row_factory = sqlite3.Row
+        old = db.execute("SELECT id FROM messages WHERE content='Earlier answer'").fetchone()['id']
+        db.execute("UPDATE messages SET active=0,platform_message_id='one' WHERE id=?", (old,))
+        db.execute("UPDATE messages SET active=0 WHERE id>?", (old,))
+        new = db.execute("INSERT INTO messages(session_id,role,content,timestamp,platform_message_id)"
+                         " SELECT session_id,role,content,timestamp,'two' FROM messages WHERE id=?", (old,)).lastrowid
+        columns = {row[1] for row in db.execute('PRAGMA table_info(messages)')}
+        anchor, run = dict(message_id=old, session_id='wa-1', canonical_session_id='wa-1'), dict(input='Next turn', created_at=1)
+        assert _shown_anchor(db, 'wa-1', columns, run, anchor)['message_id'] == old
+        db.execute("UPDATE messages SET platform_message_id='one' WHERE id=?", (new,))
+        assert _shown_anchor(db, 'wa-1', columns, run, anchor)['message_id'] == new

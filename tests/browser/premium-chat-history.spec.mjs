@@ -141,6 +141,17 @@ test('a chat that fits on the screen loads nothing older by itself',{timeout:600
   await page.getByRole('button',{name:'Load older messages'}).click();await page.getByText('Do a lot of work').waitFor();assert.deepEqual(errors,[]);
 });
 
+test('the older messages line keeps its height while it loads, also with large text',{timeout:60000},async t=>{
+  const {page,state,errors}=await phone(t,{rows:chat(1000)}),line=page.locator('.older-messages');await page.setViewportSize({width:320,height:700});
+  const measure=()=>line.evaluate(node=>({height:node.getBoundingClientRect().height,next:document.querySelector('.messages .message').getBoundingClientRect().top-node.getBoundingClientRect().top,fits:node.scrollWidth<=node.clientWidth}));
+  for(const size of [16,20,24,28,32,36,40]){
+    await page.evaluate(value=>{document.documentElement.style.fontSize=`${value}px`;},size);await line.scrollIntoViewIfNeeded();const before=await measure();
+    let release;state.hold=new Promise(resolve=>{release=resolve;});await line.click();await page.getByText('Loading older messages…').waitFor();
+    assert.deepEqual(await measure(),before,`${size}px text`);assert.equal(before.fits,true);state.hold=null;release();await page.getByText('Load older messages',{exact:true}).waitFor();
+  }
+  assert.deepEqual(errors,[]);
+});
+
 test('messages from elsewhere join the open chat without moving the reader',{timeout:60000},async t=>{
   const {page,state,errors,wheel,scroll,top,until,proof}=await phone(t,{rows:chat(40)}),returned=()=>page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await wheel(-900);const place=await top('Message number 34');state.rows=[...state.rows,...chat(4,41)];await returned();

@@ -1499,7 +1499,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const sayOlder=busy=>{
       if(!more)return;
       if(busy)more.setAttribute('aria-busy','true');else more.removeAttribute('aria-busy');
-      more.replaceChildren(...(busy?[statusSymbol('running'),'Loading older messages…']:['Load older messages']));
+      more.replaceChildren(h('span',{},...(busy?[statusSymbol('running'),'Loading older messages…']:['Load older messages'])));
     };
     const loadOlder=()=>{
       if(loadingOlder)return loadingOlder;
@@ -1551,7 +1551,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     };
     let older=null;const olderNote=h('p',{class:'caption older-note',role:'status'},'Older messages could not be loaded. Use the button to try again.');
     if(oldestOffset > 0){
-      more=button('Load older messages',e=>action(e.currentTarget,async()=>{try{await loadOlder();}catch(error){if(error.status!==401)older?.stop(error);throw error;}if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'older-messages');
+      more=button('Load older messages',e=>action(e.currentTarget,async()=>{try{await loadOlder();}catch(error){if(error.status!==401)older?.stop(error);throw error;}if(olderNote.isConnected)keepPlace(messages,()=>olderNote.remove());older?.resume();}),'older-messages');sayOlder(false);
       messages.prepend(more);
     }
     if (!result.items?.length) messages.append(empty('New chat',''));

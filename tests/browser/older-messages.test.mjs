@@ -61,6 +61,12 @@ test('a chat that was only opened, resized or moved by the app loads nothing',as
   }finally{h.end();}
 });
 
+test('a short window also starts two of its own screens before the top',async()=>{
+  const h=await open(350);try{
+    h.size.view=250;await h.moved(1700);await h.wheel(700);assert.deepEqual(h.server.asked,[]);await h.wheel(450);assert.deepEqual(h.server.asked,[150]);
+  }finally{h.end();}
+});
+
 test('the way to older messages is a quiet line that says when it loads',async()=>{
   const h=await open(350);try{
     const line=h.button();assert.equal(line.className,'older-messages','not a boxed button');assert.equal(line.querySelector('svg'),null);line.focus();
