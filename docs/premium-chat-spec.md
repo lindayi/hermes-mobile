@@ -91,8 +91,10 @@ Acceptance:
 5. Reopening a chat shows its last view from memory at once, then updates it.
    Memory only: clear it on sign-out, account change and session deletion.
    Cached approvals and questions are never actionable.
-6. Older messages load when the reader nears the top. Keep the button as a
-   fallback and keep the reading position.
+6. Older messages load when the reader is within two screens of the top. One
+   quiet line at the top says "Loading older messages…" while they load, and is
+   the button for everyone else. Its height does not change. Keep the reading
+   position.
 7. Messages added to the open chat from WhatsApp or the CLI appear without
    reopening, using the existing 30 second check. No duplicates, no jumps.
 

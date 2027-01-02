@@ -1359,7 +1359,7 @@ test('manual older-history loading repositions an already rendered approval card
  await page.getByRole('button',{name:'First conversation',exact:true}).click();
  const card=page.locator('[data-approval-id="approval-1"]');
  await card.waitFor();await requested;
- await page.getByRole('button',{name:'Load older messages',exact:true}).click();
+ await page.locator('.older-messages').click();
  release();control.requestReadHold=null;
  await page.locator('.messages [data-history-run="approval-run"]:not(.approval-card)').waitFor();
  assert.equal(await card.evaluate(node=>node.previousElementSibling?.dataset.historyRun),'approval-run');

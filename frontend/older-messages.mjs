@@ -1,12 +1,13 @@
-// Older messages load when the reader scrolls up to them. The button stays for
-// everyone else. Nothing loads because a chat is short: the reader must scroll.
+// Older messages load when the reader scrolls up to them. A quiet line at the top
+// says so, and is the button for everyone else. Nothing loads because a chat is short: the reader must scroll.
 const MAX_PAGES=5;
 
 export function observeOlder(messages,{current,more,load,failed}) {
   let reader=false,busy=false,stopped=false,disposed=false;
   const size=()=>({top:messages.scrollTop,height:messages.scrollHeight,view:messages.clientHeight});
   let last=size();
-  const near=()=>Math.max(400,messages.clientHeight);
+  // Two screens, so that a page is usually there before the reader reaches the top.
+  const near=()=>2*messages.clientHeight;
   const active=()=>!disposed && !stopped && current() && more();
   const stop=error=>{stopped=true;if(!disposed && current())failed(error);};
   async function run() {

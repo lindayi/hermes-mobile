@@ -15,7 +15,7 @@
 .file-size{display:block;color:var(--muted);font-size:var(--s);line-height:1.35}.photo-tray .file-chip{position:relative;flex:0 1 auto;align-self:flex-start;padding-right:0}.file-chip .photo-remove{flex:none;width:44px;min-width:44px;min-height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center}
 .message-files{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}.message-files .file-chip{position:relative}.user-message a.file-chip{color:var(--text)}button.file-chip{font-weight:400;text-align:left}a.file-chip:hover,button.file-chip:hover{border-color:var(--edge)}
 .photo-status{overflow-wrap:anywhere}
-.expired-photo{margin:8px 0}.older-messages[aria-busy=true]{opacity:.6}
+.expired-photo{margin:8px 0}
 /* A saved view looks like the fresh one that is about to replace it. */
 .messages>.stale-view{margin:8px 0}.saved-view button:disabled{opacity:1}.stale-view{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px max(var(--reading-gutter),env(safe-area-inset-right)) 8px max(var(--reading-gutter),env(safe-area-inset-left));padding:8px 12px;background:var(--tint);border-radius:var(--r);font-size:var(--s)}.stale-view[hidden]{display:none}.stale-view p{flex:1 1 180px;margin:0}
 /* The frame has its full height before the picture loads, so loading moves nothing. */
@@ -337,6 +337,10 @@ button{font-size:var(--m)}
 .assistant-message[data-turn-step]>.message-author{display:contents}
 .steps-earlier,.turn-kinds>button{display:flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--m);font-weight:400;text-align:left}
 .steps-earlier[aria-expanded=true] .disclosure-icon{transform:rotate(180deg)}
+/* The hidden longer label shares its place, so the line has one height while it loads and at rest. */
+.older-messages{display:grid;justify-items:center;align-items:center;width:100%;margin:0 0 8px;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--m);font-weight:400}.older-messages>span,.older-messages::after{grid-area:1/1}.older-messages>span{display:flex;align-items:center;gap:6px}.older-messages .ui-icon{flex:none;width:16px;height:16px}
+.older-messages::after{content:'Loading older messages…';content:'Loading older messages…' / '';padding-left:22px;visibility:hidden}
+.older-note{margin:8px 0 0;text-align:center}
 .turn-kinds{margin:0 0 8px;font-size:var(--m);color:var(--muted)}.turn-kinds>ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}.turn-kinds li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;line-height:1.4}.turn-kinds li .ui-icon{width:16px;height:1.4em}.turn-kinds>button{font-weight:600}
 .turn-failed{display:grid;gap:12px;justify-items:start;margin:8px 0 12px;font-size:var(--m);overflow-wrap:anywhere}.turn-failed>p{margin:0}.turn-failed strong{color:var(--danger);font-weight:600}
 /* What runs now stays above the message box while the messages scroll. */
