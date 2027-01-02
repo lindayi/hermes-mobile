@@ -16,10 +16,13 @@ export function workedFor(started,finished) {
 
 // What started each turn whose steps are open in a view.
 export function openTurns(view) {
-  return [...view.querySelectorAll('.turn-fold>button[aria-expanded=true]')].flatMap(({parentElement:bar})=>{
-    let owner=bar.closest('.live-message') || bar.previousElementSibling;
+  return [...view.querySelectorAll('.turn-fold>button[aria-expanded=true],.steps-earlier[aria-expanded=true]')].flatMap(button=>{
+    const earlier=button.matches('.steps-earlier'),line=earlier?button:button.parentElement;
+    let owner=line.closest('.live-message') || line.previousElementSibling;
     while(owner && !owner.matches('.live-message,[data-turn-start=true],.delegation-result'))owner=owner.previousElementSibling;
-    return owner?[{owner,every:bar.nextElementSibling?.dataset.every==='true'}]:[];
+    // Without the start of its turn, the first step stands for it.
+    owner ||= earlier?line.nextElementSibling:null;
+    return owner?[{owner,every:earlier || line.nextElementSibling?.dataset.every==='true'}]:[];
   });
 }
 
@@ -73,14 +76,16 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     const count=rowsOf(steps).length,words=`${count} step${count===1?'':'s'}`;
     return time?`Worked for ${time}${count?` · ${words}`:''}`:count?`Finished ${words}`:'Finished steps';
   }
-  function reading(steps,following) {
+  // What the reader has on screen, selected or in focus.
+  function watcher() {
     const selection=win.getSelection(),range=selection && !selection.isCollapsed && selection.rangeCount?selection.getRangeAt(0):null,view=messages.getBoundingClientRect();
-    return steps.some(node=>{
-      const box=node.getBoundingClientRect();
-      return node.contains(doc.activeElement) || range?.intersectsNode(node)
-        || !following && box.bottom>view.top && box.top<view.bottom;
-    });
+    return (node,following=false)=>{
+      if(node.contains(doc.activeElement) || range?.intersectsNode(node))return true;
+      if(following)return false;
+      const box=node.getBoundingClientRect();return box.height>0 && box.bottom>view.top && box.top<view.bottom;
+    };
   }
+  function reading(steps,following) {const watched=watcher();return steps.some(node=>watched(node,following));}
   const show=fold=>{
     // Without a count there is nothing between the line and the notes.
     const counted=!!fold.words.textContent,every=fold.open && (fold.every || !counted);fold.shown=every;
@@ -113,34 +118,42 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     return fold;
   }
   // A turn that is not folded shows its last steps and its newest note. The others are behind one line.
-  const mark=part=>{
-    const recent=new Set(part.rows.slice(-RECENT)),[first]=recent,newest=part.steps.findLast(node=>!node.matches('.tool-activity'));
-    for(const row of part.rows)row.toggleAttribute('data-step-earlier',!part.open && !recent.has(row));
-    for(const node of part.steps)node.toggleAttribute('data-step-earlier',!part.open && node!==newest && !node.contains(first) && !!(node.compareDocumentPosition(first)&4));
-    const count=part.rows.length-recent.size,words=`${count} earlier step${count===1?'':'s'}`;
+  // Away from the end of the chat, everything from the first step the reader looks at stays too.
+  const mark=(part,following)=>{
+    const {steps,rows}=part,inside=new Map(steps.map(node=>[node,[...node.querySelectorAll('.tool-preview')]]));
+    const units=steps.flatMap(node=>node.matches('.tool-activity')?inside.get(node):[node,...inside.get(node)]),newest=steps.findLast(node=>!node.matches('.tool-activity'));
+    const start=units.indexOf(rows.at(-RECENT)),shown=new Set(part.open?units:units.slice(start));
+    if(!part.open && !following){
+      // What is hidden already stays hidden. The newest note always shows, so it brings nothing back.
+      const watched=watcher(),visible=units.slice(0,start).filter(node=>!node.closest('[data-step-earlier]')),first=visible.findIndex(node=>watched(node));
+      if(first>=0)for(const node of visible.slice(first))shown.add(node);
+    }
+    for(const row of rows)row.toggleAttribute('data-step-earlier',!shown.has(row));
+    for(const node of steps)node.toggleAttribute('data-step-earlier',!shown.has(node) && node!==newest && !inside.get(node).some(row=>shown.has(row)));
+    const count=part.open?rows.length-RECENT:rows.filter(row=>!shown.has(row)).length,words=`${count} earlier step${count===1?'':'s'}`;
     if(part.name.textContent!==words)part.name.textContent=words;
-    part.button.setAttribute('aria-expanded',String(part.open));
+    part.button.hidden=!count;part.button.setAttribute('aria-expanded',String(part.open));
   };
   const untrim=owner=>{
     const part=trims.get(owner);if(!part)return false;
     for(const node of [...part.rows,...part.steps])node.removeAttribute('data-step-earlier');
     part.button.remove();trims.delete(owner);return part.open;
   };
-  function trim({owner,nodes}) {
+  function trim({owner,nodes},following=false,open=false) {
     const steps=nodes.filter(step),rows=rowsOf(steps);
     if(rows.length<=RECENT){untrim(owner);return;}
     let part=trims.get(owner);
     if(!part){
       const button=doc.createElement('button'),name=doc.createElement('span');
       button.type='button';button.className='steps-earlier';button.append(name,disclosure());
-      part={button,name,open:false};trims.set(owner,part);
+      part={button,name,open:!!wants(owner) || open};trims.set(owner,part);
       button.addEventListener('click',()=>{
         if(!current())return;
-        const top=button.getBoundingClientRect().top;part.open=!part.open;mark(part);
+        const top=button.getBoundingClientRect().top;part.open=!part.open;mark(part,true);
         messages.scrollTop+=button.getBoundingClientRect().top-top;
       });
     }
-    part.steps=steps;part.rows=rows;mark(part);
+    part.steps=steps;part.rows=rows;mark(part,following);
     if(steps[0].previousElementSibling!==part.button)steps[0].before(part.button);
   }
   // A failed run says so in its own turn, after everything it did. A failed step alone does not.
@@ -161,15 +174,17 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     }
     for(const [owner,line] of failures)if(!failed.has(owner)){line.remove();failures.delete(owner);}
   }
-  function refresh({older=null,following=true}={}) {
-    const kept=new Set(),trimmed=new Set(),found=turns();showFailures(found);
+  function refresh({older=null,following}={}) {
+    const kept=new Set(),found=turns(),owners=new Set(found.map(turn=>turn.owner)),opened=new Set();showFailures(found);
+    // An older page can bring the start of a turn, which then has another owner.
+    for(const [owner,part] of [...trims])if(!owners.has(owner) && untrim(owner))for(const node of part.steps)opened.add(node);
     for(const turn of found){
-      const done=finished(turn);if(!done){trim(turn);trimmed.add(turn.owner);continue;}
-      const wasOpen=untrim(turn.owner);
+      const continued=turn.nodes.some(node=>opened.has(node)),done=finished(turn);if(!done){trim(turn,following,continued);continue;}
+      const wasOpen=untrim(turn.owner) || continued;
       let fold=folds.get(turn.owner);kept.add(turn.owner);
       if(!fold){
         fold=create(turn);folds.set(turn.owner,fold);
-        const want=wants(turn.owner),stays=wasOpen || (older?done.steps.some(node=>!older.has(node)):!!turn.live && reading(done.steps,following));
+        const want=wants(turn.owner),stays=wasOpen || (older?done.steps.some(node=>!older.has(node)):!!turn.live && reading(done.steps,following ?? true));
         fold.open=!!want || stays;fold.every=want?want.every:stays;
       }
       if(!turn.live && !fold.bar.isConnected)done.steps[0].before(fold.bar,fold.kinds);
@@ -189,7 +204,6 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
     for(const [owner,fold] of folds)if(!kept.has(owner)){
       clear(fold.steps);fold.bar.remove();fold.kinds.remove();folds.delete(owner);
     }
-    for(const owner of [...trims.keys()])if(!trimmed.has(owner))untrim(owner);
     stick();
   }
   // Holds the reader's place until released, against the first thing on screen that
@@ -213,9 +227,11 @@ export function observeTurnFolds(messages,disclosure,current=()=>true,tryAgain=n
   messages.addEventListener('scroll',schedule,{passive:true});
   return {refresh,hold:()=>hold(true),
     // A new step of the running turn. It must not move a reader who is elsewhere.
-    steps(article,following){const release=following?null:hold();trim({owner:article,nodes:[...article.children]});release?.();},
+    steps(article,following){const release=following?null:hold();trim({owner:article,nodes:[...article.children]},following);release?.();},
     // Turns that were open before stay open, also those that are drawn later.
-    restore(turns){wanted=[...turns];for(const [owner,fold] of folds){const want=wants(owner);if(want){fold.open=true;fold.every=want.every;show(fold);}}stick();},
+    restore(turns){wanted=[...turns];for(const [owner,fold] of folds){const want=wants(owner);if(want){fold.open=true;fold.every=want.every;show(fold);}}
+      for(const [owner,part] of trims)if(wants(owner)){part.open=true;mark(part,true);}
+      stick();},
     // What the server recorded about the turn a user message started.
     saved(node,item){if(node.dataset?.turnStart==='true' && (item.run_status || item.run_error))runs.set(node,{status:item.run_status,error:item.run_error,started:item.run_created_at,finished:item.run_updated_at,input:typeof item.content==='string'?item.content:''});},
     // Steps a reader away from the bottom can see are never folded.

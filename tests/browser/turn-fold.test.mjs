@@ -139,6 +139,18 @@ test('loading older messages folds whole older turns but not steps already on sc
   }finally{h.end();}
 });
 
+test('loading the start of a stopped turn keeps its earlier steps behind one line',async()=>{
+  const jobs=Array.from({length:8},(_,i)=>row(i+2,{role:'tool',tool_call_id:`j${i}`,name:'terminal',summary:`terminal: job ${i}`,status:'success',content:'ok'})),start=row(1,{role:'user',content:'Ask',run_id:'r',run_status:'cancelled'});
+  for(const opened of [false,true]){
+    const h=await open({items:jobs.slice(3),run:null,offset:4,total:9},{items:[start,...jobs.slice(0,3)],offset:0,total:9});try{
+      const shown=()=>[...h.doc.querySelectorAll('.tool-preview')].filter(node=>!node.closest('[data-step-earlier]')).length,line=()=>h.doc.querySelector('.steps-earlier');
+      assert.equal(shown(),3);assert.equal(line().textContent,'2 earlier steps');if(opened)line().click();
+      await h.older();assert.equal(h.doc.querySelectorAll('.steps-earlier').length,1);assert.equal(line().textContent,'5 earlier steps');
+      assert.equal(shown(),opened?8:3);assert.equal(line().getAttribute('aria-expanded'),String(opened));
+    }finally{h.end();}
+  }
+});
+
 test('a failed run says so in the chat, live and after reopening, and its steps fold',async()=>{
   const lines=h=>[...h.doc.querySelectorAll('.turn-failed>p')].map(node=>node.textContent);
   const live=await open(running());try{

@@ -180,6 +180,23 @@ test('a reader at the last steps keeps their line when earlier ones open above i
   }
 });
 
+test('a step or note that the reader looks at or selected is not put behind the earlier steps',{timeout:60000},async t=>{
+  for(const what of ['step','note','selected step']){
+    const {page,errors,emit}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
+    const job=i=>emit('tool',{tool:'terminal',tool_call_id:String(i),status:'completed',summary:`terminal: job ${i}`,observed_at:210+i}),shown=()=>page.locator('.live-message .tool-preview:visible').count();
+    await page.locator('.live-message').waitFor();for(let i=0;i<4;i++)await job(i);await emit('commentary',{id:'first',text:'The first note.',observed_at:216});for(let i=7;i<10;i++)await job(i);
+    await emit('delta',{text:'Words that stream. '.repeat(150),observed_at:230});await page.waitForTimeout(100);assert.equal(await shown(),3);
+    const watched=what==='note'?page.locator('.live-message .activity-summary').first():page.locator('.live-message .tool-preview').nth(4);
+    await watched.evaluate((node,select)=>{const view=node.closest('.messages');view.scrollTop+=node.getBoundingClientRect().top-view.getBoundingClientRect().top-120;if(select)getSelection().selectAllChildren(node);},what==='selected step');await page.waitForTimeout(100);
+    const before=await watched.evaluate(topOf);assert.equal(await watched.isVisible(),true);
+    await emit('commentary',{id:'second',text:'The second note.',observed_at:240});for(let i=20;i<24;i++)await job(i);await page.waitForTimeout(100);
+    assert.equal(await watched.isVisible(),true,`${what} stays`);assert.ok(Math.abs(await watched.evaluate(topOf)-before)<=1,`${what} moved ${await watched.evaluate(topOf)-before}`);
+    if(what==='selected step')assert.match(await page.evaluate(()=>getSelection().toString()),/job 7/);
+    await page.evaluate(()=>{getSelection().removeAllRanges();const view=document.querySelector('.messages');view.scrollTop=view.scrollHeight;});await page.waitForTimeout(100);await job(30);await page.waitForTimeout(100);
+    assert.equal(await shown(),3,'back at the end, only the last steps show');assert.deepEqual(errors,[]);await page.close();
+  }
+});
+
 test('a reader already in the answer keeps their line when the steps above fold',{timeout:60000},async t=>{
   const {page,errors,emit,wheel}=await phone(t,{snapshot:{items:history,offset:0,total:14,run:live}});
   await page.locator('.live-message').waitFor();await steps(emit,3);const text=Array.from({length:60},(_,i)=>`Line ${i} of the answer.`).join('\n\n');

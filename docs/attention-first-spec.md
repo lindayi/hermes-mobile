@@ -165,7 +165,9 @@ results, approvals and the reading place keep their rules.
    "17 earlier steps", which opens and closes in place. A new step does not close it.
 3. Progress notes are plain text between the steps, without a box, a label or a date.
    A note before the last three steps is behind the same line, but the newest note
-   always shows.
+   always shows. A step or note that the reader looks at or has selected stays until
+   they are back at the end of the chat. Steps that the reader opened stay open when
+   the chat is opened again.
 4. One line directly above the message box shows the current step, the time since the
    start and Stop. It does not scroll away. Stop keeps its red outline. While the run
    waits for the owner, the line says "Paused". The line goes when the run ends.

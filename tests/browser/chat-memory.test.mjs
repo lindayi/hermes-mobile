@@ -249,6 +249,22 @@ test('steps that were open stay open when compression gave their turn other IDs'
   }finally{h.end();}
 });
 
+test('earlier steps the reader opened stay open, while the turn runs and when it ended in the meantime',async()=>{
+  const events=Array.from({length:5},(_,i)=>({id:i+1,name:'tool',observed_at:110+i,data:{tool:'terminal',tool_call_id:`c${i}`,status:'completed',summary:`terminal: job ${i}`}}));
+  const h=await app({run:{id:'r',session_id:'s',status:'running',input:'Go',created_at:100},extra:{tool_replay:{run_id:'r',cursor:5,events}}});
+  const rows=()=>[...h.doc.querySelectorAll('.messages .tool-preview')].filter(node=>!node.closest('[data-step-earlier],[data-step-folded]')).length;
+  try{
+    await h.open();await h.ready();await waitFor(()=>h.$('.live-message .steps-earlier'));assert.equal(rows(),3);
+    h.$('.steps-earlier').click();assert.equal(rows(),5);await h.leave();
+    await h.open();await h.ready();await waitFor(()=>h.$('.live-message .steps-earlier'));
+    assert.equal(h.$('.steps-earlier').getAttribute('aria-expanded'),'true');assert.equal(rows(),5);await h.leave();
+    h.server.run=null;h.server.extra={};
+    h.server.items.s=[...h.server.items.s,{id:10,role:'user',content:'Go',run_id:'r',run_status:'completed',run_created_at:100,run_updated_at:160,timestamp:100},
+      ...events.map(({data},i)=>({id:11+i,role:'tool',name:'terminal',tool_call_id:data.tool_call_id,summary:data.summary,status:'success',content:'ok',timestamp:110+i})),{id:20,role:'assistant',content:'Ready',timestamp:160}];
+    await h.open();await h.ready();assert.equal(h.$('.turn-fold>button').getAttribute('aria-expanded'),'true');assert.equal(rows(),5);
+  }finally{h.end();}
+});
+
 test('the message box of a saved view opens for typing, also when the fresh chat does not come',async()=>{
   const h=await app();try{
     await h.open();await h.ready();await h.leave();h.server.fail=503;await h.open();await waitFor(()=>h.$('.stale-view:not([hidden])'),'the refresh failed');
