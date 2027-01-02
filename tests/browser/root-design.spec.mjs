@@ -36,7 +36,7 @@ async function fixture(){
     else if(endpoint==='/sessions/s1/model-options')data={available:true,default:{model:'fixture-model',provider:'fixture'},models:[{id:'fixture-model',provider:'fixture',label:'Synthetic model',reasoning_efforts:[]}]};
     else if(endpoint==='/push/preferences')data={revision:0,enabled:false,categories:{completion:true,approval:true,attention:true,scheduled:true,operational:true},hide_details:false};
     else if(endpoint==='/jobs')data={items:[]};
-    else if(endpoint==='/inbox')data={items:[],read_count:0};
+    else if(endpoint==='/inbox')data={items:[{id:'n1',title:'Synthetic new result',body:'Fixture report',created_at:1700000000,read:false}],read_count:0,unread_count:1};
     else if(endpoint==='/approvals')data={items:[]};
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(data));return;
    }
@@ -135,7 +135,7 @@ test('generated root routes share the calm design and retain their controls', {t
    await screenshot(page,`sessions-${width}-${theme}`);
    for(const [label,heading] of [['Scheduled','Scheduled'],['Settings','Settings']]){
     if(label==='Settings')await page.getByRole('button',{name:'Sessions',exact:true}).click();
-    const navigation=page.getByRole('button',{name:label,exact:true});
+    const navigation=label==='Scheduled'?page.locator('nav [data-view=scheduled]'):page.getByRole('button',{name:label,exact:true});
     if(width<760)await navigation.tap();else await navigation.click();
     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px ${theme} ${heading} has no horizontal overflow`);

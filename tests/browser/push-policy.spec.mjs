@@ -683,12 +683,12 @@ test('mobile Sessions and notification Settings have readable light dark master 
    const a=luma(style.color),b=luma(style.backgroundColor);return {contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),width:box.width,height:box.height,overflow:document.documentElement.scrollWidth>innerWidth};
   });
   assert.ok(visual.contrast>=4.5,`${theme} master text needs AA contrast: ${JSON.stringify(visual)}`);assert.ok(visual.width>=44 && visual.height>=44);assert.equal(visual.overflow,false);
-  await page.locator('.notification-settings h2').evaluate(el=>el.scrollIntoView({block:'start'}));
+  await page.locator('.notification-settings > summary').evaluate(el=>el.scrollIntoView({block:'start'}));
   await capture(`settings-enabled-390-${theme}.png`);
   await page.getByRole('button',{name:'Save notification preferences',exact:true}).scrollIntoViewIfNeeded();
   await capture(`settings-preferences-390-${theme}.png`);
   await master.click();await page.getByText('Notifications disabled.',{exact:true}).waitFor();assert.equal(await page.getByRole('checkbox').count(),0);
-  await page.locator('.notification-settings h2').evaluate(el=>el.scrollIntoView({block:'start'}));
+  await page.locator('.notification-settings > summary').evaluate(el=>el.scrollIntoView({block:'start'}));
   await capture(`settings-disabled-390-${theme}.png`);
  }
 }));
