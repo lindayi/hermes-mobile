@@ -1379,7 +1379,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       && !win.getSelection()?.toString() && (!initialRestorePending || !initialScrollAway);
     stopDisclosureReachability=observeDisclosureReachability(messages,current);
     const folds=observeTurnFolds(messages,()=>h('span',{'aria-hidden':'true',class:'disclosure-icon'},icon('chevron')),current,input=>{
-      if(restoreText(input,true))textarea.focus();else inform('The message box already has text. Clear it first, then press Try again.');
+      // The box can also hold the kept text of a message that may have been sent.
+      if(!textarea.value.trim() && restoreText(input,true))textarea.focus();else inform('The message box already has text. Clear it first, then press Try again.');
     },icon);
     const resultIds=new Set(),saved=trackSaved(messages);
     let reflowBackground=()=>({changed:false,tail:false});
@@ -4386,12 +4387,13 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function toolPreview(data) {
     const status=toolStatus(data);
     const name=toolName(data),{what,output}=toolWords(data);
-    const words=data.kind==='delegation'?{verb:'Subagent result',what,note:''}:stepWords({name,detail:what,status});
+    const words=data.kind==='delegation'?{verb:'Subagent result',what,note:stepWords({name,status}).note}:stepWords({name,detail:what,status});
     const symbol=status==='running'?statusSymbol(status):icon(['success','completed'].includes(status)?'check':'skip');
     return h('div',{class:'tool-preview','data-status':status,'data-tool':name},h('span',{class:'tool-status-symbol','aria-hidden':'true'},symbol),
-      h('span',{class:'tool-line'},words.verb,words.what?' ':null,words.what?h('em',{class:'tool-summary'},words.what):null,words.note?` (${words.note})`:null,
+      // Only the command or the output is cut when it is long, never how the step ended.
+      h('span',{class:'tool-line'},words.what?h('span',{class:'tool-words'},words.verb,' ',h('em',{class:'tool-summary'},words.what)):words.verb,words.note?h('span',{class:'tool-note'},` (${words.note})`):null,
         // Without a recorded line, the result says what the step was about.
-        output?': ':null,output?h('em',{class:'tool-summary'},output):null));
+        output?h('span',{class:'tool-words'},': ',h('em',{class:'tool-summary'},output)):null));
   }
   // The steps between two notes. Background results can split them.
   function toolActivity(items=[]) {

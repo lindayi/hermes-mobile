@@ -358,7 +358,11 @@ button{font-size:var(--m)}
 .tool-rows{display:grid;gap:8px}
 .tool-preview{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;min-width:0;font-size:var(--m);line-height:1.4;color:var(--muted)}
 .tool-status-symbol{display:flex;align-items:center;height:1.4em}.tool-status-symbol .ui-icon{width:16px;height:16px}
-.tool-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.tool-line{min-width:0;overflow-wrap:anywhere}
+/* As wide as its text, so the note follows a short command on the same line. */
+.tool-words{display:inline-block;max-width:100%;max-height:4.2em;overflow:hidden;vertical-align:bottom}
+@supports(-webkit-line-clamp:3){.tool-words{display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}}
+.tool-note{white-space:pre-wrap}
 .tool-summary{font-style:normal;color:var(--text)}
 .activity-summary{margin:12px 0;color:var(--text)}.activity-summary .markdown{font-size:var(--m)}.activity-summary .markdown>:first-child{margin-top:0}.activity-summary .markdown>:last-child{margin-bottom:0}
 .steps-earlier,.turn-kinds>button{display:flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--m);font-weight:400;text-align:left}

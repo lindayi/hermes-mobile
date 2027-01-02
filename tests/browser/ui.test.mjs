@@ -906,6 +906,18 @@ test('resuming live run stays at bottom but incoming output does not yank someon
   app.destroy();
 });
 
+test('a subagent report says in its closed line when it did not fully work',async()=>{
+  const states={completed:'',failed:'(did not work)',mixed:'(did not fully work)'};
+  const {doc}=await setup(async path=>{
+    if(path==='/auth/me')return {user:{id:'u',status:'ready'}};
+    if(path.startsWith('/sessions?'))return {items:[{id:'s',title:'Reports'}],total:1};
+    return {items:Object.keys(states).map(status=>({role:'tool',kind:'delegation',name:'delegate_task',status,content:`Report ${status}`}))};
+  });
+  click(doc,'Reports');await tick();
+  const lines=[...doc.querySelectorAll('.delegation-result>summary .tool-line')].map(node=>node.textContent);
+  assert.deepEqual(lines,Object.entries(states).map(([status,note])=>`Subagent result${note && ` ${note}`}: Report ${status}`));
+});
+
 test('delegation reports are folded tool results with real report content, never user bubbles',async()=>{
   const {doc}=await setup(async path=>{
     if(path==='/auth/me')return {user:{id:'u',status:'ready'}};

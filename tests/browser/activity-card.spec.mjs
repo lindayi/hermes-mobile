@@ -46,6 +46,24 @@ test('earlier steps open and close in place by pointer and keyboard, and never m
  await messages.evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'));});emit('tool',{name:'live1',tool_call_id:'one',status:'running',summary:'Live older-reader guard'});await page.locator('.live-message .tool-preview').waitFor({state:'attached'});await settle(page);assert.equal(await messages.evaluate(el=>el.scrollTop),0,'automatic updates preserve older reader');
  await mkdir(artifactURL(),{recursive:true});await page.screenshot({path:fileURLToPath(artifactURL('activity-card-tall-mobile.png'))});
 }));
+test('a long command never hides how the step ended, and a short one keeps it on the same line',{timeout:45000},async()=>fixture(async({page,emit})=>{
+ const long='printf fixture && '.repeat(18),states={failed:'(did not work)',cancelled:'(stopped)',unknown:'(result not known)'};
+ for(const [status,note] of Object.entries(states))for(const [size,detail] of [['long',long],['short','ls']]){emit('tool',{name:'terminal',tool_call_id:status+size,status:'running',summary:`terminal: ${detail}`});emit('tool',{name:'terminal',tool_call_id:status+size,status});}
+ await page.waitForFunction(()=>document.querySelectorAll('.live-message .tool-preview').length>=6);await page.locator('.live-message .steps-earlier').evaluate(node=>node.click());
+ for(const width of [320,390,1280]){
+  await page.setViewportSize({width,height:844});await settle(page);
+  const lines=await page.locator('.live-message .tool-line').evaluateAll(nodes=>nodes.map(node=>{
+   const walker=document.createTreeWalker(node,4),range=document.createRange();let text;while(walker.nextNode())if(walker.currentNode.data.includes('('))text=walker.currentNode;
+   if(!text)return {words:node.textContent.slice(0,40)};
+   range.selectNodeContents(text);const note=range.getBoundingClientRect();let box=node.getBoundingClientRect(),clip=box.bottom;
+   for(let parent=text.parentElement;parent && !parent.matches('.tool-preview');parent=parent.parentElement)if(getComputedStyle(parent).overflowY==='hidden')clip=Math.min(clip,parent.getBoundingClientRect().bottom);
+   return {words:text.data.trim(),seen:note.height>0 && note.bottom<=clip+1,height:box.height,line:parseFloat(getComputedStyle(node).lineHeight)};
+  }));
+  assert.equal(lines.length,6);assert.deepEqual(lines.filter(line=>!line.seen),[],`${width}px`);
+  assert.ok(lines.every(line=>line.height<=line.line*4+1),JSON.stringify(lines));assert.ok(lines.filter((line,i)=>i%2).every(line=>line.height<=line.line+1),'a short step is one line');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ }
+}));
 // A step's result is quiet: words carry it. Red is for a run that failed.
 const colors={light:{verb:'rgb(93, 97, 102)',what:'rgb(26, 28, 31)'},dark:{verb:'rgb(160, 164, 169)',what:'rgb(236, 237, 237)'}};
 function contrast(a,b){const luminance=s=>{const c=s.match(/\d+/g).slice(0,3).map(n=>{const v=Number(n)/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return c[0]*.2126+c[1]*.7152+c[2]*.0722;};const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
