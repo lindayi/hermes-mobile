@@ -260,7 +260,7 @@ def test_the_list_gives_the_number_of_new_results_and_opens_without_it(deletion_
     app.state.notifications.ingest(user['id'], 'one', 'Result', 'Text', None, silent=True, category='scheduled')
     assert client.get(BASE + '/sessions').json()['unread_results'] == 1
 
-    def broken(_):
+    def broken(*_):
         raise RuntimeError('synthetic')
     monkeypatch.setattr(app.state.notifications, 'unread_count', broken)
     page = client.get(BASE + '/sessions')
@@ -278,6 +278,27 @@ def test_the_count_is_ready_before_the_last_check_of_the_list(deletion_app, monk
         order.append('list')
         return page
     monkeypatch.setattr(SessionDeletion, 'read_list', read_list)
-    monkeypatch.setattr(app.state.notifications, 'unread_count', lambda owner: order.append('count') or count(owner))
+    monkeypatch.setattr(app.state.notifications, 'unread_count', lambda *args: order.append('count') or count(*args))
     assert client.get(BASE + '/sessions').status_code == 200
     assert order == ['count', 'list']
+
+
+def test_a_busy_notification_store_does_not_hold_the_list(deletion_app):
+    import sqlite3
+    import threading
+    import time
+    app, client, _, _, _ = deletion_app
+    writer = sqlite3.connect(app.state.notifications.db_path, check_same_thread=False)
+    writer.execute('BEGIN EXCLUSIVE')
+    release = threading.Timer(4, writer.rollback)
+    release.start()
+    try:
+        started = time.monotonic()
+        page = client.get(BASE + '/sessions')
+        elapsed = time.monotonic() - started
+    finally:
+        release.join()
+        writer.close()
+    assert page.status_code == 200 and page.json()['items'] and 'unread_results' not in page.json()
+    assert elapsed < 2
+    assert client.get(BASE + '/sessions').json()['unread_results'] == 0

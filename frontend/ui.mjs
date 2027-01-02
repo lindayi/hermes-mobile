@@ -3389,7 +3389,9 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       else if(limit)lines.push(['Context size',`${count(limit)} tokens`]);
       const usage=[number(data.usage?.input_tokens)?`${count(data.usage.input_tokens)} in`:null,number(data.usage?.output_tokens)?`${count(data.usage.output_tokens)} out`:null].filter(Boolean);
       if(usage.length)lines.push(['Tokens in total',usage.join(', ')]);
-      if(sourceName(session.source))lines.push(['Started in',sourceName(session.source)]);
+      // A session opened from a notification or a card comes without its source.
+      const started=sourceName(session.source || known(data.started_in));
+      if(started)lines.push(['Started in',started]);
       facts.hidden=!lines.length;
       facts.replaceChildren(...lines.map(([label,value])=>h('div',{},h('dt',{},label),h('dd',{},value))));
     };

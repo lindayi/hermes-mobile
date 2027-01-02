@@ -257,7 +257,7 @@ test('generated disclosures cap full content at phone/tablet and short viewport 
    if(viewport.width<900)await page.getByRole('button',{name:'Back to chats'}).click();
    await page.getByRole('button',{name:'Scheduled',exact:true}).click();
    await page.locator('.inbox-item').waitFor();
-   for(const selector of ['.inbox-approval > details']){
+   for(const selector of ['.inbox-disclosure','.inbox-approval > details']){
     const card=page.locator(selector);await cappedBody(card,card.locator('.inbox-body'),page,`${viewport.width} ${selector}`);
     if(selector.includes('approval')){
      await open(card,page);const payload=card.locator('.review-payload');

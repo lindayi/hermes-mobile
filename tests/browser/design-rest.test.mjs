@@ -103,6 +103,11 @@ test('session details are rows of a label and a value, without internal names',a
     assert.doesNotMatch(words(h.$('[role=dialog]')),/last_request|web_run_selection|Source|Observed/);
   }finally{h.end();}
 });
+test('session details say where the session started when only its own data has that',async()=>{
+  const h=await open('chat',{'/sessions?':{items:[{id:'s',title:'Opened from a notification',updated_at:now}],total:1},'/sessions/s/telemetry':{started_in:'whatsapp'}});try{
+    await h.press('Session details');assert.deepEqual(h.all('.session-facts>div').map(words),['Started inWhatsApp']);
+  }finally{h.end();}
+});
 test('Copy and a short time are below an answer, live and reopened, and no strip repeats the approval card',async()=>{
   const below=(h,answer)=>{const foot=answer.querySelector(':scope > .message-foot');assert.ok(foot);assert.ok(answer.querySelector('.markdown').compareDocumentPosition(foot)&4);assert.ok(foot.querySelector('.message-copy'));
     const time=foot.querySelector('time');assert.match(words(time),/^\d{1,2}:\d\d [AP]M$/);assert.match(time.title,/20\d\d/);assert.equal(answer.querySelector('.message-author time,.message-author button'),null);};

@@ -386,8 +386,8 @@ class NotificationService:
                                    (user_id, device_id, endpoint)).rowcount)
 
     @contextmanager
-    def _db(self):
-        db = sqlite3.connect(self.db_path, timeout=30)
+    def _db(self, wait=30):
+        db = sqlite3.connect(self.db_path, timeout=wait)
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
         try:
@@ -595,12 +595,12 @@ class NotificationService:
                 result['sent'] += 1
         return result
 
-    def _inbox_approval_ids(self, user_id):
+    def _inbox_approval_ids(self, user_id, wait=30):
         batch_resolver = getattr(self, 'approval_targets_resolver', None)
         resolver = getattr(self, 'approval_target_resolver', None)
         if not batch_resolver and not resolver:
             return set()
-        with self._db() as db:
+        with self._db(wait) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='approval_notifications'").fetchone():
                 return set()
             approvals = db.execute('''SELECT i.id,i.session_id,a.approval_id,a.run_id,a.request_id
@@ -696,9 +696,9 @@ class NotificationService:
                 AND {_attention_visible_sql(db)}''',
                 (user_id,)).fetchone()[0]
 
-    def unread_count(self, user_id):
-        visible_approvals = self._inbox_approval_ids(user_id)
-        with self._db() as db:
+    def unread_count(self, user_id, wait=30):
+        visible_approvals = self._inbox_approval_ids(user_id, wait)
+        with self._db(wait) as db:
             self._set_attention_approvals(db, visible_approvals)
             return db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=0
                 AND {_attention_visible_sql(db)}''', (user_id,)).fetchone()[0]

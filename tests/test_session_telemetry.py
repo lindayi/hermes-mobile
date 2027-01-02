@@ -30,6 +30,19 @@ def test_unknown_telemetry_authenticated_validated_readonly(tmp_path):
     assert (home/'state.db').read_bytes() == before
 
 
+def test_telemetry_says_where_the_session_started(tmp_path):
+    import sqlite3
+    app, home = setup(tmp_path)
+    with TestClient(app, base_url=ORIGIN) as client:
+        client.headers['Origin'] = ORIGIN; enroll(client)
+        with sqlite3.connect(home/'state.db') as db:
+            expected = db.execute("SELECT source FROM sessions WHERE id='cli-1'").fetchone()[0]
+        assert expected and client.get(BASE+'/sessions/cli-1/telemetry').json()['started_in'] == expected
+        with sqlite3.connect(home/'state.db') as db:
+            db.execute("UPDATE sessions SET source=? WHERE id='cli-1'", ('bad\nvalue',))
+        assert client.get(BASE+'/sessions/cli-1/telemetry').json()['started_in'] is None
+
+
 def test_persisted_model_and_lifetime_totals_never_become_context(tmp_path):
     from backend.session_telemetry import session_telemetry
     app, home = setup(tmp_path)
