@@ -4,7 +4,7 @@ Scope: notification receipts only, not conversations, native history, jobs or th
 
 ## API (under existing authenticated API prefix)
 
-- `GET /inbox?limit=100&offset=0`: existing `items`, plus `read_count` counting **all** owned, non-dismissed read receipts, independent of page, and `unread_count` for unread ones. Hidden receipts and approvals are excluded from pagination and these counts. `GET /sessions` gives the same unread number as `unread_results` for the Scheduled tab; the list opens without it when it cannot be counted.
+- `GET /inbox?limit=100&offset=0`: existing `items`, plus `read_count` counting **all** owned, non-dismissed read receipts, independent of page, and `unread_count` for unread results. Hidden receipts are excluded from pagination and these counts; approvals are not results, so they are never in `unread_count`. `GET /sessions` gives the same unread number as `unread_results` for the Scheduled tab; the list opens without it when it cannot be counted.
 - `POST /inbox/{id}/dismiss` with `{}`: authenticated user's read receipt only. Returns `{ok:true,dismissed:1}` on first dismissal and `{ok:true,dismissed:0}` on repeat. Missing/foreign ID returns 404 without leaking ownership; unread owned receipt returns 409. No passkey step-up.
 - `POST /inbox/clear-read` with `{}`: atomically tombstones **all** owned read receipts, not just visible items; returns `{ok:true,dismissed:N}` (newly hidden count). Idempotent, includes older pages, never marks unread receipts read. No passkey step-up.
 - Cleanup POSTs use existing `require_user` and `require_mutation` (Origin/CSRF) guards. Existing direct `POST /inbox/{id}/read` is unchanged; hidden IDs behave as missing there.

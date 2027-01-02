@@ -65,6 +65,13 @@ test('Clear is there after the first result is read, and Mark all read keeps the
     assert.equal(mixed.doc.activeElement,mixed.$('[data-inbox-id=d] summary'));
   }finally{mixed.end();}
 });
+test('a notice of an approval is not counted as a new result',async()=>{
+  const notice={id:'n9',title:'Approval',body:'Text.',created_at:now-5,read:false,approval_id:'a',run_id:'r',request_id:'q'};
+  const h=await open('Scheduled',{'/inbox':{items:[notice,...results()],read_count:1,unread_count:2}});try{
+    h.$('[data-inbox-id=n9] summary').click();await tick();assert.equal(words(h.tab().querySelector('.nav-count')),'2');
+    h.$('[data-inbox-id=n2] summary').click();await tick();assert.equal(words(h.tab().querySelector('.nav-count')),'1');
+  }finally{h.end();}
+});
 test('the Scheduled tab shows the number of new results from the session list too',async()=>{
   const h=await open();try{assert.equal(words(h.tab().querySelector('.nav-count')),'2');assert.equal(h.calls.some(call=>call.includes('/inbox')),false);}finally{h.end();}
 });

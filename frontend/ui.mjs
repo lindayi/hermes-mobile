@@ -716,7 +716,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     // Requests first, then new results, then read ones. Each block hides when it is empty.
     const fresh=h('div',{class:'session-rows'}),old=h('div',{class:'session-rows'}),rows=[];
     const section=h('div',{class:'inbox-list'});
-    let unread=deliveries.status==='fulfilled'?deliveries.value.unread_count ?? (deliveries.value.items || []).filter(item=>!item.read).length:null;
+    let unread=deliveries.status==='fulfilled'?deliveries.value.unread_count ?? (deliveries.value.items || []).filter(item=>!item.read && !item.approval_id).length:null;
     let hasRead=deliveries.status==='fulfilled' && (deliveries.value.read_count ?? (deliveries.value.items || []).filter(item=>item.read).length)>0,bulkBusy=false;
     const bulkStatus=h('div',{class:'inbox-read-status',role:'status','aria-live':'polite'});
     const clear=button('Clear',e=>inboxAction(e.currentTarget,async()=>{
@@ -771,7 +771,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const details=h('details',{class:'inbox-disclosure'},summary,h('div',{class:'inbox-body row-body'},renderMarkdown(doc,item.body),feedback,actions));
         const card=h('article',{class:`inbox-item ${item.read?'read':'unread'}`,'data-inbox-id':item.id},details,dismiss);
         const confirmRead=()=>{
-          if(!item.read && unread)unread--;
+          if(!item.read && !item.approval_id && unread)unread--;
           item.read=true;hasRead=true;clear.disabled=false;
           card.classList.remove('unread');card.classList.add('read');readState.textContent='Read';dismiss.hidden=false;feedback.replaceChildren();
         };

@@ -429,3 +429,25 @@ def test_new_results_are_counted_without_approvals_and_reach_the_session_list(at
     assert service.unread_count('foreign') == 0
     service.mark_all_read(owner)
     assert service.unread_count(owner) == 0
+
+
+def test_the_number_of_new_results_leaves_out_approvals_and_never_looks_them_up(attention_env, monkeypatch):
+    """The session list asks for it every few seconds, and a lookup reads other stores."""
+    service, client, _, user = attention_env
+    owner, asked = user['id'], []
+    service.ingest(owner, 'result', 'Result', 'Text', None, silent=True, category='scheduled')
+    item = service.ingest(owner, 'approval', 'Approval', 'Text', None, silent=True, category='approval')['id']
+    with service._db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS approval_notifications (
+            inbox_id TEXT PRIMARY KEY, approval_id TEXT, run_id TEXT, request_id TEXT)""")
+        columns = [row[1] for row in db.execute('PRAGMA table_info(approval_notifications)')]
+        db.execute(f"INSERT INTO approval_notifications({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
+                   [item if name == 'inbox_id' else 'x' for name in columns])
+
+    def resolver(_, rows):
+        asked.append(len(rows))
+        return {row['id']: {'kind': 'inbox'} for row in rows}
+    monkeypatch.setattr(service, 'approval_targets_resolver', resolver)
+    assert service.unread_count(owner) == 1 and asked == []
+    page = client.get(BASE + '/inbox').json()
+    assert len(page['items']) == 2 and page['unread_count'] == 1 and asked

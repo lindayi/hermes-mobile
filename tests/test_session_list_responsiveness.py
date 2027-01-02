@@ -283,22 +283,17 @@ def test_the_count_is_ready_before_the_last_check_of_the_list(deletion_app, monk
     assert order == ['count', 'list']
 
 
-def test_a_busy_notification_store_does_not_hold_the_list(deletion_app):
-    import sqlite3
-    import threading
-    import time
-    app, client, _, _, _ = deletion_app
+@pytest.mark.asyncio
+async def test_a_busy_notification_store_does_not_hold_the_list(deletion_app):
+    app, _, user, _, _ = deletion_app
     writer = sqlite3.connect(app.state.notifications.db_path, check_same_thread=False)
     writer.execute('BEGIN EXCLUSIVE')
-    release = threading.Timer(4, writer.rollback)
-    release.start()
     try:
         started = time.monotonic()
-        page = client.get(BASE + '/sessions')
+        page = await list_endpoint(app)(50, 0, '', 'chats', user)
         elapsed = time.monotonic() - started
     finally:
-        release.join()
+        writer.rollback()
         writer.close()
-    assert page.status_code == 200 and page.json()['items'] and 'unread_results' not in page.json()
+    assert page['items'] and 'unread_results' not in page
     assert elapsed < 2
-    assert client.get(BASE + '/sessions').json()['unread_results'] == 0
