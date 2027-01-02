@@ -115,7 +115,7 @@ test('real HTTP/SSE chat survives navigation, disconnect, cleared storage, and p
     const outputs=()=>page.getByText(answer,{exact:true});
     await page.goto(f.url);
     await page.getByRole('button',{name:'Settings',exact:true}).click();
-    await page.getByText('Account: owner · ready',{exact:true}).waitFor();
+    await page.locator('[data-section=members]').waitFor();
     await open();
     await page.getByText('Earlier fixture answer.',{exact:true}).waitFor();
     await page.getByRole('textbox',{name:'Message Hermes'}).fill(prompt);

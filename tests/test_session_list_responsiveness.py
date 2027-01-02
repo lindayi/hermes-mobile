@@ -253,3 +253,47 @@ async def test_catalog_status_and_pending_reads_all_run_off_loop(deletion_app, m
     assert seen == ['catalog', 'statuses', 'pending']
     assert page['total'] == 2
     assert [item['id'] for item in page['items']] == ['wa-1']
+
+
+def test_the_list_gives_the_number_of_new_results_and_opens_without_it(deletion_app, monkeypatch):
+    app, client, user, _, _ = deletion_app
+    app.state.notifications.ingest(user['id'], 'one', 'Result', 'Text', None, silent=True, category='scheduled')
+    assert client.get(BASE + '/sessions').json()['unread_results'] == 1
+
+    def broken(*_):
+        raise RuntimeError('synthetic')
+    monkeypatch.setattr(app.state.notifications, 'unread_count', broken)
+    page = client.get(BASE + '/sessions')
+    assert page.status_code == 200 and page.json()['items'] and 'unread_results' not in page.json()
+
+
+def test_the_count_is_ready_before_the_last_check_of_the_list(deletion_app, monkeypatch):
+    """Nothing may wait after that check, or a deleted session could stay in the reply."""
+    from backend.session_deletion import SessionDeletion
+    app, client, user, _, _ = deletion_app
+    order, count, read = [], app.state.notifications.unread_count, SessionDeletion.read_list
+
+    async def read_list(self, *args):
+        page = await read(self, *args)
+        order.append('list')
+        return page
+    monkeypatch.setattr(SessionDeletion, 'read_list', read_list)
+    monkeypatch.setattr(app.state.notifications, 'unread_count', lambda *args: order.append('count') or count(*args))
+    assert client.get(BASE + '/sessions').status_code == 200
+    assert order == ['count', 'list']
+
+
+@pytest.mark.asyncio
+async def test_a_busy_notification_store_does_not_hold_the_list(deletion_app):
+    app, _, user, _, _ = deletion_app
+    writer = sqlite3.connect(app.state.notifications.db_path, check_same_thread=False)
+    writer.execute('BEGIN EXCLUSIVE')
+    try:
+        started = time.monotonic()
+        page = await list_endpoint(app)(50, 0, '', 'chats', user)
+        elapsed = time.monotonic() - started
+    finally:
+        writer.rollback()
+        writer.close()
+    assert page['items'] and 'unread_results' not in page
+    assert elapsed < 2

@@ -683,12 +683,12 @@ test('mobile Sessions and notification Settings have readable light dark master 
    const a=luma(style.color),b=luma(style.backgroundColor);return {contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),width:box.width,height:box.height,overflow:document.documentElement.scrollWidth>innerWidth};
   });
   assert.ok(visual.contrast>=4.5,`${theme} master text needs AA contrast: ${JSON.stringify(visual)}`);assert.ok(visual.width>=44 && visual.height>=44);assert.equal(visual.overflow,false);
-  await page.locator('.notification-settings h2').evaluate(el=>el.scrollIntoView({block:'start'}));
+  await page.locator('.notification-settings > summary').evaluate(el=>el.scrollIntoView({block:'start'}));
   await capture(`settings-enabled-390-${theme}.png`);
   await page.getByRole('button',{name:'Save notification preferences',exact:true}).scrollIntoViewIfNeeded();
   await capture(`settings-preferences-390-${theme}.png`);
   await master.click();await page.getByText('Notifications disabled.',{exact:true}).waitFor();assert.equal(await page.getByRole('checkbox').count(),0);
-  await page.locator('.notification-settings h2').evaluate(el=>el.scrollIntoView({block:'start'}));
+  await page.locator('.notification-settings > summary').evaluate(el=>el.scrollIntoView({block:'start'}));
   await capture(`settings-disabled-390-${theme}.png`);
  }
 }));
@@ -2647,7 +2647,7 @@ async function device(page){
 const decisions=card=>card.getByRole('button').filter({hasNotText:/^Ask again$/});
 // A chat on a phone has no bottom tabs, so it is left with Back.
 const toSessions=async page=>{const back=page.getByRole('button',{name:'Back to chats',exact:true});if(await back.isVisible())await back.click();else await page.getByRole('button',{name:'Sessions',exact:true}).click();};
-const settings=async page=>{await device(page);const back=page.getByRole('button',{name:'Back to chats',exact:true});const open=page.getByRole('button',{name:'Settings',exact:true});if(await back.isVisible())await back.click();else if(!await open.isVisible())await page.getByRole('button',{name:'Sessions',exact:true}).click();await open.click();};
+const settings=async page=>{await device(page);const back=page.getByRole('button',{name:'Back to chats',exact:true});const open=page.getByRole('button',{name:'Settings',exact:true});if(await back.isVisible())await back.click();else if(!await open.isVisible())await page.getByRole('button',{name:'Sessions',exact:true}).click();await open.click();const row=page.locator('[data-section=notifications]');await row.waitFor();if(!await row.evaluate(node=>node.open))await row.locator(':scope > summary').click();};
 const saveChoices=page=>page.getByRole('button',{name:'Save notification preferences',exact:true}).click();
 const checkMaster=async(page,value)=>{const control=page.getByRole('switch',{name:'Notifications on this device',exact:true});await page.waitForFunction(()=>{const n=document.querySelector('[role=switch]');return n && !n.disabled;});assert.equal(await control.getAttribute('aria-checked'),String(value));return control;};
 const check=async(page,name,value)=>{const box=page.getByRole('checkbox',{name,exact:true});await box.waitFor();assert.equal(await box.isChecked(),value);return box;};

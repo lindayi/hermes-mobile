@@ -32,7 +32,7 @@ test('compact controls fit 320/390 light/dark and Stop is separate on the run li
   await fit();await shot('chats');
   await page.getByRole('button',{name:'Scheduled',exact:true}).click();const dismiss=page.getByRole('button',{name:'Dismiss',exact:true});await dismiss.waitFor();
   const card=page.locator('.inbox-item.read'),c=await card.boundingBox(),d=await dismiss.boundingBox();assert.ok(d.width>=44&&d.height>=44);assert.ok(d.x+d.width<=c.x+c.width && d.x>c.x+c.width/2 && d.y<c.y+16,'Dismiss is top-right inside receipt');
-  const title=await card.locator('.inbox-summary-text > strong').boundingBox();assert.ok(title.x+title.width<=d.x,'title reserves close-control space');assert.equal(await page.locator('.unread').getByRole('button',{name:'Dismiss',exact:true}).count(),0);
+  const title=await card.locator('.row-text > strong').boundingBox();assert.ok(title.x+title.width<=d.x,'title reserves close-control space');assert.equal(await page.locator('.unread').getByRole('button',{name:'Dismiss',exact:true}).count(),0);
   await fit();await shot('inbox');
   await page.getByRole('button',{name:'Sessions',exact:true}).click();await page.getByRole('button',{name:'Compact control fixture',exact:true}).click();const send=page.getByRole('button',{name:'Send message',exact:true});await send.waitFor();
   // The empty box is one row, so compare positions with text in it.

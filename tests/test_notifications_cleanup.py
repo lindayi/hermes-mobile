@@ -191,7 +191,7 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(page.get('read_count'), 205)
         self.assertEqual(self.post('clear-read').json(), {'ok': True, 'dismissed': 205})
         self.assertEqual(self.post('clear-read').json(), {'ok': True, 'dismissed': 0})
-        self.assertEqual(self.client.get(BASE + '/inbox').json(), {'items': [unread], 'read_count': 0})
+        self.assertEqual(self.client.get(BASE + '/inbox').json(), {'items': [unread], 'read_count': 0, 'unread_count': 1})
         self.assertEqual(self.service.list_inbox('foreign')[0]['id'], foreign['id'])
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM inbox').fetchone()[0], 207)

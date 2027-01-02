@@ -217,16 +217,16 @@ test('entry disposes viewport observer when application startup fails',{timeout:
  assert.equal(await page.locator('#app').evaluate(el=>el.style.getPropertyValue('--app-viewport-height')),'');
 });
 test('notice height reflow preserves bottom intent versus older reading before a narrow keyboard resize',{timeout:20000},async t=>{
- const page=await browserFixture(t,{visual:true,live:true});await page.locator('.approval-notice').waitFor();
+ const page=await browserFixture(t,{visual:true,live:true});await page.locator('.approval-card').first().waitFor();
  const text=page.getByRole('textbox',{name:'Message Hermes',exact:true});await text.fill('Notice reflow draft');
  const reading=()=>page.locator('.messages').evaluate(el=>({top:el.scrollTop,gap:el.scrollHeight-el.clientHeight-el.scrollTop,height:el.clientHeight}));
  for(const follow of [true,false]){
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>changeViewport({width:390,height:844,offsetTop:0}));await settle(page);
-  // Establish reading intent before the two real safety banners consume space.
+  // Establish reading intent before the a real safety notice consume space.
   await text.evaluate(el=>el.blur());
-  await page.evaluate(follow=>{document.querySelector('.approval-notice').hidden=true;document.querySelector('.notice').hidden=true;const m=document.querySelector('.messages');m.scrollTop=follow?m.scrollHeight:250;},follow);await settle(page);
+  await page.evaluate(follow=>{document.querySelector('.notice').hidden=true;const m=document.querySelector('.messages');m.scrollTop=follow?m.scrollHeight:250;},follow);await settle(page);
   const before=await reading();
-  await page.evaluate(()=>{document.querySelector('.approval-notice').hidden=false;const n=document.querySelector('.notice');n.hidden=false;n.textContent='Security fixture: review the exact request before approval.';document.querySelector('.composer textarea').focus();});await settle(page);
+  await page.evaluate(()=>{const n=document.querySelector('.notice');n.hidden=false;n.textContent='Security fixture: review the exact request before approval. '.repeat(4);document.querySelector('.composer textarea').focus();});await settle(page);
   const after=await reading();assert.ok(before.height-after.height>100,'notice reflow exceeds the bottom-follow tolerance');
   if(follow)assert.ok(after.gap<2,'safety notices do not turn a bottom follower into an older reader');else assert.equal(after.top,before.top,'safety notices preserve older reading offset');
   await page.setViewportSize({width:320,height:844});await page.evaluate(()=>changeViewport({width:320,height:380,offsetTop:24}));await settle(page);
@@ -235,21 +235,21 @@ test('notice height reflow preserves bottom intent versus older reading before a
  }
 });
 test('intentional older-history scroll after notices takes precedence over previous bottom intent',{timeout:20000},async t=>{
- const page=await browserFixture(t,{visual:true,live:true});await page.locator('.approval-notice').waitFor();await settle(page);
- await page.evaluate(()=>{document.querySelector('.approval-notice').hidden=true;const m=document.querySelector('.messages');m.scrollTop=m.scrollHeight;});await settle(page);
+ const page=await browserFixture(t,{visual:true,live:true});await page.locator('.approval-card').first().waitFor();await settle(page);
+ await page.evaluate(()=>{const m=document.querySelector('.messages');m.scrollTop=m.scrollHeight;});await settle(page);
  // No viewport/focus update between the banner reflow and an actual reader scroll.
- await page.evaluate(()=>{document.querySelector('.approval-notice').hidden=false;const n=document.querySelector('.notice');n.hidden=false;n.textContent='Security fixture: review the exact request before approval.';document.querySelector('.messages').scrollTop=250;});await settle(page);
+ await page.evaluate(()=>{const n=document.querySelector('.notice');n.hidden=false;n.textContent='Security fixture: review the exact request before approval.';document.querySelector('.messages').scrollTop=250;});await settle(page);
  await page.getByRole('textbox',{name:'Message Hermes',exact:true}).focus();await settle(page);
  assert.equal(await page.locator('.messages').evaluate(el=>el.scrollTop),250,'focusing composer must not override a newer intentional reader scroll');
 });
 test('short narrow keyboard retains approval, security notice and Stop; screenshots document light/dark geometry',{timeout:30000},async t=>{
  const page=await browserFixture(t,{visual:true,live:true});
- await page.locator('.approval-notice').waitFor();await page.getByRole('button',{name:'Stop run'}).waitFor();
+ await page.locator('.approval-card').first().waitFor();await page.getByRole('button',{name:'Stop run'}).waitFor();
  await page.getByRole('textbox',{name:'Message Hermes',exact:true}).fill('Draft preserved above the keyboard');
  await page.evaluate(()=>{const n=document.querySelector('.notice');n.hidden=false;n.textContent='Security fixture: review the exact request before approval.';});
  for(const width of [320,390])for(const theme of ['light','dark']) {
   await page.setViewportSize({width,height:844});await page.evaluate(({width,theme})=>{document.documentElement.dataset.theme=theme;changeViewport({width,height:380,offsetTop:24});},{width,theme});await settle(page);
-  await inside(page,'.approval-notice',24,380);await inside(page,'.notice',24,380);
+  await inside(page,'.run-line',24,380);assert.match(await page.locator('.run-line').innerText(),/Paused/,'the line above the message box says that the run waits');await inside(page,'.notice',24,380);
   await inside(page,'[aria-label="Stop run"]',24,380);await inside(page,'[aria-label="Expand editor"]',24,380);await inside(page,'.composer .send',24,380);
   const stopHit=await page.locator('[aria-label="Stop run"]').evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;});assert.equal(stopHit,true,'Stop not occluded');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
@@ -260,7 +260,7 @@ test('short narrow keyboard retains approval, security notice and Stop; screensh
 });
 test('300px visual and actual windows keep focused composer reachable and safety controls fully hittable by bounded app scrolling',{timeout:30000},async t=>{
  for(const visual of [true,false]) {
-  const page=await browserFixture(t,{visual,live:true});await page.locator('.approval-notice').waitFor();
+  const page=await browserFixture(t,{visual,live:true});await page.locator('.approval-card').first().waitFor();
   await page.setViewportSize({width:320,height:568});
   const text=page.getByRole('textbox',{name:'Message Hermes',exact:true});await text.fill('Short viewport draft');
   await text.evaluate(el=>{window.shortEditor=el;el.setSelectionRange(2,8);});
@@ -274,7 +274,7 @@ test('300px visual and actual windows keep focused composer reachable and safety
    assert.equal(await page.locator(selector).evaluate(el=>{const r=el.getBoundingClientRect();return [[.1,.1],[.9,.1],[.5,.5],[.1,.9],[.9,.9]].every(([x,y])=>el.contains(document.elementFromPoint(r.x+r.width*x,r.y+r.height*y)));}),true,`${selector}: full target is hittable, not only its center`);
   };
   await hit('.composer .send');await hit('[aria-label="Expand editor"]');
-  const measure=()=>page.evaluate(()=>Object.fromEntries(['.app-shell','.notice','.messages','.approval-notice','[aria-label="Stop run"]','.composer','.composer .send'].map(s=>{const el=document.querySelector(s);return [s,{...el.getBoundingClientRect().toJSON(),scrollTop:el.scrollTop}];})));
+  const measure=()=>page.evaluate(()=>Object.fromEntries(['.app-shell','.notice','.messages','.run-line','[aria-label="Stop run"]','.composer','.composer .send'].map(s=>{const el=document.querySelector(s);return [s,{...el.getBoundingClientRect().toJSON(),scrollTop:el.scrollTop}];})));
   t.diagnostic(JSON.stringify({mode:visual?'visual 300 + offset 24':'actual 320x300',view:'composer',geometry:await measure()}));
   await page.screenshot({path:fileURLToPath(artifactURL(`keyboard-viewport-short-${visual?'visual':'actual'}-composer.png`))});
   if(visual){
@@ -293,7 +293,7 @@ test('300px visual and actual windows keep focused composer reachable and safety
   // in another ancestor); transcript scrolling remains independent.
   await page.mouse.move(4,top+100);await page.mouse.wheel(0,-600);
   await page.waitForFunction(()=>document.querySelector('.app-shell').scrollTop===0);await settle(page);
-  await hit('.notice');await hit('[aria-label="Stop run"]');await hit('.approval-notice');
+  await hit('.notice');await hit('[aria-label="Stop run"]');await hit('.run-line');
   t.diagnostic(JSON.stringify({mode:visual?'visual 300 + offset 24':'actual 320x300',view:'safety',geometry:await measure()}));
   await page.screenshot({path:fileURLToPath(artifactURL(`keyboard-viewport-short-${visual?'visual':'actual'}-safety.png`))});
   const stop=await page.locator('[aria-label="Stop run"]').boundingBox();assert.ok(stop.height>=44);
@@ -310,13 +310,13 @@ test('300px visual and actual windows keep focused composer reachable and safety
  }
 });
 test('210px landscape fallback can scroll every safety and composer target into the bounded viewport',{timeout:20000},async t=>{
- const page=await browserFixture(t,{visual:true,live:true});await page.locator('.approval-notice').waitFor();
+ const page=await browserFixture(t,{visual:true,live:true});await page.locator('.approval-card').first().waitFor();
  await page.setViewportSize({width:844,height:390});const text=page.getByRole('textbox',{name:'Message Hermes',exact:true});await text.fill('Landscape draft');
  await page.evaluate(()=>{const n=document.querySelector('.notice');n.hidden=false;n.textContent='Security fixture: review the exact request before approval.';changeViewport({width:844,height:390,offsetTop:0});});await settle(page);
  await page.locator('.messages').evaluate(el=>el.scrollTop=el.scrollHeight);
  await page.evaluate(()=>changeViewport({height:210}));await settle(page);
  await inside(page,'.composer textarea',0,210);await inside(page,'.composer .send',0,210);
- for(const selector of ['.notice','[aria-label="Stop run"]','.approval-notice','[aria-label="Expand editor"]','.composer .send']) {
+ for(const selector of ['.notice','[aria-label="Stop run"]','.run-line','[aria-label="Expand editor"]','.composer .send']) {
   await page.locator(selector).evaluate(el=>{const shell=document.querySelector('.app-shell'),r=el.getBoundingClientRect(),s=shell.getBoundingClientRect();shell.scrollTop+=r.top-s.top;});await settle(page);
   await inside(page,selector,0,210);
   assert.equal(await page.locator(selector).evaluate(el=>{const r=el.getBoundingClientRect();return [[.1,.1],[.9,.1],[.5,.5],[.1,.9],[.9,.9]].every(([x,y])=>el.contains(document.elementFromPoint(r.x+r.width*x,r.y+r.height*y)));}),true,`${selector}: landscape target is not occluded`);

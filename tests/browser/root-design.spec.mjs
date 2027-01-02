@@ -36,7 +36,7 @@ async function fixture(){
     else if(endpoint==='/sessions/s1/model-options')data={available:true,default:{model:'fixture-model',provider:'fixture'},models:[{id:'fixture-model',provider:'fixture',label:'Synthetic model',reasoning_efforts:[]}]};
     else if(endpoint==='/push/preferences')data={revision:0,enabled:false,categories:{completion:true,approval:true,attention:true,scheduled:true,operational:true},hide_details:false};
     else if(endpoint==='/jobs')data={items:[]};
-    else if(endpoint==='/inbox')data={items:[],read_count:0};
+    else if(endpoint==='/inbox')data={items:[{id:'n1',title:'Synthetic new result',body:'Fixture report',created_at:1700000000,read:false}],read_count:0,unread_count:1};
     else if(endpoint==='/approvals')data={items:[]};
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(data));return;
    }
@@ -135,7 +135,7 @@ test('generated root routes share the calm design and retain their controls', {t
    await screenshot(page,`sessions-${width}-${theme}`);
    for(const [label,heading] of [['Scheduled','Scheduled'],['Settings','Settings']]){
     if(label==='Settings')await page.getByRole('button',{name:'Sessions',exact:true}).click();
-    const navigation=page.getByRole('button',{name:label,exact:true});
+    const navigation=label==='Scheduled'?page.locator('nav [data-view=scheduled]'):page.getByRole('button',{name:label,exact:true});
     if(width<760)await navigation.tap();else await navigation.click();
     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px ${theme} ${heading} has no horizontal overflow`);
@@ -145,6 +145,14 @@ test('generated root routes share the calm design and retain their controls', {t
      await page.locator('[data-section=devices]').waitFor();
      assert.equal(await page.locator('.notification-settings').count(),1);
      assert.equal(await page.locator('.push-preferences').isVisible(),false);
+     for(const row of await page.locator('.setting[data-section]').all()){
+      const name=await row.getAttribute('data-section'),head=row.locator(':scope > summary'),body=row.locator(':scope > .setting-body');
+      assert.equal(await body.isVisible(),false,`${name} starts closed`);
+      if(width<760)await head.tap();else await head.click();
+      assert.equal(await body.isVisible(),true,`${width}px ${theme} ${name} opens`);
+      for(const control of await body.locator('button:visible:enabled').all())await control.click({trial:true});
+      await head.focus();await page.keyboard.press('Enter');assert.equal(await body.isVisible(),false,`${name} closes with the keyboard`);
+     }
      assert.equal(await page.getByRole('link',{name:'Finance',exact:true}).count(),0);
     }
     await screenshot(page,`${label.toLowerCase()}-${width}-${theme}`);

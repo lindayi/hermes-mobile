@@ -54,7 +54,7 @@ test('real auth/profile routers accept UI step-up and stable CSRF, rotate cookie
   const {document:doc}=dom.window;
   const app=await mountApp(doc,api,dom.window);
   t.after(()=>app.destroy());
-  click(doc,'Settings');await waitFor(()=>doc.body.textContent.includes('Family accounts'));
+  click(doc,'Settings');await waitFor(()=>doc.body.textContent.includes('Invite someone'));
   assert.equal(calls.some(c=>c.method==='POST'),false);
   click(doc,'Create invitation');
   doc.querySelector('[name=label]').value='Router-verified fixture invitation';
@@ -67,7 +67,7 @@ test('real auth/profile routers accept UI step-up and stable CSRF, rotate cookie
   assert.equal(verify.status,200);assert.equal(invite.status,200);
   assert.ok(verify.headers['X-CSRF-Token']);
   assert.equal(invite.headers['X-CSRF-Token'],verify.headers['X-CSRF-Token']);
-  click(doc,'Done');await waitFor(()=>doc.body.textContent.includes('Family accounts'));
+  click(doc,'Done');await waitFor(()=>doc.body.textContent.includes('Invite someone'));
   click(doc,'Provision profile');click(doc,'Confirm change');
   await waitFor(()=>doc.body.textContent.includes('Profile provisioning is not configured'));
   const provision=calls.find(c=>c.path.endsWith('/members/family1/provision'));

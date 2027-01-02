@@ -116,7 +116,7 @@ def test_attention_foreign_receipt_cannot_hide_or_retarget_owned_notice(attentio
         db.execute('UPDATE background_receipts SET inbox_id=? WHERE inbox_id=?', (notice['id'], foreign_bg))
     service.background_link = lambda *args: 'foreign-chat'
     page = client.get(BASE + '/inbox').json()
-    assert page == {'items': [notice], 'read_count': 0}
+    assert page == {'items': [notice], 'read_count': 0, 'unread_count': 1}
     service.mark_read(owner, notice['id'])
     service.mark_read('foreign', foreign_notice['id'])
     assert client.get(BASE + '/inbox').json()['read_count'] == 1
@@ -169,7 +169,7 @@ def test_attention_receipt_provenance_wins_over_nonbackground_category(attention
     item_id = background(service, user['id'], 'receipt')
     with service._db() as db:
         db.execute('INSERT INTO notification_policy VALUES(?,?,NULL,NULL)', (item_id, 'operational'))
-    assert client.get(BASE + '/inbox').json() == {'items': [], 'read_count': 0}
+    assert client.get(BASE + '/inbox').json() == {'items': [], 'read_count': 0, 'unread_count': 0}
 
 
 def test_request_and_session_approval_rows_are_hidden_without_changing_push_storage(attention_env):
@@ -414,3 +414,60 @@ def test_notification_target_lookup_is_owner_scoped_and_binds_request_or_approva
     assert client.get(BASE + f"/inbox/{request['id']}/target").status_code == 404
     assert client.get(BASE + f"/inbox/{foreign['id']}/target").status_code == 404
     assert client.get(BASE + '/inbox/foreign-notice/target').status_code == 404
+
+
+def test_new_results_are_counted_without_approvals_and_reach_the_session_list(attention_env):
+    service, client, now, user = attention_env
+    owner = user['id']
+    for name in ('one', 'two', 'three'):
+        service.ingest(owner, name, name, 'Result', None, silent=True, category='scheduled')
+    items = client.get(BASE + '/inbox').json()
+    assert items['unread_count'] == 3 and service.unread_count(owner) == 3
+    service.mark_read(owner, items['items'][0]['id'])
+    background(service, owner, 'category', 'hidden')
+    assert service.unread_count(owner) == 2 and client.get(BASE + '/inbox').json()['unread_count'] == 2
+    assert service.unread_count('foreign') == 0
+    service.mark_all_read(owner)
+    assert service.unread_count(owner) == 0
+
+
+def test_the_number_of_new_results_leaves_out_approvals_and_never_looks_them_up(attention_env, monkeypatch):
+    """The session list asks for it every few seconds, and a lookup reads other stores."""
+    service, client, _, user = attention_env
+    owner, asked = user['id'], []
+    service.ingest(owner, 'result', 'Result', 'Text', None, silent=True, category='scheduled')
+    item = service.ingest(owner, 'approval', 'Approval', 'Text', None, silent=True, category='approval')['id']
+    with service._db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS approval_notifications (
+            inbox_id TEXT PRIMARY KEY, approval_id TEXT, run_id TEXT, request_id TEXT)""")
+        columns = [row[1] for row in db.execute('PRAGMA table_info(approval_notifications)')]
+        db.execute(f"INSERT INTO approval_notifications({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
+                   [item if name == 'inbox_id' else 'x' for name in columns])
+
+    def resolver(_, rows):
+        asked.append(len(rows))
+        return {row['id']: {'kind': 'inbox'} for row in rows}
+    monkeypatch.setattr(service, 'approval_targets_resolver', resolver)
+    assert service.unread_count(owner) == 1 and asked == []
+    page = client.get(BASE + '/inbox').json()
+    assert len(page['items']) == 2 and page['unread_count'] == 1 and asked
+
+
+def test_the_rows_and_the_number_of_new_results_are_from_one_read(attention_env, monkeypatch):
+    """Another device can read a result between two reads of the store."""
+    import contextlib
+    import sqlite3
+    service, _, _, user = attention_env
+    owner, original = user['id'], service._db
+    for name in ('one', 'two', 'three'):
+        service.ingest(owner, name, name, 'Result', None, silent=True, category='scheduled')
+
+    @contextlib.contextmanager
+    def then_another_device_reads(*args, **kwargs):
+        with original(*args, **kwargs) as db:
+            yield db
+        with contextlib.closing(sqlite3.connect(service.db_path)) as other, other:
+            other.execute('UPDATE inbox SET read=1 WHERE id=(SELECT id FROM inbox WHERE read=0 LIMIT 1)')
+    monkeypatch.setattr(service, '_db', then_another_device_reads)
+    page = service.inbox_page(owner)
+    assert page['unread_count'] == sum(not item['read'] for item in page['items']) > 0

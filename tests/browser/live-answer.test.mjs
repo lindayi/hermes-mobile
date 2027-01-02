@@ -51,7 +51,7 @@ test('a finished live answer has the Markdown and Copy button of the reopened an
     await h.emit('delta',{text:'ld** ans',observed_at:111});assert.equal(h.output().textContent,'**Bold** ans');
     await h.emit('done',{status:'completed',output:ANSWER,updated_at:140});
     assert.equal(h.output().innerHTML,expected);assert.ok(h.output().classList.contains('markdown'));
-    const copy=h.live().querySelectorAll('.message-author [aria-label="Copy message"]');assert.equal(copy.length,1);
+    const copy=h.live().querySelectorAll('.message-foot [aria-label="Copy message"]');assert.equal(copy.length,1);
     copy[0].click();await waitFor(()=>h.copied.length,'copied');assert.deepEqual(h.copied,[ANSWER]);
     assert.equal(h.output().dataset.historyTime,'140');
   }finally{h.end();}

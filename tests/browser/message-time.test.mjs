@@ -51,8 +51,8 @@ test('live sent/start/done times use journal evidence and remain stable on reloa
  const snapshot={items:[],run};const h=await setup(snapshot);
  try{
   checkTime(h.doc.querySelector('.user-message'),iso);
-  assert.match(checkTime(h.doc.querySelector('.live-message'),iso).textContent,/^Started /);
-  h.emit('status',{status:'running',updated_at:seconds+10});checkTime(h.doc.querySelector('.live-message'),iso);
+  const untimed=()=>assert.equal(h.doc.querySelector('.live-message time.message-time'),null,'an answer has a time only when it is finished');untimed();
+  h.emit('status',{status:'running',updated_at:seconds+10});untimed();
   h.emit('delta',{text:'Private timing must not leak',channel:'analysis',observed_at:seconds+11});
   h.emit('commentary',{text:'Recorded progress',observed_at:seconds+12});
   const note=h.doc.querySelector('.live-message .activity-summary');assert.equal(note.querySelector('time'),null);assert.equal(note.dataset.historyTime,String(seconds+12),'the recorded time still places other results');
@@ -63,10 +63,10 @@ test('live sent/start/done times use journal evidence and remain stable on reloa
   h.doc.querySelector('[aria-label="Back to chats"]').click();await tick();await h.open();checkTime(h.doc.querySelector('.user-message'),iso);checkTime(h.doc.querySelector('.assistant-message'),finalISO);
  }finally{h.close();}
 });
-test('terminal without recorded completion removes Started and never claims creation as sent time',async()=>{
+test('terminal without recorded completion shows no time and never claims creation as sent time',async()=>{
  for(const updated_at of [undefined,null,'bad']){
   const h=await setup({items:[],run:{id:'r',session_id:'s',status:'running',input:'Question',created_at:seconds}});
-  try{assert.match(checkTime(h.doc.querySelector('.live-message'),iso).textContent,/Started/);h.emit('done',{output:'No completion evidence',updated_at});assert.equal(h.doc.querySelector('.live-message > .message-author time'),null);}finally{h.close();}
+  try{h.emit('done',{output:'No completion evidence',updated_at});assert.ok(h.doc.querySelector('.live-message > .message-foot .message-copy'));assert.equal(h.doc.querySelector('.live-message time.message-time'),null);}finally{h.close();}
  }
 });
 test('runtime notice and delegation show their own recorded times, and notes show none',async()=>{

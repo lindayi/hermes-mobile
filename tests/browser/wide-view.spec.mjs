@@ -68,9 +68,9 @@ for(const width of [900,1024,1280])test(`both sides fit and scroll by themselves
 
 test('Scheduled and Settings fit in the left column, and the chat does not move',{timeout:60000},async t=>{
   const h=await tablet(t),{page,state,named}=h;await h.chat();await h.scroll('.messages',500);await h.settle();
-  await named('Scheduled').click();await page.locator('.inbox-heading').waitFor();
+  await named('Scheduled').click();await page.locator('.page-tools').waitFor();
   const inside=async(selector,least)=>{const controls=await page.locator(selector).evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>{const {left,right,top,bottom}=node.getBoundingClientRect();return {name:node.textContent,left,right,top,bottom};}));assert.ok(controls.length>=least);for(const {name,left,right} of controls)assert.ok(left>=0 && right<=336-8,`${name}: ${left}-${right}`);return controls;};
-  const bar=await inside('.inbox-heading button',3);for(const [i,a] of bar.entries())for(const b of bar.slice(i+1))assert.ok(a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top,`${a.name} covers ${b.name}`);
+  const bar=await inside('.page-tools button,.group-action',2);for(const [i,a] of bar.entries())for(const b of bar.slice(i+1))assert.ok(a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top,`${a.name} covers ${b.name}`);
   await named('Sessions').click();await named('Settings').click();await page.getByRole('heading',{name:'Settings'}).waitFor();await inside('.side button,.side select',3);
   assert.equal(await page.locator('.side').evaluate(node=>node.scrollWidth-node.clientWidth),0);assert.equal(await h.top('.messages'),500);assert.equal(state.streams,1);assert.deepEqual(state.errors,[]);
 });

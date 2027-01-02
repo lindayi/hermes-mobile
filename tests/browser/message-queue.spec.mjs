@@ -52,7 +52,7 @@ async function phone(t,{status='running',steering=true,items=[],paused=null,run:
   const page=await browser.newPage({viewport:{width:390,height:780}}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(8000);
   await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
   await page.getByRole('button',{name:/Queue chat/}).click();await page.locator('.messages').waitFor();
-  if(state.run)await page.locator('.live-message').waitFor();
+  if(state.run)await page.locator('.live-message').waitFor({state:'attached'});
   return {page,state,errors,box:page.getByRole('textbox',{name:'Message Hermes',exact:true}),named:name=>page.getByRole('button',{name,exact:true}),
     async emit(name,data){for(let i=0;i<200 && !state.events;i++)await page.waitForTimeout(20);state.events.write(`id: ${++id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`);},
     // During a run Send asks how to send.

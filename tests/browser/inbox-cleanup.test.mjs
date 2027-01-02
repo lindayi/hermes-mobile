@@ -51,7 +51,7 @@ test('stale clear confirmation must not mutate after navigation',async()=>{
 
 test('late cleanup errors cannot expire or overwrite a new account',async()=>{
  const gate=deferred(),h=await setup({mutation:()=>gate.promise});try{
-  control(h.doc,'Dismiss').click();await tick();h.setUser('bob');await h.app.start();
+  h.doc.querySelector('.inbox-item.read [aria-label="Dismiss"]').click();await tick();h.setUser('bob');await h.app.start();
   gate.reject(Object.assign(new Error('Old account expired'),{status:401}));await tick();
   assert.ok(h.doc.querySelector('nav'));assert.doesNotMatch(h.doc.body.textContent,/Old account expired|Your session expired/);
   assert.equal(h.doc.querySelector('nav [aria-current=page]').dataset.view,'chats');
@@ -103,7 +103,7 @@ test('Dismiss exists only on read receipts; busy/error are honest, success keeps
  try{
   assert.equal(h.doc.querySelectorAll('.inbox-item').length,2);
   assert.equal(h.doc.querySelector('.inbox-item.unread').textContent.includes('Dismiss'),false);
-  const dismiss=control(h.doc,'Dismiss');dismiss.click();dismiss.click();
+  const dismiss=h.doc.querySelector('.inbox-item.read [aria-label="Dismiss"]');dismiss.click();dismiss.click();
   assert.equal(dismiss.disabled,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/dismiss')).length,1);
   gate.resolve();await tick();assert.match(h.doc.body.textContent,/Cleanup unavailable/);
   assert.equal(dismiss.disabled,false);assert.equal(h.doc.querySelectorAll('.inbox-item').length,2);

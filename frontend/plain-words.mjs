@@ -64,9 +64,11 @@ export function scheduleWords(schedule) {
 
 const WAITING=new Set(['waiting_for_approval','waiting_for_clarification']),BUSY={queued:'Queued',running:'Working',stopping:'Stopping'};
 const SOURCES={whatsapp:'WhatsApp',cli:'Terminal',cron:'Scheduled job'};
+// Where a session started. Nothing when that is not recorded.
+export const sourceName=source=>typeof source!=='string' || !source?'':source==='api_server'?'This app':SOURCES[source] || source[0].toUpperCase()+source.slice(1);
 const midnight=time=>new Date(time).setHours(0,0,0,0);
 const daysAgo=(seconds,now)=>Math.round((midnight(now)-midnight(seconds*1000))/86400000);
-function age(seconds,now) {
+export function age(seconds,now=Date.now()) {
   if(!Number.isFinite(seconds))return '';
   const minutes=Math.max(0,Math.floor((now/1000-seconds)/60)),days=daysAgo(seconds,now),date=new Date(seconds*1000);
   if(minutes<1)return 'Just now';
@@ -87,7 +89,7 @@ export function sessionGroup(session,now=Date.now()) {
 // The second line of a session: what it is doing or how it ended, then when and where.
 export function sessionLine(session,now=Date.now()) {
   const status=session.run_status,facts=session.attention || {},source=session.source;
-  const from=!source || source==='api_server'?'':SOURCES[source] || source[0].toUpperCase()+source.slice(1);
+  const from=source==='api_server'?'':sourceName(source);
   if(WAITING.has(status))return {state:'waiting',lead:'Waiting for you',rest:[from].filter(Boolean)};
   if(Object.hasOwn(BUSY,status)){
     // The public summary is "tool: detail". The detail is what helps in a list.
@@ -97,6 +99,34 @@ export function sessionLine(session,now=Date.now()) {
   }
   const lead=status==='failed'?'Failed':status==='unknown' && session.run?.id?'Status unavailable':facts.unread===true?'New answer':'';
   return {state:lead==='New answer'?'unread':lead?'problem':'idle',lead,rest:[age(session.updated_at,now),from].filter(Boolean)};
+}
+
+// The first words of a result, for one line in a list. Hermes puts a header and a last
+// line around a delivered result; they say nothing about it.
+export function resultPreview(body) {
+  if(typeof body!=='string')return '';
+  let text=body.slice(0,4000).trim();
+  const header=/^Cronjob Response: [^\n]*\n\(job_id: [^\n]*\)\n-+\s*/.exec(text);
+  if(header)text=text.slice(header[0].length).replace(/\s*To stop or manage this job, send me a new message [^\n]*$/,'');
+  text=text.replace(/^\s*```.*$/gm,' ').replace(/^[ \t]*\|?[ \t]*:?-{3,}[-:| \t]*$/gm,' ').replace(/^[ \t]*\|.*\|[ \t]*$/gm,row=>row.replaceAll('|',' '))
+    .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g,'$1').replace(/^[ \t]*(?:#{1,6}|[-*+]|\d{1,3}[.)]|>)[ \t]+/gm,'').replace(/\*\*(\S(?:[^*\n]*\S)?)\*\*/g,'$1').replaceAll('`','').replace(/\s+/g,' ').trim();
+  return text.length>200?`${text.slice(0,199)}…`:text;
+}
+// Hermes saves the times of a job as text with microseconds; other times are in seconds.
+export function seconds(value) {
+  const time=typeof value==='string' && value?Date.parse(value.replace(/(\.\d{3})\d+/,'$1'))/1000:value;
+  return Number.isFinite(time)?time:null;
+}
+export function nextRun(value,now=Date.now()) {
+  const time=seconds(value);if(time===null)return '';
+  const left=time-now/1000;if(left<=0)return 'Due now';
+  const minutes=Math.max(1,Math.round(left/60)),hours=Math.round(minutes/60),days=Math.round(hours/24);
+  return `Next in ${minutes<60?`${minutes} min`:hours<24?`${hours} h`:`${days} day${days===1?'':'s'}`}`;
+}
+// The second line of a job. Other outcomes, such as a stopped run, are not problems.
+export function jobLine(job,now=Date.now()) {
+  const problem=['error','failed'].includes(job.last_status)?'Last run failed':job.last_status==='delivery_failed'?'Last result was not sent':'';
+  return {problem,rest:[scheduleWords(job.schedule),job.enabled===false?'Paused':nextRun(job.next_run_at ?? job.next_run,now)].filter(Boolean)};
 }
 
 // Time left for a decision. A far date is a date, not a countdown.

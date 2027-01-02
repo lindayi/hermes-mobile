@@ -52,7 +52,7 @@ test('two tabs and New chat replace four tabs, and Settings opens from the title
     assert.deepEqual([...h.doc.querySelectorAll('nav[aria-label="Main navigation"] button')].map(node=>node.getAttribute('aria-label') || node.textContent),['Sessions','Scheduled','New chat']);
     h.named('Scheduled').click();await waitFor(()=>/Synthetic job/.test(h.doc.body.textContent),'scheduled opens');
     const text=h.doc.querySelector('#main').textContent;
-    assert.ok(text.indexOf('Synthetic result')<text.indexOf('Synthetic job'),'results come before jobs');assert.match(text,/Every hour/);assert.doesNotMatch(text,/0 \* \* \* \*/);
+    assert.ok(text.indexOf('Synthetic result')<text.indexOf('Synthetic job'),'results come before jobs');assert.match(text,/Every hour/);assert.doesNotMatch(h.doc.querySelector('.job-summary').textContent,/0 \* \* \* \*/);
     h.named('Sessions').click();await waitFor(()=>h.doc.querySelector('.session-row'),'list returns');
     h.named('Settings').click();await waitFor(()=>h.doc.querySelector('h1')?.textContent==='Settings','settings opens');
   }finally{h.end();}

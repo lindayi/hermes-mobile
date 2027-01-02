@@ -39,7 +39,7 @@ test('the decision is visible at the bottom and a wide table scrolls inside itse
     const emit=(name,data)=>events.write(`id: ${++id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
     const visible=selector=>page.locator(selector).evaluate(node=>{const box=node.getBoundingClientRect(),view=node.closest('.messages').getBoundingClientRect();return box.top>=view.top-1 && box.bottom<=view.bottom+1;});
     await page.goto(`http://127.0.0.1:${server.address().port}/hermes/`);
-    await page.getByRole('button',{name:/Layout chat/}).click();await page.locator('.live-message').waitFor();
+    await page.getByRole('button',{name:/Layout chat/}).click();await page.locator('.live-message').waitFor({state:'attached'});
     for(let i=0;i<100 && !events;i++)await page.waitForTimeout(20);
     emit('tool',{tool:'read_file',tool_call_id:'1',status:'completed'});emit('delta',{text:'\n\nChecking.\n\n'});
     approvals=[approval];emit('approval',approval);

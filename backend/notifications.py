@@ -386,8 +386,8 @@ class NotificationService:
                                    (user_id, device_id, endpoint)).rowcount)
 
     @contextmanager
-    def _db(self):
-        db = sqlite3.connect(self.db_path, timeout=30)
+    def _db(self, wait=30):
+        db = sqlite3.connect(self.db_path, timeout=wait)
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
         try:
@@ -696,6 +696,18 @@ class NotificationService:
                 AND {_attention_visible_sql(db)}''',
                 (user_id,)).fetchone()[0]
 
+    def unread_count(self, user_id, wait=30):
+        """New results only. Approvals are not results, and to look them up is slow."""
+        with self._db(wait) as db:
+            self._set_attention_approvals(db, ())
+            return self._new_results(db, user_id)
+
+    @staticmethod
+    def _new_results(db, user_id):
+        db.execute('DELETE FROM attention_approval_inbox')
+        return db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=0
+            AND {_attention_visible_sql(db)}''', (user_id,)).fetchone()[0]
+
     def inbox_page(self, user_id, limit=100, offset=0):
         visible_approvals = self._inbox_approval_ids(user_id)
         with self._db() as db:
@@ -713,7 +725,8 @@ class NotificationService:
                     item.update(dict(metadata))
             read_count = db.execute(f'''SELECT count(*) FROM inbox WHERE user_id=? AND read=1
                 AND {visible}''', (user_id,)).fetchone()[0]
-            return {'items': items, 'read_count': read_count}
+            # Last, because it empties the list of approvals. The same read gives the rows.
+            return {'items': items, 'read_count': read_count, 'unread_count': self._new_results(db, user_id)}
 
     def list_inbox(self, user_id, limit=100, offset=0):
         visible_approvals = self._inbox_approval_ids(user_id)

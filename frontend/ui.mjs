@@ -13,7 +13,7 @@ import {MAX_PAGES,trackSaved} from './outside-messages.mjs';
 import {createMessageQueue} from './message-queue.mjs';
 import {observeOlder} from './older-messages.mjs';
 import {createChatMemory,readingMarks,restoreMarks,sameNode,watchOpened} from './chat-memory.mjs';
-import {approvalWords,commandLines,modelName,scheduleWords,sessionGroup,sessionLine,stepWords,timeLeft} from './plain-words.mjs';
+import {approvalWords,commandLines,modelName,age,jobLine,resultPreview,scheduleWords,seconds as jobTime,sessionGroup,sessionLine,sourceName,stepWords,timeLeft} from './plain-words.mjs';
 import {MAX_ATTACHMENTS,TOO_MANY,chosenFiles,createFileOpener,fileChip,heicPhoto,isHeic,isPhoto,linksTrap,uploadAll,usableFiles} from './attached-files.mjs';
 import {BASE} from './api.mjs';
 
@@ -187,6 +187,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const prefix=label ? `${label} ` : '';
     return h('time',{class:'message-time',datetime:formatted.datetime,title:prefix+formatted.title,'aria-label':prefix+formatted.title},prefix+formatted.text);
   };
+  // Below an answer: today only the time, before that also the day. The full date is in its title.
+  const answerFoot=(value,copy)=>{
+    const time=messageTime(value);
+    if(time){
+      const at=new Date(time.getAttribute('datetime')),now=new Date();
+      time.textContent=at.toLocaleString(undefined,{...(at.toDateString()===now.toDateString()?{}:{month:'short',day:'numeric'}),...(at.getFullYear()===now.getFullYear()?{}:{year:'numeric'}),hour:'numeric',minute:'2-digit'});
+    }
+    return h('div',{class:'message-foot'},copy,time);
+  };
   const button = (text, action, cls = 'secondary', attrs = {}) => h('button', {type:'button',class:cls,onclick:action,...attrs}, text);
   const field = (label,name,type = 'text',value = '') => h('label', {class:'field'},h('span',{},label),h('input',{name,type,value,required:true,autocomplete:type === 'password' ? 'off' : 'name'}));
   const brand = () => h('div',{class:'brand'},h('img',{src:'/hermes/icons/hermes.svg',alt:'',width:36,height:36}),h('span',{},'Hermes'));
@@ -231,10 +240,10 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     h('button',{type:'submit',class:'primary'},recovery ? 'Create replacement passkey' : 'Create a passkey'),button('Back to sign in',() => showAuth(),'quiet'));
   }
   // Text-only status symbols and one stroke family keep mechanical controls neutral.
-  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',file:'M6 3h8l5 5v13H6z M14 3v5h5',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',plus:'M12 5v14 M5 12h14',chevron:'M6 9l6 6 6-6',newchat:'M4 4h10 M20 10v6H9l-5 4V4 M19 2v8 M15 6h8',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 6h16 M4 12h16 M4 18h16 M9 3v6 M15 9v6 M9 15v6',back:'M14 5l-7 7 7 7 M7 12h13',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',check:'M5 12.5l4.5 4.5L19 7.5',skip:'M6 12h12',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
+  const paths = {info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8v.01 M12 11.5V16',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21c1-4 4-6 8-6s7 2 8 6',close:'M6 6l12 12 M18 6L6 18',file:'M6 3h8l5 5v13H6z M14 3v5h5',down:'M12 4v16 M6 14l6 6 6-6',up:'M12 20V4 M6 10l6-6 6 6',trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',progress:'M12 3a9 9 0 1 1-9 9',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',plus:'M12 5v14 M5 12h14',chevron:'M6 9l6 6 6-6',newchat:'M12 5H6.5A1.5 1.5 0 0 0 5 6.5v11A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5V12 M10 14l.6-2.8L18 3.8l2.2 2.2-7.4 7.4z',chats:'M4 4h16v12H9l-5 4Z',inbox:'M4 4h16v16H4Z M4 13h5l2 3h2l2-3h5',jobs:'M4 6h16v14H4Z M8 3v6 M16 3v6 M4 11h16',settings:'M4 7h16 M7 12h10 M10 17h4',back:'M15 5l-7 7 7 7',more:'M5.5 12h.01 M12 12h.01 M18.5 12h.01',edit:'M4 20l1-6L16 3l5 5L10 19Z M13 6l5 5',copy:'M8 8h12v12H8Z M16 8V4H4v12h4',send:'M12 20V4 M5 11l7-7 7 7',stop:'M6 6h12v12H6Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',disclosure:'M9 5l7 7-7 7',check:'M5 12.5l4.5 4.5L19 7.5',skip:'M6 12h12',image:'M3 5h18v14H3Z M3 15l5-5 4 4 3-3 6 6 M15 9h.01'};
   const icon=name=>{
     const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
-    for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
+    for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',class:'ui-icon',viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':name==='more'?3:1.7,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);
     const path=doc.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[name]);svg.append(path);return svg;
   };
   const statusSymbol=state=>{if(state==='running'){const ring=icon('progress');ring.classList.add('progress-ring');return ring;}return icon('clock');};
@@ -299,7 +308,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function shell() {
     content = h('main',{id:'main',class:'content',tabindex:'-1'});
     nav = h('nav',{'aria-label':'Main navigation',class:'bottom-nav'},
-      ...Object.entries({chats:'Sessions',scheduled:'Scheduled'}).map(([view,label])=>button(label,()=>navigate(view),'nav-item',{'data-view':view})),
+      ...Object.entries({chats:'Sessions',scheduled:'Scheduled'}).map(([view,label])=>button(label,()=>navigate(view),'nav-item',{'data-view':view,'aria-label':label})),
       button([icon('newchat'),h('span',{},'New chat')],e=>action(e.currentTarget,async()=>{
         // A button left over from another account or an older screen does nothing.
         const version=routeVersion,owner=state.user?.id,bar=nav;
@@ -313,6 +322,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     wide=Boolean(wideScreen?.matches);side=null;page=content;placed=false;
     if(wide){placeSides();page=side;content.replaceChildren(noChat());}
   }
+  // New results on the Scheduled tab. A reply without the number changes nothing.
+  function countResults(value) {
+    if(!Number.isSafeInteger(value) || value<0)return;
+    const tab=nav?.querySelector('[data-view=scheduled]');if(!tab)return;
+    tab.querySelector('.nav-count')?.remove();
+    if(value)tab.append(h('span',{class:'nav-count','aria-hidden':'true'},value>99?'99+':String(value)));
+    tab.setAttribute('aria-label',value?`Scheduled, ${value} new result${value===1?'':'s'}`:'Scheduled');
+  }
+  // The title row of a page. It stays in place while the page scrolls.
+  const pageHead=(title,tools=[],before=null)=>h('div',{class:'page-top'},h('div',{class:'page-heading'},before,h('div',{},h('h1',{},title)),tools.length?h('div',{class:'page-tools'},...tools):null));
   const markTab=view=>{for(const item of nav.querySelectorAll('[data-view]'))item.setAttribute('aria-current',item.dataset.view===view?'page':'false');};
   // A chat has one history entry, so Back and the iPhone back swipe return to the
   // list. The Back button keeps that entry for the next chat: undoing it here would
@@ -333,6 +352,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     }else if(!quiet && !chatOpen()){routeVersion++;content.replaceChildren(noChat());}
     leavePage();placed=true;if(!wide){side=null;page=content;}
     if(state.user?.status !== 'ready') view='settings';
+    if(view!=='settings')openSettings.clear();
     state.view = view;
     const version = ++pageVersion;
     if(!quiet)inform(state.user?.status !== 'ready' ? `Your profile is ${state.user.status}. Agent access is unavailable until setup is complete.` : '');
@@ -364,21 +384,26 @@ export async function mountApp(doc, api, win = doc.defaultView) {
   function oneTimeSecret(title,values) {
     page.replaceChildren(h('section',{class:'card stack'},h('h1',{},title),h('p',{class:'muted'},'Shown only once. Save this privately before leaving this screen. Do not post it publicly.'),h('pre',{class:'secret',tabindex:0},values.join('\n')),button('Done',()=>navigate('settings'),'primary')));
   }
+  // A row of Settings that opens in place. It stays open when a change draws the page again.
+  const openSettings=new Set();
+  const settingRow=(name,title,note,value,body,cls='')=>h('details',{class:`setting ${cls}`.trim(),'data-section':name,open:openSettings.has(name),ontoggle:event=>{
+    if(event.currentTarget.isConnected)openSettings[event.currentTarget.open?'add':'delete'](name);
+  }},h('summary',{},h('span',{class:'setting-words'},h('span',{class:'setting-name'},title),note),h('span',{class:'setting-value'},value),disclosure()),body);
   async function settings(version) {
     const theme=h('select',{name:'theme','aria-label':'Appearance'},...['system','light','dark'].map(value=>h('option',{value},value[0].toUpperCase()+value.slice(1))));
     let savedTheme='system';try{savedTheme=win.localStorage.getItem('hermes:theme') || 'system';}catch{}
     theme.value=savedTheme;
     theme.addEventListener('change',()=>{doc.documentElement.dataset.theme=theme.value;try{win.localStorage.setItem('hermes:theme',theme.value);}catch{}});
-    const sections=h('div',{class:'settings-grid'},h('section',{class:'card'},h('h2',{},'Account'),h('p',{class:'muted'},`Account: ${state.user.role || 'member'} · ${state.user.status}`),h('label',{class:'field'},h('span',{},'Appearance'),theme)));
+    const rows={};
     const endpoints=state.user.role==='owner' ? ['/devices','/passkeys','/invites','/members'] : ['/devices','/passkeys'];
     const results=await Promise.allSettled(endpoints.map(path=>api.request(path)));
     if(version!==pageVersion)return;
     if(results.some(result=>result.status==='rejected' && result.reason.status===401)){expiredSession();return;}
     for(let i=0;i<endpoints.length;i++) {
       const name=endpoints[i].slice(1),result=results[i];
-      const section=h('section',{class:'card','data-section':name},h('h2',{},({devices:'Trusted devices',passkeys:'Passkeys',invites:'Invitations',members:'Family accounts'})[name]));
-      if(result.status==='rejected')section.append(h('p',{class:'inline-error'},errorMessage(result.reason)));
-      else for(const item of result.value.items || []) {
+      const items=result.status==='fulfilled'?result.value.items || []:[],named=item=>`${item.label || item.display_name || item.id}${item.current?' (this device)':''}`;
+      const section=h('div',{class:'setting-body'});
+      for(const item of items) {
         const row=h('div',{class:'setting-row'},h('div',{},h('strong',{},item.label || item.display_name || item.id),h('p',{class:'caption'},item.current ? 'This device' : item.status || date(item.created_at))));
         const label=({devices:'Revoke device',passkeys:'Remove passkey',invites:'Revoke invitation',members:'Disable access'})[name];
         if(name!=='members' || item.role!=='owner')row.append(button(label,e=>action(e.currentTarget,async()=>{
@@ -399,10 +424,18 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       if(name==='devices')section.append(button('Revoke all devices',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Revoke all devices?','Every web session, including this one, will be signed out.',{destructive:true}))return;await ceremony('verify');await api.request('/devices',{method:'DELETE'});await signOut(false);}),'secondary'));
       if(name==='passkeys')section.append(button('Add a passkey',passkeyForm,'secondary'));
       if(name==='invites')section.append(h('p',{class:'caption'},'Invite someone into a separate Hermes profile. Profiles are not filesystem sandboxes.'),button('Create invitation',inviteForm,'secondary'));
-      sections.append(section);
+      const title=({devices:'Devices',passkeys:'Passkeys',invites:'Invite someone',members:'Members'})[name];
+      rows[name]=settingRow(name,title,result.status==='rejected'?h('small',{class:'inline-error'},errorMessage(result.reason))
+        :name==='invites'?items.length?h('small',{},`${items.length} invitation${items.length===1?'':'s'}`):null:items.length?h('small',{},items.map(named).join(', ')):null,name!=='invites' && result.status==='fulfilled'?String(items.length):'',section);
     }
-    sections.append(notificationSettings(version),h('section',{class:'card stack'},h('h2',{},'Recovery & privacy'),h('p',{class:'caption'},'Keep a second passkey and offline recovery codes. Drafts stay in this browser tab; sessions are never cached for offline reading.'),button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary'),button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`)||name.startsWith(`hermes:${state.user.id}:queue:`))win.sessionStorage.removeItem(name);}catch{}if(apart() && chatOpen())void openSession(state.session);inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary')));
-    page.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Settings'))),sections);
+    rows.recovery=settingRow('recovery','Recovery codes',null,'',h('div',{class:'setting-body'},h('p',{class:'caption'},'Keep a second passkey and offline recovery codes.'),
+      button('Generate recovery codes',e=>action(e.currentTarget,async()=>{if(!await confirmChange('Replace recovery codes?','Any previous unused codes will stop working. Save the new codes offline.'))return;await ceremony('verify');const result=await api.request('/auth/recovery/codes',{method:'POST',body:{}});oneTimeSecret('Your recovery codes',result.codes);}),'secondary')));
+    const group=(title,...lines)=>h('section',{class:'session-group'},h('div',{class:'group-head'},h('h2',{},title)),h('div',{class:'session-rows'},...lines));
+    const ready=state.user.status==='ready',mine=()=>!destroyed && version===pageVersion;
+    page.replaceChildren(pageHead('Settings',[],ready?button(icon('back'),()=>{if(mine())void navigate('chats');},'quiet icon-button page-back',{'aria-label':'Back to Sessions',title:'Back to Sessions'}):null),
+      h('div',{class:'settings-groups'},group('App',h('label',{class:'setting setting-line'},h('span',{class:'setting-name'},'Appearance'),theme),notificationSettings(version)),
+        group('Security',rows.devices,rows.passkeys,rows.recovery),rows.members?group('People',rows.members,rows.invites):null,
+        h('div',{class:'settings-end'},button('Clear local drafts',()=>{drafts.clear();draftOf.clear();attempts.clear();clearSends();try{for(const name of Object.keys(win.sessionStorage))if(name.startsWith(`hermes:${state.user.id}:draft:`)||name.startsWith(`hermes:${state.user.id}:attempt:`)||name.startsWith(`hermes:${state.user.id}:queue:`))win.sessionStorage.removeItem(name);}catch{}if(apart() && chatOpen())void openSession(state.session);inform('Local drafts cleared. Server sessions are unchanged.');},'quiet'),h('p',{class:'caption'},'Drafts stay in this browser tab. Sessions are never kept for offline reading.'),button('Sign out',e=>action(e.currentTarget,()=>signOut()),'secondary'))));
   }
   // A push registration belongs to one sign-in. This record lives for one page
   // start: Settings may claim delivery only for an endpoint the server accepted.
@@ -447,7 +480,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const saveButton=button('Save',()=>void change('preferences'),'primary',{'aria-label':'Save notification preferences',disabled:true});
     const preferences=h('div',{class:'push-preferences stack',hidden:true},h('h3',{},'Notification preferences'),h('p',{class:'caption'},'These settings affect push on this device only. Inbox and WhatsApp are unchanged when a category is turned off.'),h('p',{class:'caption'},'Informative previews may expose sensitive content on your lock screen. Hide notification details replaces both title and preview with generic text.'),controls,saveButton);
     const testButton=button('Send test notification',()=>void testNotification(),'quiet',{disabled:true});
-    const section=h('section',{class:'card stack notification-settings'},h('h2',{},'Notifications'),h('p',{class:'caption'},'On iPhone or iPad, open Share → Add to Home Screen, then launch Hermes from its icon. Notifications are best effort; your inbox keeps the result.'),masterPanel,preferences,status,retry,h('p',{class:'caption'},'Changes apply to notifications not yet sent. Already sent or displayed previews cannot be recalled.'),testButton);
+    const summaryNote=h('small',{}),summaryValue=h('span',{});
+    const section=settingRow('notifications','Notifications',summaryNote,summaryValue,h('div',{class:'setting-body stack'},h('p',{class:'caption'},'On iPhone or iPad, open Share → Add to Home Screen, then launch Hermes from its icon. Notifications are best effort; your inbox keeps the result.'),masterPanel,preferences,status,retry,h('p',{class:'caption'},'Changes apply to notifications not yet sent. Already sent or displayed previews cannot be recalled.'),testButton),'notification-settings');
     const registered=()=>Boolean(subscription) && record.endpoint===pushEndpoint(subscription);
     const effective=()=>known && saved?.enabled===true && supported && win.Notification.permission==='granted' && registered();
     const dirty=()=>Boolean(saved && draft && (draft.hide_details!==saved.hide_details || Object.keys(categories).some(name=>draft.categories[name]!==saved.categories[name])));
@@ -474,6 +508,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       master.disabled=busy || !known || !supported;
       master.textContent=!known?(saved?'Status unconfirmed':'Checking notifications…'):on?'Disable notifications':'Enable notifications';
       deviceStatus.textContent=!supported?'Push notifications are unavailable in this browser. Your inbox still works.':`Browser permission: ${win.Notification.permission}. ${!known?(saved?'Device status is unconfirmed.':'Checking device status…'):on?'Notifications are enabled.':!saved.enabled?'Notifications are disabled.':!subscription?'This browser is not subscribed.':win.Notification.permission!=='granted'?'Allow notifications in browser or device settings.':'This browser is not registered with Hermes. Enable notifications to try again.'}`;
+      const SHORT={approval:'approvals',completion:'answers',scheduled:'scheduled results',attention:'failures',operational:'server alerts'},chosen=on?Object.keys(SHORT).filter(name=>saved.categories[name]).map(name=>SHORT[name]).join(', '):'';
+      summaryValue.textContent=!supported?'Not available':!known?'':on?'On':'Off';summaryNote.textContent=chosen && chosen[0].toUpperCase()+chosen.slice(1);
       preferences.hidden=!on;saveButton.disabled=busy || !on || !dirty();testButton.disabled=busy || !on;
       if(!saved)return;
       if(!controls.childElementCount)for(const [name,label] of [...Object.entries(categories),['hide_details','Hide notification details']]) {
@@ -616,33 +652,44 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       try{await jobs(version,plans);}
       catch(error){
         if(version!==pageVersion)return;if(error.status===401){expiredSession();return;}
-        plans.replaceChildren(h('h2',{},'Jobs'),h('p',{class:'inline-error',role:'status'},'Jobs unavailable: ',errorMessage(error)),button('Try again',()=>void load(),'secondary'));
+        plans.replaceChildren(h('div',{class:'group-head'},h('h2',{},'Jobs')),h('p',{class:'inline-error',role:'status'},'Jobs unavailable: ',errorMessage(error)),button('Try again',()=>void load(),'secondary'));
       }
     };
-    page.replaceChildren(h('div',{class:'page-heading'},h('div',{},h('h1',{},'Scheduled'))),results,plans);
+    const owner=state.user?.id,mine=()=>!destroyed && version===pageVersion && owner===state.user?.id;
+    page.replaceChildren(pageHead('Scheduled',[button(icon('refresh'),()=>{if(mine())void navigate('inbox');},'quiet icon-button',{'aria-label':'Refresh',title:'Refresh'}),
+      button(icon('plus'),()=>{if(mine())jobForm(null,jobChange);},'quiet icon-button',{'aria-label':'New job',title:'New job'})]),results,plans);
     results.append(h('p',{class:'loading',role:'status'},'Loading…'));
     await Promise.all([inbox(version,results),load()]);
     if(toJobs && version===pageVersion)plans.scrollIntoView?.({block:'start'});
   }
+  async function jobChange(job,method,body) {
+    if(!await confirmChange(method==='DELETE' ? 'Delete this job?' : 'Review job change',{name:job?.name || job?.id || 'New job',...(body || {}),...(method==='DELETE' ? {effect:'Stops future scheduling; existing results are kept.'} : {})},{destructive:method==='DELETE'}))return;
+    await ceremony('verify');
+    await api.request(`/jobs${job?.id ? '/'+encodeURIComponent(job.id) : ''}`,{method,body:{...body,confirm:true}});
+    await navigate('jobs');inform('Job change saved.');
+  }
+  // Titles and facts of one line in a block, for a result or a job.
+  const lineProblem=text=>text?h('span',{class:'row-problem'},text):null;
   async function jobs(version,host) {
     const result=await api.request('/jobs');if(version!==pageVersion)return;
-    async function mutate(job,method,body) {
-      if(!await confirmChange(method==='DELETE' ? 'Delete this job?' : 'Review job change',{name:job?.name || job?.id || 'New job',...(body || {}),...(method==='DELETE' ? {effect:'Stops future scheduling; existing results are kept.'} : {})},{destructive:method==='DELETE'}))return;
-      await ceremony('verify');
-      await api.request(`/jobs${job?.id ? '/'+encodeURIComponent(job.id) : ''}`,{method,body:{...body,confirm:true}});
-      await navigate('jobs');inform('Job change saved.');
-    }
-    const list=h('div',{class:'job-list'},...(result.items || []).map(job=>{
-      const foldKey=key(`job-open:${job.id}`);
-      return h('details',{class:'card job-card',open:storage.get(foldKey)==='true',ontoggle:event=>{
+    const list=h('div',{class:'job-list session-rows'},...(result.items || []).map(job=>{
+      const foldKey=key(`job-open:${job.id}`),{problem,rest}=jobLine(job),last=jobTime(job.last_run_at),words=scheduleWords(job.schedule);
+      const native=typeof job.schedule==='string'?job.schedule:job.schedule?.expr;
+      // What the closed line does not say: how the last run went, the time zone and the exact schedule.
+      const more=[problem?last===null?'':`Last run ${date(last)}`:job.last_status==='ok' || job.last_status==='success'?`Last run worked${last===null?'':`, ${date(last)}`}`:last===null?'':`Last run ${date(last)}`,
+        job.timezone?`Time zone ${job.timezone}`:''].filter(Boolean);
+      return h('details',{class:'job-card','data-paused':job.enabled===false,open:storage.get(foldKey)==='true',ontoggle:event=>{
         if(version===pageVersion && event.currentTarget.isConnected)storage.set(foldKey,event.currentTarget.open?'true':null);
       }},
-      h('summary',{class:'job-summary'},disclosure(),h('span',{class:'job-summary-text'},h('strong',{},job.name || job.title || job.id),h('span',{class:'caption'},job.enabled===false?'Paused · ':'',scheduleWords(job.schedule),job.enabled!==false && (job.next_run_at || job.next_run)?` · Next ${date(job.next_run_at || job.next_run)}`:''))),
-      h('div',{class:'job-body'},h('p',{class:'caption'},'Timezone: ',job.timezone || 'Server-defined',' · Next: ',date(job.next_run_at || job.next_run)),h('p',{class:'muted'},job.prompt || 'Script-based job; script editing is not available here.'),job.last_status ? h('p',{class:'caption'},'Last outcome: ',job.last_status) : null,h('div',{class:'actions'},
-        button(job.enabled===false ? 'Resume' : 'Pause',e=>action(e.currentTarget,()=>mutate(job,'PATCH',{enabled:job.enabled===false})),'secondary'),
-        button('Edit',()=>jobForm(job,mutate),'quiet'),button('Delete',e=>action(e.currentTarget,()=>mutate(job,'DELETE')),'quiet'))));
+      h('summary',{class:'job-summary row-summary'},h('span',{class:'row-text'},h('strong',{},job.name || job.title || job.id),
+        h('span',{class:'job-facts row-facts'},lineProblem(problem),...rest.flatMap((text,i)=>[i || problem?' · ':null,text])))),
+      h('div',{class:'job-body row-body'},h('p',{},job.prompt || 'Script-based job; script editing is not available here.'),
+        more.length || native && native!==words?h('p',{class:'caption'},more.join(' · '),native && native!==words?[more.length?' · ':null,'Cron ',h('code',{},native)]:null):null,
+        h('div',{class:'actions'},
+          button(job.enabled===false ? 'Resume' : 'Pause',e=>action(e.currentTarget,()=>jobChange(job,'PATCH',{enabled:job.enabled===false})),'secondary'),
+          button('Edit',()=>jobForm(job,jobChange),'secondary'),button('Delete',e=>action(e.currentTarget,()=>jobChange(job,'DELETE')),'secondary'))));
     }));
-    host.replaceChildren(h('div',{class:'section-heading'},h('h2',{},'Jobs'),button('New job',()=>jobForm(null,mutate),'primary')),result.items?.length ? list : empty('No scheduled jobs',''));
+    host.replaceChildren(h('section',{class:'session-group'},h('div',{class:'group-head'},h('h2',{},'Jobs')),result.items?.length ? list : h('p',{class:'group-empty muted'},'No scheduled jobs')));
   }
   function jobForm(job,mutate) {
     const form=h('form',{class:'card stack',onsubmit:e=>{e.preventDefault();action(form.querySelector('[type=submit]'),async()=>{
@@ -666,14 +713,20 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const [deliveries,approvals]=await Promise.allSettled([api.request('/inbox'),api.request('/approvals')]);
     if(!current())return;
     if([deliveries,approvals].some(result=>result.status==='rejected' && result.reason.status===401)){expiredSession();return;}
-    const section=h('div',{class:'inbox-list'}),rows=[];
+    // Requests first, then new results, then read ones. Each block hides when it is empty.
+    const fresh=h('div',{class:'session-rows'}),old=h('div',{class:'session-rows'}),rows=[];
+    const section=h('div',{class:'inbox-list'});
+    let unread=deliveries.status==='fulfilled'?deliveries.value.unread_count ?? (deliveries.value.items || []).filter(item=>!item.read && !item.approval_id).length:null;
     let hasRead=deliveries.status==='fulfilled' && (deliveries.value.read_count ?? (deliveries.value.items || []).filter(item=>item.read).length)>0,bulkBusy=false;
     const bulkStatus=h('div',{class:'inbox-read-status',role:'status','aria-live':'polite'});
-    const clear=button('Clear read',e=>inboxAction(e.currentTarget,async()=>{
+    const clear=button('Clear',e=>inboxAction(e.currentTarget,async()=>{
       if(!await confirmChange('Clear read notifications?','Hide all read notifications, including older pages? Unread notifications, pending approvals and session history are kept. Already sent or in-flight pushes cannot be recalled.'))return;
       await mutate('/inbox/clear-read');
-    }),'secondary',{disabled:!hasRead});
-    const bulk=button('Mark all read',markAll,'secondary',{disabled:deliveries.status!=='fulfilled'});
+    }),'quiet group-action',{'aria-label':'Clear read',disabled:!hasRead});
+    const bulk=button('Mark all read',markAll,'quiet group-action',{disabled:deliveries.status!=='fulfilled'});
+    const newBlock=h('section',{class:'session-group'},h('div',{class:'group-head'},h('h2',{},'New'),bulk),fresh),oldBlock=h('section',{class:'session-group'},h('div',{class:'group-head'},h('h2',{},'Read'),clear),old);
+    // A block also shows for results on older pages or ones just read, so its action stays within reach.
+    const settle=()=>{newBlock.hidden=!fresh.childElementCount && !unread;oldBlock.hidden=!old.childElementCount && !hasRead;fresh.hidden=!fresh.childElementCount;old.hidden=!old.childElementCount;countResults(unread);};
     async function markAll() {
       if(!current() || bulkBusy)return;
       bulkBusy=true;bulk.disabled=true;bulkStatus.textContent='Marking all notifications read…';
@@ -681,7 +734,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const result=await api.request('/inbox/read-all',{method:'POST',body:{}});
         if(!current())return;
         for(const row of rows)row.confirmRead();
-        hasRead=hasRead || result.updated>0;clear.disabled=!hasRead;
+        hasRead=hasRead || result.updated>0;clear.disabled=!hasRead;unread=0;
+        // Only the new ones move, each to its place by age, so an open result and its focus stay.
+        const held=doc.activeElement;let next=null;
+        for(const {card} of [...rows].reverse()){if(fresh.contains(card))old.insertBefore(card,next);next=card;}
+        settle();
+        if(held!==doc.activeElement && old.contains(held))held.focus({preventScroll:true});
         bulkStatus.textContent='All notifications marked read. Approvals still require your decision.';
       } catch(error) {
         if(!current())return;
@@ -704,14 +762,16 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(deliveries.status==='fulfilled') {
       for(const delivery of deliveries.value.items || []) {
         const item={...delivery};let reading=false;
-        const readState=h('span',{class:'eyebrow inbox-read-state'},item.read?'Read':'New');
+        const readState=h('span',{class:'inbox-read-state sr-only'},item.read?'Read':'New'),preview=resultPreview(item.body);
         const feedback=h('div',{class:'inbox-read-status',role:'status','aria-live':'polite'});
         const dismiss=button('×',e=>{if(item.read)return inboxAction(e.currentTarget,()=>mutate(`/inbox/${encodeURIComponent(item.id)}/dismiss`));},'quiet icon-button inbox-dismiss',{'aria-label':'Dismiss',title:'Dismiss',hidden:!item.read});
-        const summary=h('summary',{class:'inbox-summary'},disclosure(),h('span',{class:'inbox-summary-text'},h('strong',{},item.title || 'Notification'),h('span',{class:'inbox-summary-meta'},readState,h('time',{class:'caption'},date(item.created_at)))));
+        const summary=h('summary',{class:'inbox-summary row-summary'},h('span',{class:'row-text'},h('strong',{},item.title || 'Notification'),preview?h('span',{class:'row-preview'},preview):null,
+          h('span',{class:'row-facts'},readState,' ',item.created_at?h('time',{title:date(item.created_at)},age(item.created_at)):null)));
         const actions=h('div',{class:'actions'},item.approval_id ? pendingApproval(item) ? button('Review approval',()=>{if(!current())return;const card=approvalCard(item);if(card)card.querySelector('details').open=true;card?.scrollIntoView?.({block:'center'});card?.querySelector('summary')?.focus();},'secondary') : h('p',{class:'caption'},approvals.status==='fulfilled'?'This approval is no longer pending.':'Approval status unavailable. Refresh to recheck.') : item.session_id ? button('Open session',()=>{if(current())void action(null,()=>openSession({id:item.session_id}));},'secondary') : null);
-        const details=h('details',{class:'inbox-disclosure'},summary,h('div',{class:'inbox-body'},renderMarkdown(doc,item.body),feedback,actions));
-        const card=h('article',{class:`card inbox-item ${item.read?'read':'unread'}`,'data-inbox-id':item.id},details,dismiss);
+        const details=h('details',{class:'inbox-disclosure'},summary,h('div',{class:'inbox-body row-body'},renderMarkdown(doc,item.body),feedback,actions));
+        const card=h('article',{class:`inbox-item ${item.read?'read':'unread'}`,'data-inbox-id':item.id},details,dismiss);
         const confirmRead=()=>{
+          if(!item.read && !item.approval_id && unread)unread--;
           item.read=true;hasRead=true;clear.disabled=false;
           card.classList.remove('unread');card.classList.add('read');readState.textContent='Read';dismiss.hidden=false;feedback.replaceChildren();
         };
@@ -720,7 +780,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
           reading=true;feedback.textContent='Marking read…';
           try {
             await api.request(`/inbox/${encodeURIComponent(item.id)}/read`,{method:'POST',body:{}});
-            if(current())confirmRead();
+            if(current()){confirmRead();settle();}
           } catch(error) {
             // A concurrent successful bulk read dominates a late per-item failure.
             if(!current() || item.read)return;
@@ -731,11 +791,12 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         // Native summary activation (including keyboard) is the sole read intent.
         // Fetch, scroll, programmatic toggle, links and sibling actions are not.
         summary.addEventListener('click',event=>{if(!event.defaultPrevented && !details.open)void read();});
-        rows.push({confirmRead});section.append(card);
+        rows.push({card,confirmRead});(item.read?old:fresh).append(card);
       }
-      if(!deliveries.value.items?.length)section.append(empty('No updates',''));
+      section.append(newBlock,oldBlock);settle();
+      if(newBlock.hidden && oldBlock.hidden)section.append(h('p',{class:'group-empty muted'},'No results yet'));
     } else section.append(h('p',{class:'inline-error'},'Inbox unavailable: ',errorMessage(deliveries.reason)));
-    host.replaceChildren(h('div',{class:'section-heading inbox-heading'},h('div',{},h('h2',{},'Results')),h('div',{class:'actions'},button(icon('refresh'),()=>navigate('inbox'),'quiet icon-button',{'aria-label':'Refresh',title:'Refresh'}),bulk,clear)),bulkStatus,section);
+    host.replaceChildren(bulkStatus,section);
     const params=new URL(win.location.href).searchParams;
     const target=params.get('notification') || params.get('inbox');
     if(target){const item=deliveries.status==='fulfilled' && deliveries.value.items?.find(item=>item.id===target);const card=item?.approval_id && pendingApproval(item)?approvalCard(item):[...section.querySelectorAll('[data-inbox-id]')].find(el=>el.dataset.inboxId===target);card?.scrollIntoView?.({block:'center'});if(card?.matches('.approval'))card.focus();}
@@ -822,7 +883,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));
       },'secondary'));
       entry.card=h('section',{class:'card approval approval-card home-approval','data-approval-id':item.id,tabindex:'-1','aria-labelledby':`home-approval-${item.id}`},
-        button([entry.title],()=>{if(current())void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));},'quiet approval-from'),
+        button([entry.title,icon('disclosure')],()=>{if(current())void action(null,()=>openSession({id:item.session_id,title:entry.title.textContent}));},'quiet approval-from'),
         entry.heading,entry.left,h('p',{class:'approval-title'},words.title),words.why?h('p',{class:'approval-why'},words.why):null,pre,entry.note,entry.again,entry.actions);
       // A timer can fire early, and a far limit is longer than one timer, so it is set again until the limit.
       const watch=()=>{entry.timer=win.setTimeout(()=>{
@@ -903,11 +964,11 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       try{
         const result=await api.request(`/sessions?limit=30&offset=${at.offset}&q=${encodeURIComponent(at.query)}&kind=${at.kind}`);
         if(!current() || revision!==requestVersion || at!==committed || inUse())return;
-        needs.recheck();if(importDeletions(result))updatePendingDeletions();
+        needs.recheck();countResults(result.unread_results);if(importDeletions(result))updatePendingDeletions();
         if(signatureOf(result)===shownAs){if((result.items || []).some(session=>session.run_status==='waiting_for_approval'))void needs.load(new Map(result.items.map(session=>[session.id,session.title])));return;}
         const held=list.contains(doc.activeElement)?doc.activeElement:null,part=['.session-actions','.session-delete'].find(name=>held?.matches(name)),focused=held?.closest('.session-entry,.session-row'),id=focused && (focused.dataset.sessionId || focused.querySelector('.session-row')?.dataset.sessionId);
-        const view=page.getBoundingClientRect(),find=wanted=>[...list.querySelectorAll('.session-row')].find(row=>row.dataset.sessionId===wanted);
-        const anchor=page.scrollTop>0?[...list.querySelectorAll('.session-row')].find(row=>{const box=row.getBoundingClientRect();return box.height && box.bottom>view.top;}):null,top=anchor?.getBoundingClientRect().top;
+        const edge=page.querySelector('.page-top')?.getBoundingClientRect().bottom ?? page.getBoundingClientRect().top,find=wanted=>[...list.querySelectorAll('.session-row')].find(row=>row.dataset.sessionId===wanted);
+        const anchor=page.scrollTop>0?[...list.querySelectorAll('.session-row')].find(row=>{const box=row.getBoundingClientRect();return box.height && box.bottom>edge;}):null,top=anchor?.getBoundingClientRect().top;
         renderRows(result);updatePendingDeletions();count.textContent=`${result.total ?? result.items?.length ?? 0} sessions`;next.disabled=at.offset+30>=(result.total ?? 0);
         if(id){const again=find(id),same=part && again?.closest('.session-entry')?.querySelector(part);(same && !same.disabled?same:again)?.focus({preventScroll:true});}
         const moved=anchor && find(anchor.dataset.sessionId);if(moved)page.scrollTop+=moved.getBoundingClientRect().top-top;
@@ -933,7 +994,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       previous.disabled=true;next.disabled=true;
       lockStaleDeletes('Results updating. Wait for refreshed results before deleting.');
       try {
-        let result=await fetchPage();if(!latest())return;
+        let result=await fetchPage();if(!latest())return;countResults(result.unread_results);
         if(selection.offset>0 && Number.isSafeInteger(result.total) && result.total>=0 && selection.offset>=result.total){
           selection.offset=Math.max(0,Math.floor((result.total-1)/30)*30);
           result=await fetchPage();if(!latest())return;
@@ -1010,7 +1071,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(waiting)void needs.load(titles);else needs.clear();
     if(!visibleItems.length)list.append(empty('No sessions',state.query ? 'No sessions match this search and filter.' : 'No sessions in this filter.'));
     }
-    page.replaceChildren(h('div',{class:'page-heading conversation-list-heading'},h('div',{},h('h1',{},'Sessions')),h('div',{class:'history-toolbar'},searchToggle,filterToggle,button(icon('account'),()=>{if(current())void navigate('settings');},'quiet icon-button',{'aria-label':'Settings',title:'Settings'}),filter)),searchForm,
+    page.replaceChildren(h('div',{class:'page-top'},h('div',{class:'page-heading conversation-list-heading'},h('div',{},h('h1',{},'Sessions')),h('div',{class:'history-toolbar'},searchToggle,filterToggle,button(icon('account'),()=>{if(current())void navigate('settings');},'quiet icon-button avatar',{'aria-label':'Settings',title:'Settings'}),filter)),searchForm),
       h('p',{id:'session-action-help',class:'sr-only'},'Swipe left to reveal Delete, or use Session actions, right-click, or Shift+F10. Deletion requires confirmation.'),pendingDeletionPanel(version),needs.element,results,
       h('div',{class:'pagination'},previous,count,next));
     again();await refresh();
@@ -1288,14 +1349,15 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     state.session=session;openingSession=session.id;enterChat(session.id);
     const title=session.title || (resolveTitle?'Session':'Untitled session');
     // Model and context live in details, so the chat keeps the space.
-    const facts=h('section',{class:'session-facts','aria-label':'Model and context',hidden:true});
+    const facts=h('dl',{class:'session-facts','aria-label':'Model and context',hidden:true});
+    if(sourceName(session.source)){facts.hidden=false;facts.append(h('div',{},h('dt',{},'Started in'),h('dd',{},sourceName(session.source))));}
     const rename=button('Rename',()=>{closeDetails?.();renameSession(session);},'secondary',{'aria-label':'Rename session',disabled:resolveTitle});
     const header=h('header',{class:'topbar conversation-head'},button(icon('back'),()=>back(),'quiet chat-back',{'aria-label':backLabel()}),h('div',{class:'conversation-title'},h('h1',{title},title),h('span',{class:'conversation-status',role:'status','aria-live':'polite'})),
       button(icon('newchat'),e=>action(e.currentTarget,async()=>{
         const here=()=>!destroyed && version===routeVersion && header.isConnected;if(!here())return;
         const created=await api.request('/sessions',{method:'POST',body:{title:'New chat'}});if(here())await openSession(created);
       }),'quiet icon-button',{'aria-label':'New chat',title:'New chat'}),
-      button(icon('info'),()=>{
+      button(icon('more'),()=>{
         if(version!==routeVersion || closeDetails)return;
         closeDetails=openSheet('Session details',close=>[h('h2',{},session.title || 'Untitled session'),facts,
           h('div',{class:'actions'},rename,button('Close',()=>close(),'quiet'))],()=>{closeDetails=null;});
@@ -1412,7 +1474,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         // Text that came with tool calls is a step, as it is in the live turn.
         if(item.role==='assistant' && item.tool_calls?.length && node.matches?.('.assistant-message')){
           node.dataset.turnStep='true';
-          for(const extra of node.querySelectorAll(':scope > .message-author > :is(time,.message-copy)'))extra.remove();
+          node.querySelector(':scope > .message-foot')?.remove();
         }
         if(item.role==='assistant' && item.source==='journal' && item.run_id && item.channel!=='commentary')
           deferPublicTail(node,item.public_tail,item.observed_at,{run_id:item.run_id,session_id:item.session_id || session.id,source:item.source});
@@ -2241,6 +2303,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const summary=count?`${count} approval${count===1?' requires':'s require'} your review.`
         :genericApproval?'An approval needs your review. Open this chat to check its current state.':'';
       approvalNotice.hidden=!count && !genericApproval && !approvalListIncomplete;
+      // The card says it. The words stay for screen readers, which hear about a new request here.
+      approvalNotice.classList.toggle('sr-only',count>0 && !approvalListIncomplete);
       approvalNotice.textContent=approvalListIncomplete
         ?`${summary ? `${summary} ` : ''}More than 1,000 approvals are waiting in this chat; some are not shown.`
         :summary;
@@ -3313,27 +3377,23 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       lastTelemetry=data;
       const c=data.context || {},number=value=>Number.isFinite(value) && value>=0;
       const known=value=>typeof value==='string' && value.trim() && !['unknown','unavailable','not available'].includes(value.trim().toLowerCase()) ? value.trim() : null;
-      const observed=value=>number(value) && value>0 && Number.isFinite(new Date(value*1000).getTime()) ? date(value) : null;
       const used=number(c.used_tokens)?c.used_tokens:null,limit=number(c.limit_tokens) && c.limit_tokens>0?c.limit_tokens:null;
-      const contextLabel=c.estimated?'Estimated context':c.source==='last_request'?'Last request context':['live','current_context'].includes(c.source)?'Current context':'Observed context';
-      const context=used!==null?`${contextLabel} ${used}${limit?` / ${limit} · ${Math.round(used/limit*100)}%`:' tokens'}`:limit?`Context capacity ${limit}`:null;
-      const metadata=data.metadata || {},details=[];
+      const count=value=>value.toLocaleString('en-US'),lines=[];
+      const metadata=data.metadata || {},when=[c.estimated?'estimated':'',c.source==='last_request'?'last request':''].filter(Boolean).map(text=>`, ${text}`).join('');
       // Native session model is creation-time only; prefer the last run's recorded choice, else the next message's model.
-      const next=metadata.freshness==='last_run'?null:modelControls.effective?.();
-      const shown=next?{model:`Next: ${next.model}`,provider:next.provider}:{model:known(data.model),provider:known(data.provider)};
-      const summary=[known(shown.model),known(shown.provider),context].filter(Boolean);
-      if(!next && (known(data.model) || known(data.provider))){
-        const parts=[metadata.freshness==='last_run'?'Model of last message':metadata.freshness==='persisted'?'Last persisted model/provider (set when session started)':null,known(metadata.source)?`Source: ${known(metadata.source)}`:null,observed(metadata.observed_at)?`Observed: ${observed(metadata.observed_at)}`:null].filter(Boolean);
-        if(parts.length)details.push(parts.join(' · '));
-      }
-      if(context){
-        const parts=[known(c.source)?`Context source: ${known(c.source)}`:null,observed(c.observed_at)?`Observed: ${observed(c.observed_at)}`:null].filter(Boolean);
-        if(parts.length)details.push(parts.join(' · '));
-      }
-      const usage=[number(data.usage?.input_tokens)?`input: ${data.usage.input_tokens}`:null,number(data.usage?.output_tokens)?`output: ${data.usage.output_tokens}`:null].filter(Boolean);
-      if(usage.length)details.push(`Session lifetime ${usage.join(' · ')}`);
-      facts.hidden=!summary.length && !details.length;
-      facts.replaceChildren(...(facts.hidden?[]:[h('p',{class:'technical-summary'},summary.join(' · ') || 'Session lifetime usage'),...details.map(text=>h('p',{},text))]));
+      const next=metadata.freshness==='last_run'?null:modelControls.effective?.(),model=known(next?next.model:data.model),provider=known(next?next.provider:data.provider);
+      const moment=next?', next message':metadata.freshness==='last_run'?', last message':metadata.freshness==='persisted'?', at the start':'';
+      if(model)lines.push(['Model',modelName(model)+moment]);
+      if(provider)lines.push(['Provider',provider]);
+      if(used!==null)lines.push(['Context used',`${count(used)}${limit?` of ${count(limit)}`:''} tokens${when}`]);
+      else if(limit)lines.push(['Context size',`${count(limit)} tokens`]);
+      const usage=[number(data.usage?.input_tokens)?`${count(data.usage.input_tokens)} in`:null,number(data.usage?.output_tokens)?`${count(data.usage.output_tokens)} out`:null].filter(Boolean);
+      if(usage.length)lines.push(['Tokens in total',usage.join(', ')]);
+      // A session opened from a notification or a card comes without its source.
+      const started=sourceName(session.source || known(data.started_in));
+      if(started)lines.push(['Started in',started]);
+      facts.hidden=!lines.length;
+      facts.replaceChildren(...lines.map(([label,value])=>h('div',{},h('dt',{},label),h('dd',{},value))));
     };
     const jump=button('',null,'jump-latest',{hidden:true});
     // The fresh view takes the place of the saved one: same reader, same draft.
@@ -3447,7 +3507,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         const viewport=messages.getBoundingClientRect();
         // Sticky live headings do not move with transcript content and cannot
         // anchor a reader when an earlier segment changes height.
-        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds,.turn-failed,.steps-earlier'));
+        const candidates=[...messages.children].flatMap(node=>node.matches('.live-message')?[...node.children].filter(child=>!child.matches('.message-author,.message-foot')):[node]).filter(node=>!node.matches('.turn-fold,.turn-kinds,.turn-failed,.steps-earlier'));
         const anchor=candidates.find(node=>{
           if(node===backgroundOmitted || node.dataset.backgroundId && !next.has(node.dataset.backgroundId))return false;
           const rect=node.getBoundingClientRect();return rect.bottom>viewport.top && rect.top<viewport.bottom;
@@ -3657,7 +3717,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     const publicText=data=>![data.channel,data.phase].some(value=>['analysis','reasoning'].includes(value)) && !['analysis','reasoning','reasoning_content'].some(key=>Object.hasOwn(data,key)) && typeof (data.text ?? data.delta)==='string' ? (data.text ?? data.delta) : '';
     // Streamed text stays raw until the run ends. Trailing blank lines wait out
     // of sight in heldBlank until more text follows them.
-    let deltaChunks=[],heldBlank=[],snapshotText='',answer=null,answerCopy=null;
+    let deltaChunks=[],heldBlank=[],snapshotText='',answer=null,answeredAt=null;
     const streamedText=()=>snapshotText+deltaChunks.map(chunk=>chunk.text).join('');
     const retainPublic=(text,time,chunks)=>{if(!text.trim())return;output.before(markHistoryNode(publicActivity(text,chunks,time),{timestamp:time,run_id:run.id,session_id:sessionId},sessionId));splitTools=true;};
     const flushPublic=()=>{if(output.textContent.trim()){retainPublic(streamedText(),output.dataset.historyTime===undefined?undefined:Number(output.dataset.historyTime),deltaChunks);output.textContent='';deltaChunks=[];heldBlank=[];snapshotText='';delete output.dataset.historyTime;}};
@@ -3668,8 +3728,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       const shown=answerBody(text,`journal:${run.id}:assistant`,viewedSessionId),rendered=shown.body;output.replaceChildren();
       while(rendered.firstChild)output.append(rendered.firstChild);
       output.classList.add('markdown');
-      answerCopy?.remove();answerCopy=text.trim()?copyButton(shown.copy):null;
-      if(answerCopy)article.querySelector(':scope > .message-author').append(answerCopy);
+      article.querySelector(':scope > .message-foot')?.remove();
+      if(text.trim())output.after(answerFoot(answeredAt,copyButton(shown.copy)));
     };
     const pendingTools=[];
     let currentStatus=run.status || 'submitted',stopPending=false;
@@ -3691,7 +3751,7 @@ export async function mountApp(doc, api, win = doc.defaultView) {
         throw error;
       }
     };
-    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},h('span',{class:'sr-only'},'Hermes'),messageTime(run.created_at,'Started')),tools,output);
+    const article=h('article',{class:'message assistant-message live-message','data-history-run':run.id,'data-history-session':run.session_id},h('div',{class:'message-author'},h('span',{class:'sr-only'},'Hermes')),tools,output);
     const clarificationOwner=state.user?.id;
     const clarificationCards=new Map(),clarificationTimes=new Map();
     const clarificationRecords=new Map();
@@ -4060,13 +4120,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
       // Finishing redraws the turn. A reader who is elsewhere keeps their place.
       // The run line goes or comes below, which changes the height of the messages.
       const atBottom=followTail(),release=terminal && !atBottom?composerAction.hold?.():null;
-      if(terminal){
-        const author=article.querySelector(':scope > .message-author'),prior=author.querySelector('time');
-        const recorded=messageTime(current.updated_at);
-        // A sparse terminal update must never relabel the start as a sent time.
-        if(recorded){prior?.remove();author.append(recorded);}
-        else if(!finalStates.has(currentStatus) || prior?.textContent.startsWith('Started '))prior?.remove();
-      }
+      // Without a recorded end, the answer has no time. The start is never shown as one.
+      if(terminal && messageTime(current.updated_at))answeredAt=current.updated_at;
       currentStatus=current.status || currentStatus;
       if(statusChanged && (currentStatus==='stopping' || finalStates.has(currentStatus))){
         for(const item of clarificationRecords.values())
@@ -4549,8 +4604,8 @@ export async function mountApp(doc, api, win = doc.defaultView) {
     if(message.role==='assistant' && message.channel==='commentary'){const progress=publicActivity(text,message.timed_chunks,Object.hasOwn(message,'timestamp')?message.timestamp:message.observed_at);if(tools.length)progress.append(toolActivity(tools));return progress;}
     const answer=message.role==='assistant' && text.trim()?answerBody(text,message.id,message.session_id || state.session?.id || ''):null;
     const copy=message.role==='assistant' ? copyButton(answer?.copy ?? text) : null;
-    const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},h('span',{class:'sr-only'},message.role === 'user' ? 'You' : 'Hermes'),messageTime(message.timestamp),copy),
-      answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,fileList,tools.length ? toolActivity(tools) : null);
+    const node=h('article',{class:`message ${message.role === 'user' ? 'user-message' : 'assistant-message'}`},h('div',{class:'message-author'},h('span',{class:'sr-only'},message.role === 'user' ? 'You' : 'Hermes'),message.role==='assistant'?null:messageTime(message.timestamp)),
+      answer?.body ?? (text.trim()?renderMarkdown(doc,text):null),gallery,fileList,tools.length ? toolActivity(tools) : null,message.role==='assistant'?answerFoot(message.timestamp,copy):null);
     if(message.role==='user' && message.kind==='guidance' && message.run_id && message.idempotency_key){
       node.dataset.guidanceRun=message.run_id;node.dataset.guidanceKey=message.idempotency_key;
       if(message.steering_id){node.dataset.guidanceId=message.steering_id;node.id=`journal:${message.run_id}:steering:${message.steering_id}`;}
